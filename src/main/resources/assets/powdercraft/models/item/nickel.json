@@ -1,0 +1,6 @@
+{
+    "textures":  {
+                     "layer0":  "powdercraft:item/nickel"
+                 },
+    "parent":  "minecraft:item/generated"
+}

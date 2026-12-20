@@ -1,0 +1,18 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "category":  "misc",
+    "pattern":  [
+                    "X",
+                    "X",
+                    "X"
+                ],
+    "key":  {
+                "X":  {
+                          "item":  "minecraft:blue_dye"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:heavy_water",
+                   "count":  12
+               }
+}

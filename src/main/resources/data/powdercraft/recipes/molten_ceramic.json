@@ -1,0 +1,15 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:ceramic"
+                        },
+                        {
+                            "item":  "powdercraft:lava_element"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:molten_ceramic",
+                   "count":  12
+               }
+}

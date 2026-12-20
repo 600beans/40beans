@@ -1,0 +1,16 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "category":  "misc",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:coal_dust"
+                        },
+                        {
+                            "item":  "powdercraft:coal_dust"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:carbon",
+                   "count":  12
+               }
+}

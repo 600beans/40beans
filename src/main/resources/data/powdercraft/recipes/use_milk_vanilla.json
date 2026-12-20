@@ -1,0 +1,13 @@
+{
+    "type":  "minecraft:crafting_shapeless",
+    "category":  "misc",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:milk"
+                        }
+                    ],
+    "result":  {
+                   "item":  "minecraft:milk_bucket",
+                   "count":  1
+               }
+}

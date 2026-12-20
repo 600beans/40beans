@@ -1,0 +1,16 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "category":  "misc",
+    "pattern":  [
+                    "X"
+                ],
+    "key":  {
+                "X":  {
+                          "item":  "minecraft:lava_bucket"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:distilled_water",
+                   "count":  12
+               }
+}

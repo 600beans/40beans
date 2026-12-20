@@ -1,0 +1,16 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "category":  "misc",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:snow_element"
+                        },
+                        {
+                            "item":  "powdercraft:flame"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:sodium",
+                   "count":  12
+               }
+}

@@ -1,0 +1,6 @@
+{
+    "textures":  {
+                     "layer0":  "powdercraft:item/germanium"
+                 },
+    "parent":  "minecraft:item/generated"
+}

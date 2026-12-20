@@ -1,0 +1,12 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:vibranium"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:broken_vibranium",
+                   "count":  12
+               }
+}

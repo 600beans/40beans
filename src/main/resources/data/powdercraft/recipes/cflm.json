@@ -1,0 +1,15 @@
+{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:flame"
+                        },
+                        {
+                            "item":  "minecraft:ice"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:cflm",
+                   "count":  12
+               }
+}

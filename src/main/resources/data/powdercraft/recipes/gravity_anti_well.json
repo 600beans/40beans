@@ -1,0 +1,23 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "pattern":  [
+                    "CGC",
+                    "GDG",
+                    "CGC"
+                ],
+    "key":  {
+                "C":  {
+                          "item":  "powdercraft:containment_casing"
+                      },
+                "D":  {
+                          "item":  "minecraft:diamond_block"
+                      },
+                "G":  {
+                          "item":  "powdercraft:gravity"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:gravity_anti_well",
+                   "count":  12
+               }
+}

@@ -1,0 +1,13 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    {
+      "item": "powdercraft:trunk"
+    }
+  ],
+  "result": {
+    "item": "minecraft:oak_log",
+    "count": 2
+  }
+}

@@ -1,0 +1,17 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "category":  "misc",
+    "pattern":  [
+                    " X",
+                    "XX"
+                ],
+    "key":  {
+                "X":  {
+                          "item":  "minecraft:green_dye"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:virus",
+                   "count":  12
+               }
+}

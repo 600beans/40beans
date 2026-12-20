@@ -1,0 +1,15 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "minecraft:tnt"
+                        },
+                        {
+                            "item":  "powdercraft:gunpowder"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:tnt",
+                   "count":  12
+               }
+}

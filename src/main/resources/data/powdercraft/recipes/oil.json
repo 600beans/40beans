@@ -1,0 +1,18 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:coal_dust"
+                        },
+                        {
+                            "item":  "powdercraft:water_element"
+                        },
+                        {
+                            "item":  "powdercraft:containment_glass"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:oil",
+                   "count":  12
+               }
+}

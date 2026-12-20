@@ -1,0 +1,18 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "minecraft:bowl"
+                        },
+                        {
+                            "item":  "minecraft:amethyst_shard"
+                        },
+                        {
+                            "item":  "minecraft:diamond"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:voxel_bowl",
+                   "count":  12
+               }
+}

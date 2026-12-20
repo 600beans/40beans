@@ -1,0 +1,15 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:snow_element"
+                        },
+                        {
+                            "item":  "powdercraft:snow_element"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:rime",
+                   "count":  12
+               }
+}

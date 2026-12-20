@@ -1,0 +1,23 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "pattern":  [
+                    "OVO",
+                    "VDV",
+                    "OVO"
+                ],
+    "key":  {
+                "O":  {
+                          "item":  "minecraft:obsidian"
+                      },
+                "D":  {
+                          "item":  "minecraft:diamond_block"
+                      },
+                "V":  {
+                          "item":  "powdercraft:void"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:sing",
+                   "count":  12
+               }
+}

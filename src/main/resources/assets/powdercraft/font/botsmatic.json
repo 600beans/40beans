@@ -1,0 +1,29 @@
+{
+  "providers": [
+    {
+      "type": "bitmap",
+      "file": "powdercraft:font/botsmatic.png",
+      "ascent": 7,
+      "chars": [
+        "\u0000	
+",
+        "",
+        " !\"#$%&'()*+,-./",
+        "0123456789:;<=>?",
+        "@ABCDEFGHIJKLMNO",
+        "PQRSTUVWXYZ[\\]^_",
+        "`abcdefghijklmno",
+        "pqrstuvwxyz{|}~",
+        "",
+        "",
+        " ¡¢£¤¥¦§¨©ª«¬­®¯",
+        "°±²³´µ¶·¸¹º»¼½¾¿",
+        "ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏ",
+        "ÐÑÒÓÔÕÖ×ØÙÚÛÜÝÞß",
+        "àáâãäåæçèéêëìíîï",
+        "ðñòóôõö÷øùúûüýþÿ"
+      ]
+    },
+    { "type": "reference", "id": "minecraft:default" }
+  ]
+}

@@ -1,0 +1,18 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:molten_tungsten"
+                        },
+                        {
+                            "item":  "powdercraft:molten_iron"
+                        },
+                        {
+                            "item":  "powdercraft:molten_copper"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:bmtl",
+                   "count":  12
+               }
+}

@@ -1,0 +1,6 @@
+{
+    "textures":  {
+                     "layer0":  "powdercraft:item/sodium_acetate"
+                 },
+    "parent":  "minecraft:item/generated"
+}

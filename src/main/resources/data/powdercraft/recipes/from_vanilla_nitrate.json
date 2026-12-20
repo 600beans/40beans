@@ -1,0 +1,17 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "category":  "misc",
+    "pattern":  [
+                    "X",
+                    "X"
+                ],
+    "key":  {
+                "X":  {
+                          "item":  "minecraft:gunpowder"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:nitrate",
+                   "count":  12
+               }
+}

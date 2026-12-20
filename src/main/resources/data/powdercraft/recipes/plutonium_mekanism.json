@@ -1,0 +1,22 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "category":  "misc",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:water_element"
+                        },
+                        {
+                            "item":  "powdercraft:uranium"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:plutonium",
+                   "count":  12
+               },
+    "conditions":  [
+                       {
+                           "type":  "forge:mod_loaded",
+                           "modid":  "mekanism"
+                       }
+                   ]
+}

@@ -1,0 +1,6 @@
+{
+    "textures":  {
+                     "layer0":  "powdercraft:item/bohrium"
+                 },
+    "parent":  "minecraft:item/generated"
+}

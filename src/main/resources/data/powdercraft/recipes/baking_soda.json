@@ -1,0 +1,19 @@
+{
+    "type":  "minecraft:crafting_shapeless",
+    "category":  "misc",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:salt"
+                        },
+                        {
+                            "item":  "powdercraft:co2"
+                        },
+                        {
+                            "item":  "powdercraft:water_element"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:baking_soda",
+                   "count":  4
+               }
+}

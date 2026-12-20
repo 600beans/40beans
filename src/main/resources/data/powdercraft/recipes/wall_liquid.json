@@ -1,0 +1,15 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:containment_casing"
+                        },
+                        {
+                            "item":  "powdercraft:water_element"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:wall_liquid",
+                   "count":  12
+               }
+}

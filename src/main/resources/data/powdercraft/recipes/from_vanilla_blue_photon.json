@@ -1,0 +1,16 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "category":  "misc",
+    "pattern":  [
+                    "XX"
+                ],
+    "key":  {
+                "X":  {
+                          "item":  "minecraft:lapis_lazuli"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:blue_photon",
+                   "count":  12
+               }
+}

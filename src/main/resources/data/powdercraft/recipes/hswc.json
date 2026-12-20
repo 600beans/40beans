@@ -1,0 +1,18 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:insulator"
+                        },
+                        {
+                            "item":  "powdercraft:heater"
+                        },
+                        {
+                            "item":  "minecraft:redstone"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:hswc",
+                   "count":  12
+               }
+}

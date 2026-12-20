@@ -1,0 +1,13 @@
+{
+    "type":  "minecraft:crafting_shapeless",
+    "category":  "misc",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:rad_glass"
+                        }
+                    ],
+    "result":  {
+                   "item":  "minecraft:glass",
+                   "count":  1
+               }
+}

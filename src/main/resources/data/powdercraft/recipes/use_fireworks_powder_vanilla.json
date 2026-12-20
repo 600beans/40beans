@@ -1,0 +1,13 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    {
+      "item": "powdercraft:fireworks_powder"
+    }
+  ],
+  "result": {
+    "item": "minecraft:firework_rocket",
+    "count": 1
+  }
+}

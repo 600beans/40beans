@@ -1,0 +1,12 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:water_element"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:poison_gas",
+                   "count":  12
+               }
+}

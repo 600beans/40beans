@@ -1,0 +1,6 @@
+{
+    "textures":  {
+                     "layer0":  "powdercraft:item/argon"
+                 },
+    "parent":  "minecraft:item/generated"
+}

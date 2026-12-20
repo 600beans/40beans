@@ -1,0 +1,15 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:refined_obsidian"
+                        },
+                        {
+                            "item":  "powdercraft:gravity_anti_well"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:explosion_chamber",
+                   "count":  12
+               }
+}

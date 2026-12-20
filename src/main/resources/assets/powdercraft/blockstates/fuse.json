@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "lit=false": {
+      "model": "powdercraft:block/fuse"
+    },
+    "lit=true": {
+      "model": "powdercraft:block/fuse"
+    }
+  }
+}

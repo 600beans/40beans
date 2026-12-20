@@ -1,0 +1,6 @@
+{
+  "variants": {
+    "active=false": { "model": "powdercraft:block/heat_chamber" },
+    "active=true": { "model": "powdercraft:block/heat_chamber_active" }
+  }
+}

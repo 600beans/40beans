@@ -1,0 +1,23 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "pattern":  [
+                    "GDG",
+                    "DCD",
+                    "GDG"
+                ],
+    "key":  {
+                "G":  {
+                          "item":  "minecraft:glass"
+                      },
+                "D":  {
+                          "item":  "minecraft:diamond"
+                      },
+                "C":  {
+                          "item":  "powdercraft:clone"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:clone_voxel",
+                   "count":  12
+               }
+}

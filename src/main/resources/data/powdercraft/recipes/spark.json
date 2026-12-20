@@ -1,0 +1,16 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "category":  "misc",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:quartz"
+                        },
+                        {
+                            "item":  "powdercraft:quartz"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:spark",
+                   "count":  12
+               }
+}

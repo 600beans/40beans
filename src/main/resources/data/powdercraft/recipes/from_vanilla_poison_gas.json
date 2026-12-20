@@ -1,0 +1,16 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "category":  "misc",
+    "ingredients":  [
+                        {
+                            "item":  "minecraft:green_dye"
+                        },
+                        {
+                            "item":  "minecraft:green_dye"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:poison_gas",
+                   "count":  12
+               }
+}

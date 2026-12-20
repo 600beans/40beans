@@ -1,0 +1,18 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:refined_obsidian"
+                        },
+                        {
+                            "item":  "powdercraft:refined_obsidian"
+                        },
+                        {
+                            "item":  "powdercraft:containment_glass"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:mercury",
+                   "count":  12
+               }
+}

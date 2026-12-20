@@ -1,0 +1,19 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "category":  "misc",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:oxygen"
+                        },
+                        {
+                            "item":  "powdercraft:oxygen"
+                        },
+                        {
+                            "item":  "powdercraft:refined_obsidian"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:ozone",
+                   "count":  12
+               }
+}

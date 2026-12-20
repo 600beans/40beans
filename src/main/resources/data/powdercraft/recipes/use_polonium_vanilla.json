@@ -1,0 +1,13 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    {
+      "item": "powdercraft:polonium"
+    }
+  ],
+  "result": {
+    "item": "minecraft:redstone",
+    "count": 3
+  }
+}

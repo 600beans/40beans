@@ -1,0 +1,17 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "category":  "misc",
+    "pattern":  [
+                    "X",
+                    "X"
+                ],
+    "key":  {
+                "X":  {
+                          "item":  "minecraft:iron_ingot"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:molten_iron",
+                   "count":  12
+               }
+}

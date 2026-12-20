@@ -1,0 +1,23 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "pattern":  [
+                    "OBO",
+                    "BEB",
+                    "OBO"
+                ],
+    "key":  {
+                "O":  {
+                          "item":  "minecraft:obsidian"
+                      },
+                "E":  {
+                          "item":  "minecraft:ender_pearl"
+                      },
+                "B":  {
+                          "item":  "minecraft:blaze_powder"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:portal_orange",
+                   "count":  12
+               }
+}

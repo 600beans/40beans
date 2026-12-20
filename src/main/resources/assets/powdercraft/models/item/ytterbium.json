@@ -1,0 +1,6 @@
+{
+    "textures":  {
+                     "layer0":  "powdercraft:item/ytterbium"
+                 },
+    "parent":  "minecraft:item/generated"
+}

@@ -1,0 +1,20 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "OHO",
+    "SWC",
+    "OBO"
+  ],
+  "key": {
+    "O": { "item": "powdercraft:osmium" },
+    "H": { "item": "minecraft:hopper" },
+    "S": { "item": "powdercraft:steel" },
+    "W": { "item": "powdercraft:powder_wand" },
+    "C": { "item": "minecraft:chest" },
+    "B": { "item": "powdercraft:btry" }
+  },
+  "result": {
+    "item": "powdercraft:vacuum",
+    "count": 1
+  }
+}

@@ -1,0 +1,18 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:insulator"
+                        },
+                        {
+                            "item":  "minecraft:glass"
+                        },
+                        {
+                            "item":  "minecraft:feather"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:anti_air",
+                   "count":  12
+               }
+}

@@ -1,0 +1,16 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "category":  "misc",
+    "pattern":  [
+                    "XX"
+                ],
+    "key":  {
+                "X":  {
+                          "item":  "minecraft:white_dye"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:co2",
+                   "count":  12
+               }
+}

@@ -1,0 +1,13 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    {
+      "item": "powdercraft:shrink"
+    }
+  ],
+  "result": {
+    "item": "minecraft:phantom_membrane",
+    "count": 1
+  }
+}

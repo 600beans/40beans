@@ -1,0 +1,13 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    {
+      "item": "powdercraft:gravity"
+    }
+  ],
+  "result": {
+    "item": "minecraft:end_rod",
+    "count": 1
+  }
+}

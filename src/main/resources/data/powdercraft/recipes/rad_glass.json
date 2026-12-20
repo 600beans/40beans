@@ -1,0 +1,16 @@
+{
+    "type":  "minecraft:crafting_shapeless",
+    "category":  "misc",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:sand_element"
+                        },
+                        {
+                            "item":  "powdercraft:uranium"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:rad_glass",
+                   "count":  4
+               }
+}

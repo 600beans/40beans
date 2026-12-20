@@ -1,0 +1,22 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "ORG",
+    "SWP",
+    "OBD"
+  ],
+  "key": {
+    "O": { "item": "powdercraft:osmium" },
+    "R": { "item": "powdercraft:refined_obsidian" },
+    "G": { "item": "powdercraft:containment_glass" },
+    "S": { "item": "powdercraft:steel" },
+    "W": { "item": "powdercraft:powder_wand" },
+    "P": { "item": "powdercraft:photon" },
+    "B": { "item": "powdercraft:btry" },
+    "D": { "item": "powdercraft:redstone" }
+  },
+  "result": {
+    "item": "powdercraft:voxel_gun",
+    "count": 1
+  }
+}

@@ -1,0 +1,12 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:wood"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:acorn",
+                   "count":  12
+               }
+}

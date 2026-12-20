@@ -1,0 +1,16 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "category":  "misc",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:wood"
+                        },
+                        {
+                            "item":  "powdercraft:plant"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:glucose",
+                   "count":  12
+               }
+}

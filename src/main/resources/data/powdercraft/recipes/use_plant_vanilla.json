@@ -1,0 +1,13 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    {
+      "item": "powdercraft:plant"
+    }
+  ],
+  "result": {
+    "item": "minecraft:wheat",
+    "count": 2
+  }
+}

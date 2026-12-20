@@ -1,0 +1,16 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "category":  "misc",
+    "pattern":  [
+                    "XX"
+                ],
+    "key":  {
+                "X":  {
+                          "item":  "minecraft:gray_dye"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:exotic_gray",
+                   "count":  12
+               }
+}

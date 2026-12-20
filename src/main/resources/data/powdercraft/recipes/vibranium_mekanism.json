@@ -1,0 +1,25 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "category":  "misc",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:refined_obsidian"
+                        },
+                        {
+                            "item":  "powdercraft:refined_obsidian"
+                        },
+                        {
+                            "item":  "powdercraft:uranium"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:vibranium",
+                   "count":  12
+               },
+    "conditions":  [
+                       {
+                           "type":  "forge:mod_loaded",
+                           "modid":  "mekanism"
+                       }
+                   ]
+}

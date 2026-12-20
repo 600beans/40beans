@@ -1,0 +1,18 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:coal_dust"
+                        },
+                        {
+                            "item":  "powdercraft:nitrate"
+                        },
+                        {
+                            "item":  "powdercraft:gunpowder"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:anar",
+                   "count":  12
+               }
+}

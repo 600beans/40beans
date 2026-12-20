@@ -1,0 +1,23 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "pattern":  [
+                    "IRI",
+                    "RGR",
+                    "IRI"
+                ],
+    "key":  {
+                "G":  {
+                          "item":  "powdercraft:gravity"
+                      },
+                "R":  {
+                          "item":  "minecraft:redstone"
+                      },
+                "I":  {
+                          "item":  "minecraft:iron_ingot"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:rpel",
+                   "count":  12
+               }
+}

@@ -1,0 +1,15 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:void"
+                        },
+                        {
+                            "item":  "powdercraft:coal_dust"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:tungsten",
+                   "count":  12
+               }
+}

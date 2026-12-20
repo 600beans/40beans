@@ -1,0 +1,19 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "category":  "misc",
+    "ingredients":  [
+                        {
+                            "item":  "minecraft:brick"
+                        },
+                        {
+                            "item":  "minecraft:brick"
+                        },
+                        {
+                            "item":  "minecraft:brick"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:ceramic",
+                   "count":  12
+               }
+}

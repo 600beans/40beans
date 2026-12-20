@@ -1,0 +1,15 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:refined_obsidian"
+                        },
+                        {
+                            "item":  "powdercraft:water_element"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:glow",
+                   "count":  12
+               }
+}

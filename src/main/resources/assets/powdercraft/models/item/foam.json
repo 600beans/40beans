@@ -1,0 +1,6 @@
+{
+    "textures":  {
+                     "layer0":  "powdercraft:item/foam"
+                 },
+    "parent":  "minecraft:item/generated"
+}

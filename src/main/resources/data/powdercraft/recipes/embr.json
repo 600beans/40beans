@@ -1,0 +1,15 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:flame"
+                        },
+                        {
+                            "item":  "powdercraft:coal_dust"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:embr",
+                   "count":  12
+               }
+}

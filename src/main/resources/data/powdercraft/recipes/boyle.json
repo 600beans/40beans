@@ -1,0 +1,18 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:containment_glass"
+                        },
+                        {
+                            "item":  "powdercraft:water_element"
+                        },
+                        {
+                            "item":  "powdercraft:oxygen"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:boyle",
+                   "count":  12
+               }
+}

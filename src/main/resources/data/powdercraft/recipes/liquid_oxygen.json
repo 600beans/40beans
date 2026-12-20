@@ -1,0 +1,19 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "category":  "misc",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:oxygen"
+                        },
+                        {
+                            "item":  "powdercraft:oxygen"
+                        },
+                        {
+                            "item":  "powdercraft:snow_element"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:liquid_oxygen",
+                   "count":  12
+               }
+}

@@ -1,0 +1,34 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "powdercraft:block/photon",
+      "x": 0,
+      "y": 0
+    },
+    "facing=south": {
+      "model": "powdercraft:block/photon",
+      "x": 0,
+      "y": 180
+    },
+    "facing=west": {
+      "model": "powdercraft:block/photon",
+      "x": 0,
+      "y": 270
+    },
+    "facing=east": {
+      "model": "powdercraft:block/photon",
+      "x": 0,
+      "y": 90
+    },
+    "facing=up": {
+      "model": "powdercraft:block/photon",
+      "x": -90,
+      "y": 0
+    },
+    "facing=down": {
+      "model": "powdercraft:block/photon",
+      "x": 90,
+      "y": 0
+    }
+  }
+}

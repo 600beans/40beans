@@ -1,0 +1,18 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:containment_glass"
+                        },
+                        {
+                            "item":  "powdercraft:refined_obsidian"
+                        },
+                        {
+                            "item":  "powdercraft:wood"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:powder_wand",
+                   "count":  12
+               }
+}

@@ -1,0 +1,16 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "category":  "misc",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:aluminum"
+                        },
+                        {
+                            "item":  "powdercraft:rust_powder"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:alumina",
+                   "count":  12
+               }
+}

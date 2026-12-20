@@ -1,0 +1,12 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:refined_obsidian"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:glowstone",
+                   "count":  12
+               }
+}

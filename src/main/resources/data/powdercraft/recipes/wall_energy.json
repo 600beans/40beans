@@ -1,0 +1,15 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:containment_casing"
+                        },
+                        {
+                            "item":  "powdercraft:redstone"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:wall_energy",
+                   "count":  12
+               }
+}

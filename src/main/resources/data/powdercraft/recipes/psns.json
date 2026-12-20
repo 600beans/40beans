@@ -1,0 +1,18 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "minecraft:redstone"
+                        },
+                        {
+                            "item":  "powdercraft:pump"
+                        },
+                        {
+                            "item":  "minecraft:glass"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:psns",
+                   "count":  12
+               }
+}

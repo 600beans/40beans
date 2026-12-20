@@ -1,0 +1,17 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "category":  "misc",
+    "pattern":  [
+                    "X",
+                    "X"
+                ],
+    "key":  {
+                "X":  {
+                          "item":  "minecraft:blaze_powder"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:flame",
+                   "count":  12
+               }
+}

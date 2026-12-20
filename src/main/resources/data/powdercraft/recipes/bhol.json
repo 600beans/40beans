@@ -1,0 +1,23 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "pattern":  [
+                    "ODO",
+                    "DVD",
+                    "ODO"
+                ],
+    "key":  {
+                "O":  {
+                          "item":  "minecraft:obsidian"
+                      },
+                "D":  {
+                          "item":  "minecraft:diamond"
+                      },
+                "V":  {
+                          "item":  "powdercraft:void"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:bhol",
+                   "count":  12
+               }
+}

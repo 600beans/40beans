@@ -1,0 +1,8 @@
+{
+  "variants": {
+    "damaged=false,powered=false": { "model": "powdercraft:block/explosion_chamber" },
+    "damaged=false,powered=true": { "model": "powdercraft:block/explosion_chamber_powered" },
+    "damaged=true,powered=false": { "model": "powdercraft:block/explosion_chamber_damaged" },
+    "damaged=true,powered=true": { "model": "powdercraft:block/explosion_chamber_damaged" }
+  }
+}

@@ -1,0 +1,16 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "category":  "misc",
+    "pattern":  [
+                    "XX"
+                ],
+    "key":  {
+                "X":  {
+                          "item":  "minecraft:blaze_powder"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:catalyst",
+                   "count":  12
+               }
+}

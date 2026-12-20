@@ -1,0 +1,16 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "category":  "misc",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:void"
+                        },
+                        {
+                            "item":  "powdercraft:electron"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:graviton",
+                   "count":  12
+               }
+}

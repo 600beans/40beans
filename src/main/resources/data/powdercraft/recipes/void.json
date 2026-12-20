@@ -1,0 +1,23 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "pattern":  [
+                    "OEO",
+                    "EDE",
+                    "OEO"
+                ],
+    "key":  {
+                "O":  {
+                          "item":  "minecraft:obsidian"
+                      },
+                "E":  {
+                          "item":  "minecraft:ender_pearl"
+                      },
+                "D":  {
+                          "item":  "minecraft:diamond"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:void",
+                   "count":  12
+               }
+}

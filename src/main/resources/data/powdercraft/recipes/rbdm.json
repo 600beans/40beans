@@ -1,0 +1,23 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "pattern":  [
+                    "RTR",
+                    "TBT",
+                    "RTR"
+                ],
+    "key":  {
+                "T":  {
+                          "item":  "minecraft:tnt"
+                      },
+                "R":  {
+                          "item":  "powdercraft:rubidium"
+                      },
+                "B":  {
+                          "item":  "powdercraft:bomb"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:rbdm",
+                   "count":  12
+               }
+}

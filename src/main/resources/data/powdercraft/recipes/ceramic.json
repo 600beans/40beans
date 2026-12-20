@@ -1,0 +1,15 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:clay"
+                        },
+                        {
+                            "item":  "powdercraft:coal_dust"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:ceramic",
+                   "count":  12
+               }
+}

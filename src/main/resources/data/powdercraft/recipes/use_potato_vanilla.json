@@ -1,0 +1,13 @@
+{
+    "type":  "minecraft:crafting_shapeless",
+    "category":  "misc",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:potato"
+                        }
+                    ],
+    "result":  {
+                   "item":  "minecraft:potato",
+                   "count":  1
+               }
+}

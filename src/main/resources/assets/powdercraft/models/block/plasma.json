@@ -1,0 +1,16 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "particle": "powdercraft:block/plasma",
+    "all": "powdercraft:block/plasma"
+  },
+  "elements": [
+    {
+      "from": [7.5, 7.5, 7.5],
+      "to": [8.5, 8.5, 8.5],
+      "faces": {
+"down": { "texture": "#all", "shade": false }, "up": { "texture": "#all", "shade": false }, "north": { "texture": "#all", "shade": false }, "south": { "texture": "#all", "shade": false }, "west": { "texture": "#all", "shade": false }, "east": { "texture": "#all", "shade": false }
+      }
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "pattern":  [
+                    "EVE",
+                    "VDV",
+                    "EVE"
+                ],
+    "key":  {
+                "D":  {
+                          "item":  "minecraft:diamond"
+                      },
+                "E":  {
+                          "item":  "powdercraft:exotic"
+                      },
+                "V":  {
+                          "item":  "powdercraft:void"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:antimatter",
+                   "count":  12
+               }
+}

@@ -1,0 +1,16 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "category":  "misc",
+    "pattern":  [
+                    "XX"
+                ],
+    "key":  {
+                "X":  {
+                          "item":  "minecraft:coal"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:coal_dust",
+                   "count":  12
+               }
+}

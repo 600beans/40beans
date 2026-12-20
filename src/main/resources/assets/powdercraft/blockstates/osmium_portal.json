@@ -1,0 +1,6 @@
+{
+  "variants": {
+    "axis=x": { "model": "powdercraft:block/osmium_portal" },
+    "axis=z": { "model": "powdercraft:block/osmium_portal_z" }
+  }
+}

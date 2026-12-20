@@ -1,0 +1,23 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "pattern":  [
+                    "GDG",
+                    "DVD",
+                    "GDG"
+                ],
+    "key":  {
+                "G":  {
+                          "item":  "minecraft:glowstone_dust"
+                      },
+                "D":  {
+                          "item":  "minecraft:diamond"
+                      },
+                "V":  {
+                          "item":  "powdercraft:void"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:whol",
+                   "count":  12
+               }
+}

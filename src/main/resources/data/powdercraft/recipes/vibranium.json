@@ -1,0 +1,18 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:void"
+                        },
+                        {
+                            "item":  "powdercraft:photon"
+                        },
+                        {
+                            "item":  "powdercraft:exotic"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:vibranium",
+                   "count":  12
+               }
+}

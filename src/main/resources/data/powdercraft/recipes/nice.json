@@ -1,0 +1,15 @@
+{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "minecraft:ice"
+                        },
+                        {
+                            "item":  "powdercraft:liquid_oxygen"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:nice",
+                   "count":  12
+               }
+}

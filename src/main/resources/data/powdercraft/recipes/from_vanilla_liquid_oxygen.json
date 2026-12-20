@@ -1,0 +1,16 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "category":  "misc",
+    "pattern":  [
+                    "XXX"
+                ],
+    "key":  {
+                "X":  {
+                          "item":  "minecraft:white_dye"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:liquid_oxygen",
+                   "count":  12
+               }
+}

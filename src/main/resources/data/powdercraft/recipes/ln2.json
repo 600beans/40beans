@@ -1,0 +1,15 @@
+{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:noble_gas"
+                        },
+                        {
+                            "item":  "minecraft:ice"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:ln2",
+                   "count":  12
+               }
+}

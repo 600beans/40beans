@@ -1,0 +1,15 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:steam"
+                        },
+                        {
+                            "item":  "powdercraft:fallout"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:rad_steam",
+                   "count":  12
+               }
+}

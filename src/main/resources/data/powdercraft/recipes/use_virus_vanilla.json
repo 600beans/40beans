@@ -1,0 +1,13 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    {
+      "item": "powdercraft:virus"
+    }
+  ],
+  "result": {
+    "item": "minecraft:green_dye",
+    "count": 3
+  }
+}

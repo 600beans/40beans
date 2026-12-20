@@ -1,0 +1,28 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "category":  "misc",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:gunpowder"
+                        },
+                        {
+                            "item":  "powdercraft:gunpowder"
+                        },
+                        {
+                            "item":  "powdercraft:gel"
+                        },
+                        {
+                            "item":  "powdercraft:refined_obsidian"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:c4",
+                   "count":  12
+               },
+    "conditions":  [
+                       {
+                           "type":  "forge:mod_loaded",
+                           "modid":  "mekanism"
+                       }
+                   ]
+}

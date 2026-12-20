@@ -1,0 +1,15 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:oil"
+                        },
+                        {
+                            "item":  "powdercraft:lava_element"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:napalm",
+                   "count":  12
+               }
+}

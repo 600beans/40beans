@@ -1,0 +1,25 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "category":  "misc",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:refined_obsidian"
+                        },
+                        {
+                            "item":  "powdercraft:void"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:containment_casing",
+                   "count":  12
+               },
+    "conditions":  [
+                       {
+                           "type":  "forge:not",
+                           "value":  {
+                                         "type":  "forge:mod_loaded",
+                                         "modid":  "mekanism"
+                                     }
+                       }
+                   ]
+}

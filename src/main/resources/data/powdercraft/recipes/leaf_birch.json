@@ -1,0 +1,15 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:leaf"
+                        },
+                        {
+                            "item":  "minecraft:birch_leaves"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:leaf_birch",
+                   "count":  12
+               }
+}

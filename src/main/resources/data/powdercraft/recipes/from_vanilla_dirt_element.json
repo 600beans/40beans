@@ -1,0 +1,22 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "category":  "misc",
+    "ingredients":  [
+                        {
+                            "item":  "minecraft:dirt"
+                        },
+                        {
+                            "item":  "minecraft:dirt"
+                        },
+                        {
+                            "item":  "minecraft:dirt"
+                        },
+                        {
+                            "item":  "minecraft:dirt"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:dirt_element",
+                   "count":  12
+               }
+}

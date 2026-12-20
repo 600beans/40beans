@@ -1,0 +1,16 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "category":  "misc",
+    "pattern":  [
+                    "X"
+                ],
+    "key":  {
+                "X":  {
+                          "item":  "minecraft:spider_eye"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:shrink",
+                   "count":  12
+               }
+}

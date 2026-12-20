@@ -1,0 +1,17 @@
+{
+  "parent": "block/block",
+  "textures": {
+    "particle": "powdercraft:block/osmium_portal",
+    "portal": "powdercraft:block/osmium_portal"
+  },
+  "elements": [
+    {
+      "from": [7.6, 0, 0],
+      "to": [8.4, 16, 16],
+      "faces": {
+        "east": { "texture": "#portal" },
+        "west": { "texture": "#portal" }
+      }
+    }
+  ]
+}

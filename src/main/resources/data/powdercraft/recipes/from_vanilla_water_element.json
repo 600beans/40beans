@@ -1,0 +1,16 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "category":  "misc",
+    "pattern":  [
+                    "X"
+                ],
+    "key":  {
+                "X":  {
+                          "item":  "minecraft:milk_bucket"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:water_element",
+                   "count":  12
+               }
+}

@@ -1,0 +1,18 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:poison_gas"
+                        },
+                        {
+                            "item":  "powdercraft:water_element"
+                        },
+                        {
+                            "item":  "powdercraft:containment_glass"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:acid",
+                   "count":  12
+               }
+}

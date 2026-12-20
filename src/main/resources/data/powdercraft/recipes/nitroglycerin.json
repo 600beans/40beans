@@ -1,0 +1,18 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "minecraft:tnt"
+                        },
+                        {
+                            "item":  "powdercraft:gunpowder"
+                        },
+                        {
+                            "item":  "minecraft:glass_bottle"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:nitroglycerin",
+                   "count":  12
+               }
+}

@@ -1,0 +1,17 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "category":  "misc",
+    "pattern":  [
+                    "X",
+                    "X"
+                ],
+    "key":  {
+                "X":  {
+                          "item":  "minecraft:ender_pearl"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:void",
+                   "count":  12
+               }
+}

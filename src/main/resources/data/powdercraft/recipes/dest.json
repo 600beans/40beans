@@ -1,0 +1,23 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "pattern":  [
+                    "TCT",
+                    "CDC",
+                    "TCT"
+                ],
+    "key":  {
+                "C":  {
+                          "item":  "powdercraft:c4"
+                      },
+                "T":  {
+                          "item":  "minecraft:tnt"
+                      },
+                "D":  {
+                          "item":  "minecraft:diamond"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:dest",
+                   "count":  12
+               }
+}

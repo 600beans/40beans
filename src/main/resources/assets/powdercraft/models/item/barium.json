@@ -1,0 +1,6 @@
+{
+    "textures":  {
+                     "layer0":  "powdercraft:item/barium"
+                 },
+    "parent":  "minecraft:item/generated"
+}

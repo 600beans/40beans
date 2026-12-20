@@ -1,0 +1,16 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "category":  "misc",
+    "pattern":  [
+                    "XX"
+                ],
+    "key":  {
+                "X":  {
+                          "item":  "minecraft:tnt"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:c4",
+                   "count":  12
+               }
+}

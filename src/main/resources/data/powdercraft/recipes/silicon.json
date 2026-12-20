@@ -1,0 +1,15 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:sand_element"
+                        },
+                        {
+                            "item":  "powdercraft:coal_dust"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:silicon",
+                   "count":  12
+               }
+}

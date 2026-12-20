@@ -1,0 +1,20 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "pattern":  [
+                    "III",
+                    "S S",
+                    "III"
+                ],
+    "key":  {
+                "S":  {
+                          "item":  "powdercraft:sand_element"
+                      },
+                "I":  {
+                          "item":  "minecraft:iron_ingot"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:filt",
+                   "count":  12
+               }
+}

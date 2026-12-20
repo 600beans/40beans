@@ -1,0 +1,6 @@
+{
+    "textures":  {
+                     "layer0":  "powdercraft:item/platinum"
+                 },
+    "parent":  "minecraft:item/generated"
+}

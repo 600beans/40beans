@@ -1,0 +1,12 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:clay"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:brick",
+                   "count":  12
+               }
+}

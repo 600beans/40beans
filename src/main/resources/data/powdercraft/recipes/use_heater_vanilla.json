@@ -1,0 +1,13 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    {
+      "item": "powdercraft:heater"
+    }
+  ],
+  "result": {
+    "item": "minecraft:blaze_rod",
+    "count": 2
+  }
+}

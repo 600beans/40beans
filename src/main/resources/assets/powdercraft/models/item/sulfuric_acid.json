@@ -1,0 +1,6 @@
+{
+    "textures":  {
+                     "layer0":  "powdercraft:item/sulfuric_acid"
+                 },
+    "parent":  "minecraft:item/generated"
+}

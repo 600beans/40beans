@@ -1,0 +1,6 @@
+{
+    "textures":  {
+                     "layer0":  "powdercraft:item/hafnium"
+                 },
+    "parent":  "minecraft:item/generated"
+}

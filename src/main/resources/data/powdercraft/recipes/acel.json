@@ -1,0 +1,20 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "pattern":  [
+                    "RRR",
+                    "RPR",
+                    "RRR"
+                ],
+    "key":  {
+                "R":  {
+                          "item":  "minecraft:redstone"
+                      },
+                "P":  {
+                          "item":  "powdercraft:pump"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:acel",
+                   "count":  12
+               }
+}

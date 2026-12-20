@@ -1,0 +1,18 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:containment_glass"
+                        },
+                        {
+                            "item":  "powdercraft:refined_obsidian"
+                        },
+                        {
+                            "item":  "powdercraft:photon"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:red_photon",
+                   "count":  12
+               }
+}

@@ -1,0 +1,18 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "category":  "misc",
+    "pattern":  [
+                    "X",
+                    "X",
+                    "X"
+                ],
+    "key":  {
+                "X":  {
+                          "item":  "minecraft:green_dye"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:rad_steam",
+                   "count":  12
+               }
+}

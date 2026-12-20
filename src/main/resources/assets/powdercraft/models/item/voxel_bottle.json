@@ -1,0 +1,7 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": { "layer0": "minecraft:item/glass_bottle" },
+  "overrides": [
+    { "predicate": { "powdercraft:filled": 1 }, "model": "powdercraft:item/voxel_bottle_filled" }
+  ]
+}

@@ -1,0 +1,6 @@
+{
+    "textures":  {
+                     "layer0":  "powdercraft:item/protactinium"
+                 },
+    "parent":  "minecraft:item/generated"
+}

@@ -1,0 +1,6 @@
+{
+    "textures":  {
+                     "layer0":  "powdercraft:item/honey"
+                 },
+    "parent":  "minecraft:item/generated"
+}

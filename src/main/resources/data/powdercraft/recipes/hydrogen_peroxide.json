@@ -1,0 +1,16 @@
+{
+    "type":  "minecraft:crafting_shapeless",
+    "category":  "misc",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:water_element"
+                        },
+                        {
+                            "item":  "powdercraft:oxygen"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:hydrogen_peroxide",
+                   "count":  4
+               }
+}

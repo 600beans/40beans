@@ -1,0 +1,16 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "category":  "misc",
+    "pattern":  [
+                    "XXX"
+                ],
+    "key":  {
+                "X":  {
+                          "item":  "minecraft:cyan_dye"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:ozone",
+                   "count":  12
+               }
+}

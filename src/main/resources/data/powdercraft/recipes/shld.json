@@ -1,0 +1,23 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "pattern":  [
+                    "GOG",
+                    "ODO",
+                    "GOG"
+                ],
+    "key":  {
+                "G":  {
+                          "item":  "minecraft:glass"
+                      },
+                "D":  {
+                          "item":  "minecraft:diamond"
+                      },
+                "O":  {
+                          "item":  "minecraft:obsidian"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:shld",
+                   "count":  12
+               }
+}

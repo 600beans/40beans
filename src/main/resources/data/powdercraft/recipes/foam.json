@@ -1,0 +1,16 @@
+{
+    "type":  "minecraft:crafting_shapeless",
+    "category":  "misc",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:water_element"
+                        },
+                        {
+                            "item":  "powdercraft:soap"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:foam",
+                   "count":  4
+               }
+}

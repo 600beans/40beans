@@ -1,0 +1,23 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "pattern":  [
+                    "SRS",
+                    "RPR",
+                    "SRS"
+                ],
+    "key":  {
+                "S":  {
+                          "item":  "powdercraft:snow_element"
+                      },
+                "P":  {
+                          "item":  "powdercraft:pump"
+                      },
+                "R":  {
+                          "item":  "minecraft:redstone"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:dcel",
+                   "count":  12
+               }
+}

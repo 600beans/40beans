@@ -1,0 +1,22 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "category":  "misc",
+    "ingredients":  [
+                        {
+                            "item":  "minecraft:snowball"
+                        },
+                        {
+                            "item":  "minecraft:snowball"
+                        },
+                        {
+                            "item":  "minecraft:snowball"
+                        },
+                        {
+                            "item":  "minecraft:snowball"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:snow_element",
+                   "count":  12
+               }
+}

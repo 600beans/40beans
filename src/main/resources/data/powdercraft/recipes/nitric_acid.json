@@ -1,0 +1,16 @@
+{
+    "type":  "minecraft:crafting_shapeless",
+    "category":  "misc",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:nitrate"
+                        },
+                        {
+                            "item":  "powdercraft:acid"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:nitric_acid",
+                   "count":  4
+               }
+}

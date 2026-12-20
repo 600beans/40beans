@@ -1,0 +1,6 @@
+{
+    "textures":  {
+                     "layer0":  "powdercraft:item/tantalum"
+                 },
+    "parent":  "minecraft:item/generated"
+}

@@ -1,0 +1,20 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "pattern":  [
+                    "ICI",
+                    "C C",
+                    "ICI"
+                ],
+    "key":  {
+                "C":  {
+                          "item":  "minecraft:chest"
+                      },
+                "I":  {
+                          "item":  "minecraft:iron_ingot"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:stor",
+                   "count":  12
+               }
+}

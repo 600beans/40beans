@@ -1,0 +1,23 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "pattern":  [
+                    "TNT",
+                    "NGN",
+                    "TNT"
+                ],
+    "key":  {
+                "G":  {
+                          "item":  "powdercraft:gunpowder"
+                      },
+                "T":  {
+                          "item":  "minecraft:tnt"
+                      },
+                "N":  {
+                          "item":  "powdercraft:nitrate"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:c5",
+                   "count":  12
+               }
+}

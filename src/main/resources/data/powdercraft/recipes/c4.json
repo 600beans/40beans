@@ -1,0 +1,18 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "minecraft:tnt"
+                        },
+                        {
+                            "item":  "powdercraft:nitrate"
+                        },
+                        {
+                            "item":  "powdercraft:oil"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:c4",
+                   "count":  12
+               }
+}

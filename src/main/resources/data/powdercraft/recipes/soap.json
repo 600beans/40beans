@@ -1,0 +1,16 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "category":  "misc",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:oil"
+                        },
+                        {
+                            "item":  "powdercraft:snow_element"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:soap",
+                   "count":  12
+               }
+}

@@ -1,0 +1,17 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "category":  "misc",
+    "pattern":  [
+                    "XX",
+                    "XX"
+                ],
+    "key":  {
+                "X":  {
+                          "item":  "minecraft:clay_ball"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:clay",
+                   "count":  12
+               }
+}

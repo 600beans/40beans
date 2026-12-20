@@ -1,0 +1,18 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:uranium"
+                        },
+                        {
+                            "item":  "powdercraft:neutron"
+                        },
+                        {
+                            "item":  "minecraft:blaze_powder"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:plutonium",
+                   "count":  12
+               }
+}

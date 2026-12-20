@@ -1,0 +1,12 @@
+{
+  "variants": {
+    "charge=0": { "model": "powdercraft:block/vibranium" },
+    "charge=1": { "model": "powdercraft:block/vibranium" },
+    "charge=2": { "model": "powdercraft:block/vibranium" },
+    "charge=3": { "model": "powdercraft:block/vibranium" },
+    "charge=4": { "model": "powdercraft:block/vibranium" },
+    "charge=5": { "model": "powdercraft:block/vibranium" },
+    "charge=6": { "model": "powdercraft:block/vibranium" },
+    "charge=7": { "model": "powdercraft:block/vibranium" }
+  }
+}

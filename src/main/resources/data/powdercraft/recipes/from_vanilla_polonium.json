@@ -1,0 +1,17 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "category":  "misc",
+    "pattern":  [
+                    " X",
+                    "XX"
+                ],
+    "key":  {
+                "X":  {
+                          "item":  "minecraft:redstone"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:polonium",
+                   "count":  12
+               }
+}

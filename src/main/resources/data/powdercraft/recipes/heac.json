@@ -1,0 +1,20 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "pattern":  [
+                    "CCC",
+                    "CHC",
+                    "CCC"
+                ],
+    "key":  {
+                "H":  {
+                          "item":  "powdercraft:heater"
+                      },
+                "C":  {
+                          "item":  "minecraft:copper_ingot"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:heac",
+                   "count":  12
+               }
+}

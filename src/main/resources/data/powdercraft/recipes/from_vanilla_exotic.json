@@ -1,0 +1,16 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "category":  "misc",
+    "pattern":  [
+                    "X"
+                ],
+    "key":  {
+                "X":  {
+                          "item":  "minecraft:echo_shard"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:exotic",
+                   "count":  12
+               }
+}

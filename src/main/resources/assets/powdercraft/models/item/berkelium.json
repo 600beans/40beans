@@ -1,0 +1,6 @@
+{
+    "textures":  {
+                     "layer0":  "powdercraft:item/berkelium"
+                 },
+    "parent":  "minecraft:item/generated"
+}

@@ -1,0 +1,16 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "category":  "misc",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:void"
+                        },
+                        {
+                            "item":  "powdercraft:refined_obsidian"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:osmium",
+                   "count":  12
+               }
+}

@@ -1,0 +1,12 @@
+﻿{
+  "parent": "minecraft:item/generated",
+  "textures": { "layer0": "powdercraft:item/voxel_bowl" },
+  "overrides": [
+    { "predicate": { "powdercraft:fill": 0.1667 }, "model": "powdercraft:item/voxel_bowl_fill1" },
+    { "predicate": { "powdercraft:fill": 0.3333 }, "model": "powdercraft:item/voxel_bowl_fill2" },
+    { "predicate": { "powdercraft:fill": 0.5 },    "model": "powdercraft:item/voxel_bowl_fill3" },
+    { "predicate": { "powdercraft:fill": 0.6667 }, "model": "powdercraft:item/voxel_bowl_fill4" },
+    { "predicate": { "powdercraft:fill": 0.8333 }, "model": "powdercraft:item/voxel_bowl_fill5" },
+    { "predicate": { "powdercraft:fill": 1.0 },    "model": "powdercraft:item/voxel_bowl_fill6" }
+  ]
+}

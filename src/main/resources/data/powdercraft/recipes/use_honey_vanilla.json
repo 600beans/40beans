@@ -1,0 +1,13 @@
+{
+    "type":  "minecraft:crafting_shapeless",
+    "category":  "misc",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:honey"
+                        }
+                    ],
+    "result":  {
+                   "item":  "minecraft:honey_bottle",
+                   "count":  1
+               }
+}

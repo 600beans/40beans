@@ -1,0 +1,15 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:refined_obsidian"
+                        },
+                        {
+                            "item":  "powdercraft:noble_gas"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:catalyst",
+                   "count":  12
+               }
+}

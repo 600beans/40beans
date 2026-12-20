@@ -1,0 +1,22 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "category":  "misc",
+    "ingredients":  [
+                        {
+                            "item":  "minecraft:ice"
+                        },
+                        {
+                            "item":  "minecraft:ice"
+                        },
+                        {
+                            "item":  "minecraft:ice"
+                        },
+                        {
+                            "item":  "minecraft:ice"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:cooler",
+                   "count":  12
+               }
+}

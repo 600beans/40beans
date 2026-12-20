@@ -1,0 +1,13 @@
+{
+  "type": "powdercraft:lab_void",
+  "generator": {
+    "type": "minecraft:flat",
+    "settings": {
+      "biome": "minecraft:the_void",
+      "layers": [
+        { "block": "minecraft:air", "height": 256 }
+      ],
+      "structures": { "structures": {} }
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+    "textures":  {
+                     "layer0":  "powdercraft:item/roentgenium"
+                 },
+    "parent":  "minecraft:item/generated"
+}

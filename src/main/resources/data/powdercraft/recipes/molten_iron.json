@@ -1,0 +1,15 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:iron"
+                        },
+                        {
+                            "item":  "powdercraft:lava_element"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:molten_iron",
+                   "count":  12
+               }
+}

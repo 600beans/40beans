@@ -1,0 +1,17 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "category":  "misc",
+    "pattern":  [
+                    "X",
+                    "X"
+                ],
+    "key":  {
+                "X":  {
+                          "item":  "minecraft:slime_ball"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:napalm",
+                   "count":  12
+               }
+}

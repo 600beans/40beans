@@ -1,0 +1,16 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "category":  "misc",
+    "pattern":  [
+                    "XXX"
+                ],
+    "key":  {
+                "X":  {
+                          "item":  "minecraft:blue_dye"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:deuterium",
+                   "count":  12
+               }
+}

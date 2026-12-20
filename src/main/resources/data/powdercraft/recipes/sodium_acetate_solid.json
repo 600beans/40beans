@@ -1,0 +1,13 @@
+{
+    "type":  "minecraft:crafting_shapeless",
+    "category":  "misc",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:sodium_acetate"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:sodium_acetate_solid",
+                   "count":  4
+               }
+}

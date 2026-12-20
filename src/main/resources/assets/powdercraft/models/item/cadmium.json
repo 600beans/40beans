@@ -1,0 +1,6 @@
+{
+    "textures":  {
+                     "layer0":  "powdercraft:item/cadmium"
+                 },
+    "parent":  "minecraft:item/generated"
+}

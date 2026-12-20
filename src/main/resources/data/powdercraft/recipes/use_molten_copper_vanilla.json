@@ -1,0 +1,13 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    {
+      "item": "powdercraft:molten_copper"
+    }
+  ],
+  "result": {
+    "item": "minecraft:copper_ingot",
+    "count": 2
+  }
+}

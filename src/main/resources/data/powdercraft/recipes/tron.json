@@ -1,0 +1,23 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "pattern":  [
+                    "GEG",
+                    "EPE",
+                    "GEG"
+                ],
+    "key":  {
+                "G":  {
+                          "item":  "minecraft:glowstone_dust"
+                      },
+                "E":  {
+                          "item":  "powdercraft:electron"
+                      },
+                "P":  {
+                          "item":  "powdercraft:plasma"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:tron",
+                   "count":  12
+               }
+}

@@ -1,0 +1,16 @@
+{
+    "type":  "minecraft:crafting_shapeless",
+    "category":  "misc",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:gunpowder"
+                        },
+                        {
+                            "item":  "powdercraft:oxygen"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:nitrogen_dioxide",
+                   "count":  4
+               }
+}

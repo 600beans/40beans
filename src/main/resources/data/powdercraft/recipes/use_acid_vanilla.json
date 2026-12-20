@@ -1,0 +1,13 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    {
+      "item": "powdercraft:acid"
+    }
+  ],
+  "result": {
+    "item": "minecraft:lime_dye",
+    "count": 2
+  }
+}

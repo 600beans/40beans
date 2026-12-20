@@ -1,0 +1,6 @@
+{
+    "textures":  {
+                     "layer0":  "powdercraft:item/darmstadtium"
+                 },
+    "parent":  "minecraft:item/generated"
+}

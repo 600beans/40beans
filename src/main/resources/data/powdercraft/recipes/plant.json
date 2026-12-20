@@ -1,0 +1,15 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:wood"
+                        },
+                        {
+                            "item":  "powdercraft:clay"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:plant",
+                   "count":  12
+               }
+}

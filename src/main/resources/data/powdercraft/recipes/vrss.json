@@ -1,0 +1,15 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:steel"
+                        },
+                        {
+                            "item":  "powdercraft:vibranium"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:vrss",
+                   "count":  12
+               }
+}

@@ -1,0 +1,12 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:gel"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:wax",
+                   "count":  12
+               }
+}

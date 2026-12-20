@@ -1,0 +1,5 @@
+{
+  "type":"minecraft:crafting_shapeless",
+  "ingredients":[{"item":"powdercraft:sawdust"},{"item":"powdercraft:sawdust"},{"item":"powdercraft:sawdust"}],
+  "result":{"item":"minecraft:paper","count":1}
+}

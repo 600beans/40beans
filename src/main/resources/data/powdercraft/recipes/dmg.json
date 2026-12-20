@@ -1,0 +1,23 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "pattern":  [
+                    "ISI",
+                    "SRS",
+                    "ISI"
+                ],
+    "key":  {
+                "S":  {
+                          "item":  "powdercraft:acid"
+                      },
+                "I":  {
+                          "item":  "minecraft:iron_ingot"
+                      },
+                "R":  {
+                          "item":  "minecraft:redstone"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:dmg",
+                   "count":  12
+               }
+}

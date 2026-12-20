@@ -1,0 +1,16 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "category":  "misc",
+    "pattern":  [
+                    "X X"
+                ],
+    "key":  {
+                "X":  {
+                          "item":  "minecraft:white_dye"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:salt",
+                   "count":  12
+               }
+}

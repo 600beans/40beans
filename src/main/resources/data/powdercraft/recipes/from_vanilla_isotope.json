@@ -1,0 +1,17 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "category":  "misc",
+    "pattern":  [
+                    "X",
+                    "X"
+                ],
+    "key":  {
+                "X":  {
+                          "item":  "minecraft:lapis_lazuli"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:isotope",
+                   "count":  12
+               }
+}

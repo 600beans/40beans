@@ -1,0 +1,18 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:containment_casing"
+                        },
+                        {
+                            "item":  "powdercraft:uranium"
+                        },
+                        {
+                            "item":  "powdercraft:refined_obsidian"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:reactor_core",
+                   "count":  12
+               }
+}

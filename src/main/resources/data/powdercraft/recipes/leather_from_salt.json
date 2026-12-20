@@ -1,0 +1,5 @@
+{
+  "type":"minecraft:crafting_shapeless",
+  "ingredients":[{"item":"powdercraft:salt"},{"item":"minecraft:rotten_flesh"}],
+  "result":{"item":"minecraft:leather","count":1}
+}

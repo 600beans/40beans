@@ -1,0 +1,15 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:insulator"
+                        },
+                        {
+                            "item":  "powdercraft:dye"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:resist",
+                   "count":  12
+               }
+}

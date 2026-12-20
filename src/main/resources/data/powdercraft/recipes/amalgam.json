@@ -1,0 +1,16 @@
+{
+    "type":  "minecraft:crafting_shapeless",
+    "category":  "misc",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:mercury"
+                        },
+                        {
+                            "item":  "powdercraft:gold"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:amalgam",
+                   "count":  4
+               }
+}

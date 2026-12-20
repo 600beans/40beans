@@ -1,0 +1,23 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "pattern":  [
+                    "GVG",
+                    "VBV",
+                    "GVG"
+                ],
+    "key":  {
+                "G":  {
+                          "item":  "powdercraft:gunpowder"
+                      },
+                "B":  {
+                          "item":  "minecraft:tnt"
+                      },
+                "V":  {
+                          "item":  "powdercraft:void"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:gravity_bomb",
+                   "count":  12
+               }
+}

@@ -1,0 +1,19 @@
+.gradle/
+build/
+run/
+.idea/
+*.iml
+.classpath
+.project
+.settings/
+eclipse/
+
+# Extraction leftovers at the project root (real resources live in src/main/resources)
+/com/
+/assets/
+/data/
+/META-INF/
+temp/
+logs/
+*.log
+*.class

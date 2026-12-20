@@ -1,0 +1,18 @@
+{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "minecraft:stone"
+                        },
+                        {
+                            "item":  "powdercraft:water_element"
+                        },
+                        {
+                            "item":  "powdercraft:sand_element"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:cnct",
+                   "count":  12
+               }
+}

@@ -1,0 +1,18 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "ingredients":  [
+                        {
+                            "item":  "minecraft:tnt"
+                        },
+                        {
+                            "item":  "powdercraft:gunpowder"
+                        },
+                        {
+                            "item":  "powdercraft:flame"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:bomb",
+                   "count":  12
+               }
+}

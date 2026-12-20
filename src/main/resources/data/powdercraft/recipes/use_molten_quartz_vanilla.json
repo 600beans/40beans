@@ -1,0 +1,13 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    {
+      "item": "powdercraft:molten_quartz"
+    }
+  ],
+  "result": {
+    "item": "minecraft:quartz_block",
+    "count": 1
+  }
+}

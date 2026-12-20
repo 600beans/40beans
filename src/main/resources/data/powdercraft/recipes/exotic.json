@@ -1,0 +1,23 @@
+﻿{
+    "type":  "minecraft:crafting_shaped",
+    "pattern":  [
+                    "GNG",
+                    "NDN",
+                    "GNG"
+                ],
+    "key":  {
+                "G":  {
+                          "item":  "minecraft:glowstone_dust"
+                      },
+                "D":  {
+                          "item":  "minecraft:diamond"
+                      },
+                "N":  {
+                          "item":  "powdercraft:neutron"
+                      }
+            },
+    "result":  {
+                   "item":  "powdercraft:exotic",
+                   "count":  12
+               }
+}

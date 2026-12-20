@@ -1,0 +1,19 @@
+﻿{
+    "type":  "minecraft:crafting_shapeless",
+    "category":  "misc",
+    "ingredients":  [
+                        {
+                            "item":  "powdercraft:containment_casing"
+                        },
+                        {
+                            "item":  "powdercraft:heater"
+                        },
+                        {
+                            "item":  "powdercraft:containment_glass"
+                        }
+                    ],
+    "result":  {
+                   "item":  "powdercraft:heat_chamber",
+                   "count":  12
+               }
+}
