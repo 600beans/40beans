@@ -182,6 +182,17 @@ public final class PerfProbe {
                     .append(com.powdercraft.block.VoxelSim.rxSuccessOf(id)).append('/')
                     .append(com.powdercraft.block.VoxelSim.rxNsOf(id) / 1000L).append("us");
         }
+        // Lava-branch split (sampled invocations only; attempts are on the react line above).
+        sb.append(" | lava: waterRN=").append(com.powdercraft.block.VoxelSim.lvNsAvg(0))
+                .append("ns(n=").append(com.powdercraft.block.VoxelSim.lvCount(0))
+                .append(") sandRN=").append(com.powdercraft.block.VoxelSim.lvNsAvg(1))
+                .append("ns(n=").append(com.powdercraft.block.VoxelSim.lvCount(1))
+                .append(") oil=").append(com.powdercraft.block.VoxelSim.lvNsAvg(2))
+                .append("ns(n=").append(com.powdercraft.block.VoxelSim.lvCount(2))
+                .append(") world=").append(com.powdercraft.block.VoxelSim.lvNsAvg(3))
+                .append("ns(n=").append(com.powdercraft.block.VoxelSim.lvCount(3))
+                .append(") rest=").append(com.powdercraft.block.VoxelSim.lvNsAvg(4))
+                .append("ns(n=").append(com.powdercraft.block.VoxelSim.lvCount(4)).append(')');
         com.powdercraft.block.VoxelSim.resetRx();
         com.powdercraft.block.VoxelSim.resetSl();
         org.slf4j.LoggerFactory.getLogger("powdercraft").info(sb.toString());

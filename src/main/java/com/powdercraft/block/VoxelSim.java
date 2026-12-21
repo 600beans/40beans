@@ -388,10 +388,19 @@ public final class VoxelSim {
         return ids;
     }
 
+    private static final long[] lvNs = new long[5];
+    private static final int[] lvN = new int[5];
+
+    /** Sampled lava-branch cost per section: 0 water RN, 1 sand RN, 2 oil loop, 3 world reactions, 4 rest. */
+    public static long lvNsAvg(int i) { return i < 0 || i >= lvNs.length || lvN[i] == 0 ? 0L : lvNs[i] / lvN[i]; }
+    public static int lvCount(int i) { return i < 0 || i >= lvN.length ? 0 : lvN[i]; }
+
     public static void resetRx() {
         rxInnerNs = 0L;
         rxBeginNs = 0L;
         rxSamples = 0;
+        java.util.Arrays.fill(lvNs, 0L);
+        java.util.Arrays.fill(lvN, 0);
         java.util.Arrays.fill(rxAttempts, 0);
         java.util.Arrays.fill(rxSuccess, 0);
         java.util.Arrays.fill(rxNsPerId, 0L);
@@ -11351,6 +11360,7 @@ public final class VoxelSim {
 
         /* ---- temperature / water interactions ----------------------------------------- */
         if (id == Voxels.LAVA_ELEMENT) {
+            long lvTp = rxSample ? System.nanoTime() : 0L;
             // MC rule: lava poured *onto* water quenches into cobblestone (never the other way round)
             if (get(x, y - 1, z) == Voxels.WATER_ELEMENT) {
                 morph(x, y, z, Voxels.STONE);
@@ -11362,6 +11372,7 @@ public final class VoxelSim {
                 return true;
             }
             int d = randomNeighbour(x, y, z, Voxels.WATER_ELEMENT);
+            if (rxSample) { long now = System.nanoTime(); lvNs[0] += now - lvTp; lvN[0]++; lvTp = now; }
             if (d >= 0 && r.nextFloat() < Voxels.reactionChance(Voxels.LAVA_ELEMENT, Voxels.WATER_ELEMENT, 0.16F)) {
                 put(x + DX[d], y + DY[d], z + DZ[d], Voxels.STEAM, 120.0F);
                 morph(x, y, z, Voxels.STONE);
@@ -11371,6 +11382,7 @@ public final class VoxelSim {
                 return true;
             }
             d = randomNeighbour(x, y, z, Voxels.SAND_ELEMENT);
+            if (rxSample) { long now = System.nanoTime(); lvNs[1] += now - lvTp; lvN[1]++; lvTp = now; }
             if (d >= 0 && r.nextFloat() < Voxels.reactionChance(Voxels.LAVA_ELEMENT, Voxels.SAND_ELEMENT, 0.08F)) {
                 put(x + DX[d], y + DY[d], z + DZ[d], Voxels.GLASS, 900.0F);
                 dropVanilla(self.getBlockPos(), new ItemStack(Items.GLASS), 0.10F);
@@ -11382,7 +11394,10 @@ public final class VoxelSim {
                     put(x + DX[i], y + DY[i], z + DZ[i], Voxels.FLAME);
                 }
             }
+            if (rxSample) { long now = System.nanoTime(); lvNs[2] += now - lvTp; lvN[2]++; lvTp = now; }
             worldReactions(id, x, y, z);
+            if (rxSample) { long now = System.nanoTime(); lvNs[3] += now - lvTp; lvN[3]++; lvTp = now; }
+            if (rxSample) { lvNs[4] += System.nanoTime() - lvTp; lvN[4]++; }
             return false;
         }
         if (id == Voxels.SAND_ELEMENT) {
