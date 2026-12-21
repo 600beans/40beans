@@ -209,8 +209,9 @@ public final class ClientEvents {
         g.drawString(mc.font, "Powdercraft debug", x, y, 0xFFFFFF); y += line;
         g.drawString(mc.font, "FPS " + mc.getFps(), x, y, green); y += line;
         // ---- Client render block (per frame) ----
-        g.drawString(mc.font, String.format(java.util.Locale.ROOT, "render %.2f ms  rebuild %.2f ms (%d, %d deferred)",
+        g.drawString(mc.font, String.format(java.util.Locale.ROOT, "render %.2f ms  setup %.2f ms  rebuild %.2f ms (%d, %d deferred)",
                 com.powdercraft.client.VoxelRenderer.frameRenderNs / 1_000_000.0,
+                com.powdercraft.client.VoxelRenderer.frameSetupNs / 1_000_000.0,
                 com.powdercraft.client.VoxelRenderer.frameRebuildNs / 1_000_000.0,
                 com.powdercraft.client.VoxelRenderer.frameRebuilds,
                 com.powdercraft.client.VoxelRenderer.frameDeferredRebuilds), x, y, green); y += line;

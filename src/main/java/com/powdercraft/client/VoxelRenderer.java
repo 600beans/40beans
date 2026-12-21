@@ -73,7 +73,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         int dynStep = -1;
         final int shape;
         final int cap;
-        final boolean fullBits; // stored as ClientSimState.fullBits: full bits OR shader pack active
+        final boolean fullBits; // stored as fsFullBits: full bits OR shader pack active
         int color;
         long meshTime;
         final int[] visible;
@@ -182,6 +182,12 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
     public static int frameVisited, frameEmitted, frameStaticSlots, frameDynSlots;
     public static int frameStaticQuads, frameDynQuads, frameCulled;
     private static int capHitFrames, capFrames;
+    // ---- Frame-level snapshot of render flags (MirrorPass state is deliberately never cached) ----
+    private static int fsBloomLevel;
+    private static boolean fsDither, fsSheen, fsTrails, fsShimmer, fsFullBits;
+    private static long frameNowMs;
+    private static long frameGameTime = -1L;
+    public static long frameSetupNs;
     // ---- Sampled emission profiling: 1 in 512 voxels, every category timed on a sample ----
     private static final int PROF_MASK = 4095;
     public static final int PC_PREP = 0, PC_COLOR = 1, PC_COND = 2, PC_GEOM = 3, PC_CULL = 4,
@@ -269,6 +275,16 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             recordsVerified = true;
             verifyDrawRecords();
         }
+        // Snapshot the render toggles once per frame: the draw loop reads them thousands of times.
+        fsBloomLevel = ClientSimState.bloomLevel;
+        fsDither = ClientSimState.ditherDissolve;
+        fsSheen = ClientSimState.liquidSheen;
+        fsTrails = ClientSimState.motionTrails;
+        fsShimmer = ClientSimState.heatShimmer;
+        fsFullBits = ClientSimState.fullBits;
+        frameNowMs = System.nanoTime() / 1_000_000L;
+        frameGameTime = -1L; // resolved lazily: needs a Level
+        frameSetupNs = 0L;
         Tuning t = tuning();
         rawLastFrame = rawThisFrame;
         rawThisFrame = 0;
@@ -366,22 +382,28 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
     /** The draw itself; measured as a whole by {@link #render} (overlay instrumentation). */
     private void renderBody(VoxelBlockEntity be, float partialTick, PoseStack pose, MultiBufferSource buffers,
                        int light, int overlay) {
+        long setupStart = System.nanoTime();
         Tuning t = tuning();
         MirrorPass.addField(be);
-        long nowMs = System.nanoTime() / 1_000_000L;
+        long nowMs = frameNowMs;
         int refresh = t.refreshMs;
+        // Game time is a frame constant: resolve it once (needs a Level, so lazily).
+        if (frameGameTime < 0L) {
+            frameGameTime = be.getLevel() == null ? 0L : be.getLevel().getGameTime();
+        }
         // One time value for every colour path: cached mesh, recolour and animated refresh must
         // agree, otherwise animated elements (lava especially) snap between two palettes and blink.
-        float time = (be.getLevel() == null ? 0.0F : (be.getLevel().getGameTime() + partialTick) / 20.0F);
+        float time = (frameGameTime + partialTick) / 20.0F;
         Cached cache = CACHE.get(be);
         int cap = Math.min(t.cap, Math.min(be.simSize(), 131072));
         boolean stale = cache == null || cache.shape != be.shapeVersion || cache.color != be.colorVersion
-                || cache.cap != cap || cache.fullBits != ClientSimState.fullBits;
+                || cache.cap != cap || cache.fullBits != fsFullBits;
+        frameSetupNs += System.nanoTime() - setupStart;
         if (stale && (cache == null || nowMs - cache.meshTime >= refresh)) {
             // Heat/pressure colour changes keep the same sampled pixels: patch the cached arrays instead
             // of rescanning 4096 cells. Shape or cap changes replace the sampled mesh.
             boolean replace = cache == null || cache.shape != be.shapeVersion || cache.cap != cap
-                    || cache.fullBits != ClientSimState.fullBits;
+                    || cache.fullBits != fsFullBits;
             // Rebuild budget: at most 6 geometry rebuilds per frame (render thread). Excess
             // stale fields draw their previous cache this frame and rebuild next frame - spreading
             // the herd that otherwise spikes frames (and stalls packet processing) at scale.
@@ -665,7 +687,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                 if (d2 > 16384.0D) { frameCulled++; if (profSample) profPathN[PP_CULL]++; continue; }
             }
             profMark(PC_CULL);
-            boolean bloom = ClientSimState.bloomLevel > 0 && shouldBloom(id, be.t[i], be.tint[i]);
+            boolean bloom = fsBloomLevel > 0 && shouldBloom(id, be.t[i], be.tint[i]);
             if (bloom) {
                 anyBloom = true;
                 // Lift the core toward white but keep some of its own hue, so a glowing voxel reads
@@ -681,8 +703,8 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             profCreature = creature;
             if (profSample && creature) profPathN[PP_CREATURE]++;
             int vx = 0, vy = 0, vz = 0;
-            if (creature || ClientSimState.ditherDissolve || ClientSimState.liquidSheen
-                    || ClientSimState.motionTrails || ClientSimState.heatShimmer
+            if (creature || fsDither || fsSheen
+                    || fsTrails || fsShimmer
                     || ((be.life[i] & 0xFF) > 0 && (rec & DR_GAS_OR_ENERGY) != 0)) {
                 vx = i % sn2; vy = (i / sn2) % sn2; vz = i / (sn2 * sn2);
             }
@@ -693,7 +715,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             // regular lines at distance, hash just looks like dispersing grain.
             {
                 int life = be.life[i] & 0xFF;
-                if (life > 0 && ((rec & DR_GAS_OR_ENERGY) != 0 || ClientSimState.ditherDissolve)) {
+                if (life > 0 && ((rec & DR_GAS_OR_ENERGY) != 0 || fsDither)) {
                     int maxL = VoxelColors.maxLifeOf(id);
                     // Smooth dissipation: full density for the first quarter of life, then a
                     // smoothstepped speckle-thin to nothing over the remaining 75% (was linear
@@ -713,7 +735,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                 }
             }
             // Slow sheen across exposed liquid surfaces (the "calm water" look stays the default).
-            if (ClientSimState.liquidSheen && cache.liquid[j] == 2) {
+            if (fsSheen && cache.liquid[j] == 2) {
                 float sh = 0.90F + 0.10F * (float) Math.sin(time * 1.6F + vx * 0.35F + vz * 0.27F);
                 r = Math.min(255, (int) (r * sh) + 6);
                 g = Math.min(255, (int) (g * sh) + 6);
@@ -772,7 +794,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             // jumped several cells can be drawn as one tapering quad spanning the path it took.
             // Opt-in only: the Simulation settings "Motion trails" toggle decides, because the
             // streaks read as vertical smears on ordinary falling matter.
-            if (ClientSimState.motionTrails) {
+            if (fsTrails) {
                 float tvx = be.vx[i], tvy = be.vy[i], tvz = be.vz[i];
                 float tsp2 = tvx * tvx + tvy * tvy + tvz * tvz;
                 if (tsp2 > 0.25F) {
@@ -782,7 +804,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                             be.voxelScaleX(), be.voxelScaleY(), be.voxelScaleZ());
                 }
             }
-            if (ClientSimState.fullBits) {
+            if (fsFullBits) {
                 // Full bits: the voxel fills its whole cell like a Chisel & Bits bit. Only exposed
                 // camera-facing faces are emitted, so interior voxels cost nothing.
                 // Binary greedy meshing: static, non-animated cubes defer to the same per-slice
@@ -804,7 +826,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                 continue;
             }
             float shimR = 0.0F, shimU = 0.0F;
-            if (ClientSimState.heatShimmer && be.t[i] > 250.0F) {
+            if (fsShimmer && be.t[i] > 250.0F) {
                 // Hot pixels wobble a little: purely cosmetic, no particle cost.
                 float ph = time * 7.0F + (vx * 13 + vy * 7 + vz * 17) * 0.3F;
                 shimR = (float) Math.sin(ph) * 0.10F * scale;
@@ -832,7 +854,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
 
         // Secondary leak pixels are flat billboards; in full-bit mode they would break the box
         // look and cost extra quads, so the primary set is the only one drawn.
-        int smallCount = ClientSimState.fullBits ? 0 : cache.small.length;
+        int smallCount = fsFullBits ? 0 : cache.small.length;
         int smallStart = step <= 1 ? 0 : firstSample(offset, step, smallCount);
         for (int j = smallStart; j < smallCount; j += step) {
             frameQuadsSmall++;
@@ -858,7 +880,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             if (id == Voxels.DUSTY || id == Voxels.GLOW_MOTE) secScale *= 0.45F;
             else if (id == Voxels.FISH) secScale *= 1.6F;
             int sr = (packed >>> 16) & 255, sgc = (packed >>> 8) & 255, sb = packed & 255;
-            if (ClientSimState.bloomLevel > 0 && shouldBloom(id, be.t[i], be.tint[i])) {
+            if (fsBloomLevel > 0 && shouldBloom(id, be.t[i], be.tint[i])) {
                 int lift = bloomLift();
                 sr = Math.min(255, sr + lift); sgc = Math.min(255, sgc + lift); sb = Math.min(255, sb + lift);
             }
@@ -884,7 +906,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                 if (!shouldBloom(id, be.t[i], be.tint[i])) continue;
                 // Full-bit cubes already read as solid glowing blocks; the halo quad per voxel is
                 // the expensive part, so in box mode only the special flare elements get one.
-                if (ClientSimState.fullBits && !isFlareVoxel(id)) continue;
+                if (fsFullBits && !isFlareVoxel(id)) continue;
                 // Cluster suppression: a halo buried inside a glowing mass is fully overlapped by
                 // its neighbours' halos - dropping it is invisible while cutting thousands of quads.
                 if (buriedGlow(be.c, be.t, sn2, i % sn2, (i / sn2) % sn2, i / (sn2 * sn2))) continue;
@@ -1205,7 +1227,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                         i % be.simN(), (i / be.simN()) % be.simN(), i / (be.simN() * be.simN()), time, cache.rainbow[j], cache.tints[j], be.life[i] & 0xFF);
             }
             int r = (packed >>> 16) & 255, g = (packed >>> 8) & 255, b = packed & 255, a = packed >>> 24;
-            if (ClientSimState.bloomLevel > 0 && shouldBloom(id, be.t[i], be.tint[i])) {
+            if (fsBloomLevel > 0 && shouldBloom(id, be.t[i], be.tint[i])) {
                 int lift = bloomLift();
                 r = Math.min(255, r + lift); g = Math.min(255, g + lift); b = Math.min(255, b + lift);
             }
@@ -1245,14 +1267,14 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         }
 
         // Same halo pass as loose dust, in the same batch so it cannot break batching.
-        if (ClientSimState.bloomLevel > 0) {
+        if (fsBloomLevel > 0) {
             int sn = be.simN();
             int budget = 4096;
             for (int j = 0; j < visible.length && budget > 0; j++) {
                 int i = visible[j];
                 int id = cache.ids[j];
                 if (!shouldBloom(id, be.t[i], be.tint[i])) continue;
-                if (ClientSimState.fullBits && !isFlareVoxel(id)) continue;
+                if (fsFullBits && !isFlareVoxel(id)) continue;
                 if (buriedGlow(be.c, be.t, sn, i % sn, (i / sn) % sn, i / (sn * sn))) continue;
                 budget--;
                 int packed = cache.rgba[j];
@@ -1645,7 +1667,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                     if (surroundedByOpaque(c, sn, x, y, z)
                             || (t.cullSame && surroundedBySame(c, sn, x, y, z, id))) continue;
                     Voxels.K kind = Voxels.kind(id);
-                    if (ClientSimState.fullBits && kind == Voxels.K.GAS
+                    if (fsFullBits && kind == Voxels.K.GAS
                             && (((i * 0x9E3779B1) >>> 7) & 1) == 1) continue;
                     float speed = (float) Math.sqrt(be.vx[i] * be.vx[i] + be.vy[i] * be.vy[i]
                             + be.vz[i] * be.vz[i]);
@@ -1696,7 +1718,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                     SCRATCH_RAINBOW[n] = be.rainbow[i];
                     SCRATCH_DYNAMIC[n] = (byte) (dyn ? 1 : 0);
                     SCRATCH_LIQUID[n] = (byte) liquidFlag;
-                    SCRATCH_FACES[n] = (Voxels.isWall(id) || ClientSimState.fullBits)
+                    SCRATCH_FACES[n] = (Voxels.isWall(id) || fsFullBits)
                             ? exposedFaces(c, sn, x, y, z, id) : (byte) 0;
                     SCRATCH_TINT[n] = be.tint[i];
                     SCRATCH_COLORS[n] = (a << 24) | rgb;
@@ -1784,7 +1806,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         int slabH = 4;
         int slabCount = sn / slabH;
         boolean reusable = prev != null && prev.slabs != null && prev.slabRanges != null
-                && prev.cap == cap && prev.fullBits == ClientSimState.fullBits;
+                && prev.cap == cap && prev.fullBits == fsFullBits;
         Slab[] slabs = new Slab[slabCount];
         int[] ranges = new int[slabCount + 1];
         int total = 0;
@@ -1834,7 +1856,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             System.arraycopy(slab.rainbows, 0, rainbows, at, len);
             System.arraycopy(slab.tints, 0, tints, at, len);
         }
-        Cached nc = new Cached(be.shapeVersion, be.colorVersion, cap, ClientSimState.fullBits, nowMs,
+        Cached nc = new Cached(be.shapeVersion, be.colorVersion, cap, fsFullBits, nowMs,
                 visible, ids, rgba, rainbows, dynamic, liquidArr, faces, tints,
                 new int[0], new short[0], new int[0], new byte[0], new byte[0], new int[0],
                 hasDynamic, centers, scramblePerm(total), sumEff, dynSlot, rec);
@@ -1870,7 +1892,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             // Full-bit boxes cover a whole cell, so the same amount of reaction gas reads twice as
             // dense. Draw only half of the gas voxels (deterministic by index, so it does not
             // flicker): steam/smoke clouds stay readable without doubling the fill.
-            if (ClientSimState.fullBits && kind == Voxels.K.GAS
+            if (fsFullBits && kind == Voxels.K.GAS
                     && (((i * 0x9E3779B1) >>> 7) & 1) == 1) continue;
             float speed = (float) Math.sqrt(be.vx[i] * be.vx[i] + be.vy[i] * be.vy[i]
                     + be.vz[i] * be.vz[i]);
@@ -1928,7 +1950,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             SCRATCH_RAINBOW[n] = be.rainbow[i];
             SCRATCH_DYNAMIC[n] = (byte) (dyn ? 1 : 0);
             SCRATCH_LIQUID[n] = (byte) liquidFlag;
-            SCRATCH_FACES[n] = (stable || Voxels.isWall(id) || ClientSimState.fullBits)
+            SCRATCH_FACES[n] = (stable || Voxels.isWall(id) || fsFullBits)
                     ? exposedFaces(c, sn, x, y, z, id) : (byte) 0;
             SCRATCH_TINT[n] = be.tint[i];
             SCRATCH_COLORS[n] = (a << 24) | rgb;
@@ -2060,7 +2082,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                 smallTints = java.util.Arrays.copyOf(smallTints, ss);
             }
         }
-        return new Cached(be.shapeVersion, be.colorVersion, cap, ClientSimState.fullBits, nowMs, visible, ids, rgba, rainbows,
+        return new Cached(be.shapeVersion, be.colorVersion, cap, fsFullBits, nowMs, visible, ids, rgba, rainbows,
                 dynamic, liquid, faces, tints, small, smallIds, smallRgba, smallRainbows, smallDynamic,
                 smallTints, hasDynamic, centers, scramblePerm(visible.length), effectiveN, dynSlot, rec);
     }
@@ -2457,7 +2479,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         }
         // Round-ish puff: overlapping squares at evenly spaced angles. More bloom level, more
         // squares: 3 on LOW, 4 on MEDIUM, 5 on HIGH.
-        int squares = Math.max(3, Math.min(5, ClientSimState.bloomLevel + 2));
+        int squares = Math.max(3, Math.min(5, fsBloomLevel + 2));
         for (int k = 0; k < squares; k++) {
             float ang = (float) (Math.PI * 0.5D * k / squares);
             float cos = (float) Math.cos(ang), sin = (float) Math.sin(ang);
@@ -2532,7 +2554,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
 
     /** Bloom core lift for the current LOW/MED/HIGH setting. */
     private static int bloomLift() {
-        return switch (ClientSimState.bloomLevel) {
+        return switch (fsBloomLevel) {
             case 1 -> 90;
             case 2 -> 120;
             case 3 -> 150;
@@ -2541,7 +2563,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
     }
 
     private static float haloSize() {
-        return switch (ClientSimState.bloomLevel) {
+        return switch (fsBloomLevel) {
             case 1 -> 1.15F;
             case 3 -> 1.50F;
             default -> 1.30F;
@@ -2549,7 +2571,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
     }
 
     private static int haloAlpha() {
-        return switch (ClientSimState.bloomLevel) {
+        return switch (fsBloomLevel) {
             case 1 -> 60;
             case 3 -> 90;
             default -> 75;
