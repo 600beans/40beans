@@ -56,6 +56,8 @@ public final class PowderConfig {
     public static final ForgeConfigSpec.IntValue LIQUID_SPREAD_SPEED;
     public static final ForgeConfigSpec.IntValue STREAM_SPEED;
     public static final ForgeConfigSpec.IntValue SPEED_SCALE;
+    /** Liquid-only speed multiplier in percent (water, lava, mercury...); 100 = shipped. */
+    public static final ForgeConfigSpec.IntValue LIQUID_SPEED_PERCENT;
     public static final ForgeConfigSpec.IntValue MOTION_SMOOTHNESS;
     public static final ForgeConfigSpec.DoubleValue FALL_STEP_VARIATION;
     public static final ForgeConfigSpec.IntValue MAX_FALL_STEPS_LOOSE;
@@ -93,6 +95,8 @@ public final class PowderConfig {
     public static final int FALL_STEP_CAP_DEFAULT = 3;
     /** Global motion multiplier in percent; the "Speed scale" slider sets this. */
     public static final int SPEED_SCALE_DEFAULT = 50;
+    /** Liquid-only speed multiplier default, in percent. */
+    public static final int LIQUID_SPEED_DEFAULT = 100;
     /** Sim-side motion smoothness percent (Motion smoothness slider); 100 = shipped feel. */
     public static final int MOTION_SMOOTHNESS_DEFAULT = 300;
     /** Liquid sideways-spread speed percent (Liquid spread speed slider); 100 = shipped feel. */
@@ -604,6 +608,10 @@ public final class PowderConfig {
         SPEED_SCALE = b.comment("Global speed multiplier for all voxel motion, in percent.",
                         "100 is the shipped speed; lower slows every voxel down.")
                 .defineInRange("speedScale", SPEED_SCALE_DEFAULT, 1, 100);
+        LIQUID_SPEED_PERCENT = b.comment("Liquid-only speed multiplier, in percent (100 = shipped).",
+                        "Raises or lowers how fast water, lava, mercury and other liquids fall",
+                        "without touching powders, gases or reactions.")
+                .defineInRange("liquidSpeedPercent", LIQUID_SPEED_DEFAULT, 1, 500);
         MOTION_SMOOTHNESS = b.comment("Sim-side motion smoothness, in percent (100 = shipped).",
                         "Higher: gentler fall acceleration, longer spread cooldowns, stickier headings - calmer voxels. Lower: snappier, livelier motion.")
                 .defineInRange("motionSmoothness", MOTION_SMOOTHNESS_DEFAULT, 0, 300);

@@ -48,6 +48,7 @@ public final class Voxels {
     private static volatile int fallStepCap = 10;
     /** Global motion multiplier (the "Speed scale" slider), 1.0 = shipped speed. */
     private static volatile float speedScale = 1.0F;
+    private static volatile float liquidSpeed = 1.0F;
     private static volatile float passesPerTick = 1.0F;
     /** Simulation passes per block tick (the TPS slider); motion is split across them. */
     private static volatile int tpsPasses = 1;
@@ -65,6 +66,7 @@ public final class Voxels {
         fallStepCap = Math.max(1, PowderConfig.FALL_STEP_CAP.get());
         // Locked (no UI slider): speed scale stays at the shipped 100% - fall cap + TPS cover speed.
         speedScale = Math.max(0.01F, Math.min(1.0F, PowderConfig.SPEED_SCALE.get() / 100.0F));
+        liquidSpeed = Math.max(0.01F, Math.min(5.0F, PowderConfig.LIQUID_SPEED_PERCENT.get() / 100.0F));
         tpsPasses = Math.max(1, PowderConfig.SIMULATION_PASSES_PER_STEP.get()); // live: debug slider
         // Passes per game tick: step-counted timers (cohesion, holds, cooldowns) divide by this
         // so raising TPS makes motion faster without shortening their real-time duration.
@@ -97,6 +99,11 @@ public final class Voxels {
     /** Global motion multiplier from the "Speed scale" slider (1.0 = shipped). */
     public static float speedScale() {
         return speedScale;
+    }
+
+    /** Liquid-only speed multiplier (1.0 = shipped), from the liquidSpeedPercent config. */
+    public static float liquidSpeed() {
+        return liquidSpeed;
     }
 
     /** Simulation passes per game tick; step-counted timers scale by it so TPS is feel-neutral. */
@@ -2031,7 +2038,8 @@ public final class Voxels {
         // millions of cell swaps per voxel per pass.
         int scaledCap = Math.max(1, (int) Math.round(looseStepCap() * fallSpeed / PowderConfig.FALL_SPEED_REFERENCE));
         int cap = Math.max(1, Math.min(fallCapLoose, scaledCap));
-        return Math.min(cap, spendFraction(steps * fallSpeed * jitter / 1024.0F));
+        float kindScale = kind(id) == K.LIQUID ? liquidSpeed : 1.0F;
+        return Math.min(cap, spendFraction(steps * fallSpeed * jitter * kindScale / 1024.0F));
     }
 
     /**
