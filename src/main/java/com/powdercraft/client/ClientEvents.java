@@ -222,6 +222,8 @@ public final class ClientEvents {
         g.drawString(mc.font, String.format(java.util.Locale.ROOT, "cap hit %.0f%%", com.powdercraft.client.VoxelRenderer.capHitPercent()), x, y, green); y += line;
         g.drawString(mc.font, "visited " + com.powdercraft.client.VoxelRenderer.frameVisited
                 + "  emitted " + com.powdercraft.client.VoxelRenderer.frameEmitted
+                + "  fast " + com.powdercraft.client.VoxelRenderer.frameFastVoxels
+                + "  special " + com.powdercraft.client.VoxelRenderer.frameSpecialVoxels
                 + "  culled " + com.powdercraft.client.VoxelRenderer.frameCulled
                 + String.format(java.util.Locale.ROOT, " (%.0f%%)",
                         100.0 * com.powdercraft.client.VoxelRenderer.frameCulled

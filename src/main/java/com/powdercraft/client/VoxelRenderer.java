@@ -181,6 +181,8 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
     public static int frameRebuilds, frameDeferredRebuilds;
     public static int frameVisited, frameEmitted, frameStaticSlots, frameDynSlots;
     public static int frameStaticQuads, frameDynQuads, frameCulled;
+    /** Voxels that took the ordinary-billboard fast path vs the general path. */
+    public static int frameFastVoxels, frameSpecialVoxels;
     private static int capHitFrames, capFrames;
     // ---- Frame-level snapshot of render flags (MirrorPass state is deliberately never cached) ----
     private static int fsBloomLevel;
@@ -309,6 +311,8 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         frameStaticQuads = 0;
         frameDynQuads = 0;
         frameCulled = 0;
+        frameFastVoxels = 0;
+        frameSpecialVoxels = 0;
         frameCamera = null;
         frameCamPos = null;
         frameBuffers = null;
@@ -687,6 +691,29 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                 if (d2 > 16384.0D) { frameCulled++; if (profSample) profPathN[PP_CULL]++; continue; }
             }
             profMark(PC_CULL);
+            // Ordinary-billboard fast path: a simple slot with no dynamic colour, no well/mirror,
+            // and no frame effect that could apply to it. Everything it needs (centres, offsets,
+            // cull) was already resolved above; it emits the exact same billboard as the slow path.
+            if (!fsTrails && !fsFullBits && cache.dynamic[j] == 0
+                    && (rec & (DR_WALL | DR_CREATURE | DR_GAS_OR_ENERGY)) == 0
+                    && ((rec >> 3) & 7) == 0 // default billboard scale only
+                    && id != Voxels.GRAVITY && id != Voxels.REFLECTION_GEL
+                    && (!fsSheen || cache.liquid[j] != 2)
+                    && (!fsShimmer || be.t[i] <= 250.0F)
+                    && (!fsDither || (be.life[i] & 0xFF) == 0)
+                    && (fsBloomLevel == 0 || !shouldBloom(id, be.t[i], be.tint[i]))) {
+                frameFastVoxels++;
+                int fvx = i % sn2, fvy = (i / sn2) % sn2, fvz = i / (sn2 * sn2);
+                CREATURE_OFF[0] = (float) (cx - (0.5D + (((fvx + 0.5D) / (double) sn2) - 0.5D) * sx));
+                CREATURE_OFF[1] = (float) (cy - (0.5D + (((fvy + 0.5D) / (double) sn2) - 0.5D) * sy));
+                CREATURE_OFF[2] = (float) (cz - (0.5D + (((fvz + 0.5D) / (double) sn2) - 0.5D) * sz));
+                birdQuad(vc, m, fvx, fvy, fvz, sn2, brx, bry, brz, bux, buy, buz,
+                        r, g, b, a, 0.0F, 0.0F, 1.0F, 1.0F, fsx, fsy, fsz);
+                frameEmitted++;
+                if (slotDyn) frameDynQuads++; else frameStaticQuads++;
+                continue;
+            }
+            frameSpecialVoxels++;
             boolean bloom = fsBloomLevel > 0 && shouldBloom(id, be.t[i], be.tint[i]);
             if (bloom) {
                 anyBloom = true;
