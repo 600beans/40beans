@@ -314,6 +314,8 @@ public final class VoxelSim {
     public boolean changed;
     public boolean busy;
     public int nonAir;
+    /** Cell writes this step (swap/put/morph), reset at the start of every step. Diagnostic. */
+    public int writesThisStep;
 
     public VoxelSim(VoxelBlockEntity self) {
         this(self, DEFAULT_N);
@@ -703,6 +705,7 @@ public final class VoxelSim {
         if (be instanceof GravityAntiWellBlockEntity gw && gw.isProtected(lx, ly, lz)) return;
         int oldId = be.c[i];
         be.setCell(i, id);
+        writesThisStep++;
         inheritSourceTint(be, i, x, y, z, oldId, id);
         be.t[i] = temp;
         be.life[i] = (byte) Voxels.lifeUnits(id);
@@ -755,6 +758,7 @@ public final class VoxelSim {
         int oldPressure = Math.round(be.press[i]);
         int oldSource = be.src[i] & 0xFF;
         be.setCell(i, id);
+        writesThisStep++;
         inheritSourceTint(be, i, x, y, z, oldId, id);
         be.life[i] = (byte) Voxels.lifeUnits(id);
         be.exposure[i] = Voxels.isEnergy(id) ? (byte) 6 : (byte) 0;
@@ -822,6 +826,7 @@ public final class VoxelSim {
         if (d >= 0 && targetWasEmpty && a.cameFrom[i] == d + 1) { a.cameFrom[i] = 0; return; }
 
         short tc = b.c[j]; b.setCell(j, movedId); a.setCell(i, tc);
+        writesThisStep++;
         float tt = b.t[j]; b.t[j] = a.t[i]; a.t[i] = tt;
         byte tl = b.life[j]; b.life[j] = a.life[i]; a.life[i] = tl;
         byte te = b.exposure[j]; b.exposure[j] = a.exposure[i]; a.exposure[i] = te;
@@ -908,6 +913,7 @@ public final class VoxelSim {
         }
 
         short tc = self.c[j]; self.setCell(j, movedId); self.setCell(i, tc);
+        writesThisStep++;
         float tt = self.t[j]; self.t[j] = self.t[i]; self.t[i] = tt;
         byte tl = self.life[j]; self.life[j] = self.life[i]; self.life[i] = tl;
         byte te = self.exposure[j]; self.exposure[j] = self.exposure[i]; self.exposure[i] = te;
@@ -970,6 +976,7 @@ public final class VoxelSim {
         gravParticlesThisStep = 0;
         lightningCellsThisStep = 0;
         nonAir = 0;
+        writesThisStep = 0;
         Arrays.fill(state, (byte) 0);
         Arrays.fill(passMoved, (byte) 0);
         // Occupancy comes from the exact per-cell bitmap: 64 word popcounts instead of 4096 reads.
@@ -1024,6 +1031,7 @@ public final class VoxelSim {
         changed = false;
         busy = false;
         airBusy = false;
+        writesThisStep = 0;
         Arrays.fill(state, (byte) 0);
         Arrays.fill(passMoved, (byte) 0);
         int occupied = 0;

@@ -445,6 +445,7 @@ public abstract class VoxelBlockEntity extends BlockEntity {
     }
 
     public void wake() {
+        externalWakes++;
         active = true;
         idle = 0;
         // Ensure the block actually ticks soon; placement/wake paths don't always schedule a tick.
@@ -509,14 +510,55 @@ public abstract class VoxelBlockEntity extends BlockEntity {
     private static long diagExtraNs;
     private static int diagDeferMin = Integer.MAX_VALUE;
     private static int diagDeferMax = -1;
+    /** Of the fields that ran this tick: full (>= 3500 occupied cells) vs not. */
+    private static int diagFullRan;
+    private static int diagNotFullRan;
+    /** Wake calls since this field's last step (diagnostic, reset after logging). */
+    public int externalWakes;
+    /** Consecutive active steps, gating the full-field diagnostic log. */
+    private int consecutiveSteps;
+    /** Rate limit for the full-field log: at most 5 lines per 10 s. */
+    private static long diagFieldWindow = -1L;
+    private static int diagFieldLines;
+    private static boolean[] diagSeen;
+
+    /** True while under the 5-lines-per-10-s cap of the full-field diagnostic. */
+    private static boolean takeDiagFieldLine() {
+        long now = System.nanoTime();
+        if (diagFieldWindow < 0L || now - diagFieldWindow >= 10_000_000_000L) {
+            diagFieldWindow = now;
+            diagFieldLines = 0;
+        }
+        if (diagFieldLines >= 5) return false;
+        diagFieldLines++;
+        return true;
+    }
+
+    /** Logs why a full field is still busy: contents, writes last step and wake pressure. */
+    private void logFieldDiag(BlockPos pos, int occupiedCells) {
+        int n = Voxels.count();
+        if (diagSeen == null || diagSeen.length < n) diagSeen = new boolean[n];
+        else java.util.Arrays.fill(diagSeen, false);
+        int distinct = 0;
+        for (int i = 0; i < c.length; i++) {
+            int id = c[i];
+            if (id <= 0 || id >= diagSeen.length || diagSeen[id]) continue;
+            diagSeen[id] = true;
+            distinct++;
+        }
+        org.slf4j.LoggerFactory.getLogger("powdercraft").info(
+                "perf field {}: occupied={} distinct={} writes={} changed={} busy={} airBusy={} wakes={}",
+                pos, occupiedCells, distinct, sim.writesThisStep, sim.changed, sim.busy, sim.airBusy,
+                externalWakes);
+    }
 
     /** Logs one game tick of budget diagnostics and starts a fresh window. */
     private static void logBudgetDiag(long tick) {
         if (tick < 0L || (diagRan == 0 && deferredThisTick == 0)) return;
         org.slf4j.Logger logger = org.slf4j.LoggerFactory.getLogger("powdercraft");
         String line = String.format(java.util.Locale.ROOT,
-                "perf tick %d: ran=%d forced=%d forcedFirst=%.2fms extra=%.2fms deferred=%d idx=[%d..%d]",
-                tick, diagRan, diagForced,
+                "perf tick %d: ran=%d full=%d forced=%d forcedFirst=%.2fms extra=%.2fms deferred=%d idx=[%d..%d]",
+                tick, diagRan, diagFullRan, diagForced,
                 diagForcedNs / 1_000_000.0D, diagExtraNs / 1_000_000.0D,
                 deferredThisTick,
                 diagDeferMin == Integer.MAX_VALUE ? -1 : diagDeferMin, diagDeferMax);
@@ -525,6 +567,8 @@ public abstract class VoxelBlockEntity extends BlockEntity {
         else logger.debug(line);
         diagOrder = 0;
         diagRan = 0;
+        diagFullRan = 0;
+        diagNotFullRan = 0;
         diagForced = 0;
         diagForcedNs = 0L;
         diagExtraNs = 0L;
@@ -668,6 +712,18 @@ public abstract class VoxelBlockEntity extends BlockEntity {
                     level.sendBlockUpdated(pos, state, state, 3);
                 }
             }
+            // ---- Diagnostic (step 3): a full water field that never sleeps ----
+            if (!deferStep) {
+                int occupiedCells = sim.nonAir;
+                if (occupiedCells >= 3500) consecutiveSteps++;
+                else consecutiveSteps = 0;
+                if (occupiedCells >= 3500) diagFullRan++;
+                else diagNotFullRan++;
+                if (occupiedCells >= 3500 && consecutiveSteps >= 60 && takeDiagFieldLine()) {
+                    logFieldDiag(pos, occupiedCells);
+                }
+            }
+            externalWakes = 0;
             if (anyChanged) {
                 dirty = true;
                 shapeVersion++;
