@@ -357,7 +357,9 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         UP.set(camera.getUpVector());
         FORWARD.set(camera.getLookVector());
         Matrix4f m = pose.last().pose();
-        VertexConsumer vc = new CountingVertexConsumer(buffers.getBuffer(RenderType.debugQuads()));
+        VertexConsumer vc = ClientSimState.debugOverlay
+                ? new CountingVertexConsumer(buffers.getBuffer(RenderType.debugQuads()))
+                : buffers.getBuffer(RenderType.debugQuads());
         // Retained-VBO capture: on the first frame after a rebuild, tee static slots' vertices
         // into a persistent buffer; later frames draw it directly and emit only dynamic slots.
         boolean hadVbo = cache.vbo != null;
@@ -1087,7 +1089,9 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                                      Cached cache, float partialTick) {
         pose.pushPose();
         pose.translate(be.renderOffsetX(), be.renderOffsetY(), be.renderOffsetZ());
-        VertexConsumer vc = new CountingVertexConsumer(buffers.getBuffer(RenderType.debugQuads()));
+        VertexConsumer vc = ClientSimState.debugOverlay
+                ? new CountingVertexConsumer(buffers.getBuffer(RenderType.debugQuads()))
+                : buffers.getBuffer(RenderType.debugQuads());
         Matrix4f m = pose.last().pose();
         // Retained VBO for stable cubes: capture emits ALL faces (camera-side tests would go
         // stale within a snapshot); dynamic slots still emit per frame below.
