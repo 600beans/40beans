@@ -321,9 +321,9 @@ public final class VoxelSim {
     private static long slHeatNs, slReactNs;
     private static int slHeatN, slReactN;
 
-    public static long slHeatUs() { return slHeatN == 0 ? 0L : slHeatNs / slHeatN / 1000L; }
+    public static long slHeatNsAvg() { return slHeatN == 0 ? 0L : slHeatNs / slHeatN; }
     public static int slHeatCount() { return slHeatN; }
-    public static long slReactUs() { return slReactN == 0 ? 0L : slReactNs / slReactN / 1000L; }
+    public static long slReactNsAvg() { return slReactN == 0 ? 0L : slReactNs / slReactN; }
     public static int slReactCount() { return slReactN; }
     public static void resetSl() {
         slHeatNs = 0L; slReactNs = 0L; slHeatN = 0; slReactN = 0;
@@ -345,7 +345,7 @@ public final class VoxelSim {
         slTp2 = now;
     }
 
-    public static long mvUs(int cat) { return mvN[cat] == 0 ? 0L : mvNs[cat] / mvN[cat] / 1000L; }
+    public static long mvNsAvg(int cat) { return mvN[cat] == 0 ? 0L : mvNs[cat] / mvN[cat]; }
     public static int mvCount(int cat) { return mvN[cat]; }
     /** Cheap per-step counters (flushed to PerfProbe at the end of the step). Diagnostic. */
     public int layerVisits, fallPowder, fallLiquid, spreadAttempts, reactionAttempts, swapCalls, capHits;

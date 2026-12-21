@@ -142,21 +142,21 @@ public final class PerfProbe {
         fieldsDeferred = 0;
         syncCalls = 0;
         // Sampled layer breakdown: heat vs reaction handling per voxel (movement is the rest).
-        sb.append(" | layer sample: heat=").append(com.powdercraft.block.VoxelSim.slHeatUs()).append("us(n=")
+        sb.append(" | layer sample: heat=").append(com.powdercraft.block.VoxelSim.slHeatNsAvg()).append("ns(n=")
                 .append(com.powdercraft.block.VoxelSim.slHeatCount()).append(") react=")
-                .append(com.powdercraft.block.VoxelSim.slReactUs()).append("us(n=")
+                .append(com.powdercraft.block.VoxelSim.slReactNsAvg()).append("ns(n=")
                 .append(com.powdercraft.block.VoxelSim.slReactCount()).append(')');
-        // Sampled movement-sweep split (which section of the layer walk costs what).
-        sb.append(" | move sample: anchor=").append(com.powdercraft.block.VoxelSim.mvUs(0))
-                .append("us(n=").append(com.powdercraft.block.VoxelSim.mvCount(0))
-                .append(") fall=").append(com.powdercraft.block.VoxelSim.mvUs(1))
-                .append("us(n=").append(com.powdercraft.block.VoxelSim.mvCount(1))
-                .append(") spread=").append(com.powdercraft.block.VoxelSim.mvUs(2))
-                .append("us(n=").append(com.powdercraft.block.VoxelSim.mvCount(2))
-                .append(") push=").append(com.powdercraft.block.VoxelSim.mvUs(3))
-                .append("us(n=").append(com.powdercraft.block.VoxelSim.mvCount(3))
-                .append(") props=").append(com.powdercraft.block.VoxelSim.mvUs(4))
-                .append("us(n=").append(com.powdercraft.block.VoxelSim.mvCount(4)).append(')');
+        // Sampled movement-sweep split (which section of the layer walk costs what), ns per voxel.
+        sb.append(" | move sample: anchor=").append(com.powdercraft.block.VoxelSim.mvNsAvg(0))
+                .append("ns(n=").append(com.powdercraft.block.VoxelSim.mvCount(0))
+                .append(") fall=").append(com.powdercraft.block.VoxelSim.mvNsAvg(1))
+                .append("ns(n=").append(com.powdercraft.block.VoxelSim.mvCount(1))
+                .append(") spread=").append(com.powdercraft.block.VoxelSim.mvNsAvg(2))
+                .append("ns(n=").append(com.powdercraft.block.VoxelSim.mvCount(2))
+                .append(") push=").append(com.powdercraft.block.VoxelSim.mvNsAvg(3))
+                .append("ns(n=").append(com.powdercraft.block.VoxelSim.mvCount(3))
+                .append(") props=").append(com.powdercraft.block.VoxelSim.mvNsAvg(4))
+                .append("ns(n=").append(com.powdercraft.block.VoxelSim.mvCount(4)).append(')');
         com.powdercraft.block.VoxelSim.resetSl();
         org.slf4j.LoggerFactory.getLogger("powdercraft").info(sb.toString());
         // Server tick cost next to the subsystem split so the overlay and the log agree.
