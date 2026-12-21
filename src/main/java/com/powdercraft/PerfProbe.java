@@ -11,8 +11,8 @@ public final class PerfProbe {
     public static volatile boolean enabled;
 
     public static final int SIM = 0, AIR = 1, PRESSURE = 2, GRAV = 3, SYNC = 4,
-            TICKSIM = 5, ENCODE = 6, BRUSH = 7, FIELDS = 8, SLOTS = 9,
-            LAYER_DOWN = 10, LAYER_UP = 11, MARGOLUS = 12;
+            TICKSIM = 5, ENCODE = 6, BRUSH = 7, FIELDS = 8,
+            LAYER_DOWN = 9, LAYER_UP = 10, MARGOLUS = 11, SLOTS = 12;
     private static final String[] NAMES =
             {"sim", "air", "pressure", "grav", "sync", "ticksim", "encode", "brush", "fields",
                     "layer down", "layer up", "margolus"};
