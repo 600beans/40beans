@@ -10,25 +10,34 @@ package com.powdercraft;
 public final class PerfProbe {
     public static volatile boolean enabled;
 
-    public static final int SIM = 0, AIR = 1, PRESSURE = 2, GRAV = 3, SYNC = 4, SLOTS = 5;
-    private static final String[] NAMES = {"sim", "air", "pressure", "grav", "sync"};
+    public static final int SIM = 0, AIR = 1, PRESSURE = 2, GRAV = 3, SYNC = 4,
+            TICKSIM = 5, ENCODE = 6, BRUSH = 7, FIELDS = 8, SLOTS = 9;
+    private static final String[] NAMES =
+            {"sim", "air", "pressure", "grav", "sync", "ticksim", "encode", "brush", "fields"};
     private static final long[] total = new long[SLOTS];
     private static final int[] calls = new int[SLOTS];
     private static final long WINDOW_NS = 30_000_000_000L;
     private static long windowStart = System.nanoTime();
-    private static long t0;
+    /** Start times of the currently open sections; sections may nest (TICKSIM contains SIM). */
+    private static final long[] startStack = new long[32];
+    private static int depth;
+    /** Per-window counters for the summary line. */
+    private static int ticks;
+    private static int fieldsStepped;
+    private static int fieldsDeferred;
+    private static int syncCalls;
 
     private PerfProbe() {}
 
-    /** Start a timed section. Sections are sequential, not nested. */
+    /** Start a timed section. Sections may nest: each end() closes the most recent begin(). */
     public static void begin() {
-        if (enabled) t0 = System.nanoTime();
+        if (enabled && depth < startStack.length) startStack[depth++] = System.nanoTime();
     }
 
     /** End the section started by the last {@link #begin()} and accumulate into {@code slot}. */
     public static void end(int slot) {
-        if (!enabled) return;
-        long dt = System.nanoTime() - t0;
+        if (!enabled || depth <= 0) return;
+        long dt = System.nanoTime() - startStack[--depth];
         total[slot] += dt;
         calls[slot]++;
         long now = System.nanoTime();
@@ -36,6 +45,23 @@ public final class PerfProbe {
             windowStart = now;
             log();
         }
+    }
+
+    /** One server tick of the window (used to turn window totals into per-tick averages). */
+    public static void countTick() {
+        if (enabled) ticks++;
+    }
+
+    /** One field step: counted as stepped, or as deferred when the shared budget pushed it. */
+    public static void countField(boolean deferred) {
+        if (!enabled) return;
+        if (deferred) fieldsDeferred++;
+        else fieldsStepped++;
+    }
+
+    /** One {@code sendBlockUpdated} call. */
+    public static void countSync() {
+        if (enabled) syncCalls++;
     }
 
     /** Live per-slot average in microseconds without resetting, for the debug overlay. */
@@ -51,11 +77,32 @@ public final class PerfProbe {
     private static void log() {
         StringBuilder sb = new StringBuilder("PerfProbe 30s avg/call: ");
         for (int i = 0; i < SLOTS; i++) {
-            if (calls[i] == 0) continue;
+            if (calls[i] == 0 || i == FIELDS) continue;
             sb.append(NAMES[i]).append('=').append(total[i] / calls[i] / 1000L).append("us(").append(calls[i]).append(") ");
             total[i] = 0;
             calls[i] = 0;
         }
+        // Per-server-tick summary: totals divided by the number of ticks in the window.
+        if (ticks > 0) {
+            sb.append("| per tick: ticksim=").append(total[TICKSIM] / ticks / 1000L)
+                    .append("us encode=").append(total[ENCODE] / ticks / 1000L)
+                    .append("us brush=").append(total[BRUSH] / ticks / 1000L)
+                    .append("us fields=").append(fieldsStepped / ticks)
+                    .append(" deferred=").append(fieldsDeferred / ticks)
+                    .append(" syncs=").append(syncCalls / ticks);
+        }
+        total[TICKSIM] = 0;
+        total[ENCODE] = 0;
+        total[BRUSH] = 0;
+        total[FIELDS] = 0;
+        calls[TICKSIM] = 0;
+        calls[ENCODE] = 0;
+        calls[BRUSH] = 0;
+        calls[FIELDS] = 0;
+        ticks = 0;
+        fieldsStepped = 0;
+        fieldsDeferred = 0;
+        syncCalls = 0;
         org.slf4j.LoggerFactory.getLogger("powdercraft").info(sb.toString());
     }
 }

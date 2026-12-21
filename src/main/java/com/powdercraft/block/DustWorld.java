@@ -955,6 +955,17 @@ public final class DustWorld {
     /** Brush whose successful writes are recorded for the player's undo button. */
     public static int brush(ServerLevel level, Vec3 loc, int radius, int id, float density, RandomSource r, int max,
                             net.minecraft.server.level.ServerPlayer player) {
+        com.powdercraft.PerfProbe.begin();
+        try {
+            return brushBody(level, loc, radius, id, density, r, max, player);
+        } finally {
+            com.powdercraft.PerfProbe.end(com.powdercraft.PerfProbe.BRUSH);
+        }
+    }
+
+    /** The brush write loop, measured as BRUSH by {@link #brush}. */
+    private static int brushBody(ServerLevel level, Vec3 loc, int radius, int id, float density, RandomSource r, int max,
+                            net.minecraft.server.level.ServerPlayer player) {
         // Measure from the aimed point in voxel-centre space, otherwise the circle is offset by
         // half a voxel and reads as a broken half-disc on a surface.
         double fx = loc.x * 16.0D, fy = loc.y * 16.0D, fz = loc.z * 16.0D;

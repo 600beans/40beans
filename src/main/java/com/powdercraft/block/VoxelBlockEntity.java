@@ -507,6 +507,16 @@ public abstract class VoxelBlockEntity extends BlockEntity {
     protected void afterAged(Level level, BlockPos pos, BlockState state) {}
 
     protected void tickSim(Level level, BlockPos pos, BlockState state) {
+        com.powdercraft.PerfProbe.begin();
+        try {
+            tickSimBody(level, pos, state);
+        } finally {
+            com.powdercraft.PerfProbe.end(com.powdercraft.PerfProbe.TICKSIM);
+        }
+    }
+
+    /** The actual field tick, measured as TICKSIM by {@link #tickSim}. */
+    private void tickSimBody(Level level, BlockPos pos, BlockState state) {
         // Paused: nothing moves/reacts/ages, but still flush visual syncs so newly placed voxels
         // appear immediately instead of waiting for an unpause/step.
         if (com.powdercraft.SimPause.isPaused()) {
@@ -514,6 +524,7 @@ public abstract class VoxelBlockEntity extends BlockEntity {
                 dirty = false;
                 if (lightDirty) refreshLight(level, pos);
                 setChanged();
+                com.powdercraft.PerfProbe.countSync();
                 level.sendBlockUpdated(pos, state, state, 3);
             }
             return;
@@ -563,6 +574,7 @@ public abstract class VoxelBlockEntity extends BlockEntity {
                 budgetTick = tickId;
                 budgetStartNano = System.nanoTime();
                 deferredThisTick = 0;
+                com.powdercraft.PerfProbe.countTick();
             }
             long budgetNs = Math.max(1L, PowderConfig.SIM_TICK_BUDGET_MS.get()) * 1_000_000L;
             int maxDefer = Math.max(0, PowderConfig.SIM_MAX_DEFER_TICKS.get());
@@ -576,6 +588,7 @@ public abstract class VoxelBlockEntity extends BlockEntity {
             } else {
                 deferredTicks = 0;
             }
+            com.powdercraft.PerfProbe.countField(deferStep);
             int colorBefore = colorVersion;
             boolean anyChanged = false;
             boolean anyBusy = false;
@@ -610,6 +623,7 @@ public abstract class VoxelBlockEntity extends BlockEntity {
                         && pass + 1 < totalPasses && (pass + 1) % flushEvery == 0) {
                     if (lightDirty) refreshLight(level, pos);
                     setChanged();
+                    com.powdercraft.PerfProbe.countSync();
                     level.sendBlockUpdated(pos, state, state, 3);
                 }
             }
@@ -636,6 +650,7 @@ public abstract class VoxelBlockEntity extends BlockEntity {
             dirty = false;
             if (lightDirty) refreshLight(level, pos);
             setChanged();
+            com.powdercraft.PerfProbe.countSync();
             level.sendBlockUpdated(pos, state, state, 3);
             com.powdercraft.PerfProbe.end(com.powdercraft.PerfProbe.SYNC);
         }
@@ -1012,7 +1027,18 @@ public abstract class VoxelBlockEntity extends BlockEntity {
     }
 
     @Override
-    public CompoundTag getUpdateTag() {        CompoundTag tag = new CompoundTag();
+    public CompoundTag getUpdateTag() {
+        com.powdercraft.PerfProbe.begin();
+        try {
+            return buildUpdateTag();
+        } finally {
+            com.powdercraft.PerfProbe.end(com.powdercraft.PerfProbe.ENCODE);
+        }
+    }
+
+    /** Builds the sync payload; measured as ENCODE by {@link #getUpdateTag}. */
+    private CompoundTag buildUpdateTag() {
+        CompoundTag tag = new CompoundTag();
         // Delta sync: after the first full keyframe, send only changed cells plus version-gated
         // arrays. Full keyframe again when >50% of cells changed (delta stops paying) or first sync.
         boolean tintNonzero = false;
