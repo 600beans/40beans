@@ -228,13 +228,22 @@ public final class ClientEvents {
         int pn = com.powdercraft.client.VoxelRenderer.profSamples;
         if (pn > 0) {
             g.drawString(mc.font, String.format(java.util.Locale.ROOT,
-                    "sample us/vox: prep %.0f color %.0f cond %.0f geom %.0f cull %.0f submit %.0f (n=%d)",
-                    com.powdercraft.client.VoxelRenderer.profPrepNs / 1000.0 / pn,
-                    com.powdercraft.client.VoxelRenderer.profColorNs / 1000.0 / pn,
-                    com.powdercraft.client.VoxelRenderer.profCondNs / 1000.0 / pn,
-                    com.powdercraft.client.VoxelRenderer.profGeomNs / 1000.0 / pn,
-                    com.powdercraft.client.VoxelRenderer.profCullNs / 1000.0 / pn,
-                    com.powdercraft.client.VoxelRenderer.profSubmitNs / 1000.0 / pn, pn), x, y, green);
+                    "sample ns/vox: prep %d color %d cond %d geom %d cull %d submit %d (n=%d)",
+                    com.powdercraft.client.VoxelRenderer.profPrepNs / pn,
+                    com.powdercraft.client.VoxelRenderer.profColorNs / pn,
+                    com.powdercraft.client.VoxelRenderer.profCondNs / pn,
+                    com.powdercraft.client.VoxelRenderer.profGeomNs / pn,
+                    com.powdercraft.client.VoxelRenderer.profCullNs / pn,
+                    com.powdercraft.client.VoxelRenderer.profSubmitNs / pn, pn), x, y, green);
+            y += line;
+            g.drawString(mc.font, String.format(java.util.Locale.ROOT,
+                    "sample ms: prep %.2f color %.2f cond %.2f geom %.2f cull %.2f submit %.2f",
+                    com.powdercraft.client.VoxelRenderer.profPrepNs / 1.0E6,
+                    com.powdercraft.client.VoxelRenderer.profColorNs / 1.0E6,
+                    com.powdercraft.client.VoxelRenderer.profCondNs / 1.0E6,
+                    com.powdercraft.client.VoxelRenderer.profGeomNs / 1.0E6,
+                    com.powdercraft.client.VoxelRenderer.profCullNs / 1.0E6,
+                    com.powdercraft.client.VoxelRenderer.profSubmitNs / 1.0E6), x, y, green);
             y += line;
         }
         g.drawString(mc.font, "quads billboard " + com.powdercraft.client.VoxelRenderer.frameQuadsBillboard

@@ -489,6 +489,8 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         boolean anyBloom = false;
         int wallCount = 0;
         double hx = sx / (2.0D * be.simN()), hy = sy / (2.0D * be.simN()), hz = sz / (2.0D * be.simN());
+        final int sn2 = be.simN(); // hoisted: one value for the whole field
+        final float fsx = be.voxelScaleX(), fsy = be.voxelScaleY(), fsz = be.voxelScaleZ();
         frameScanNs += System.nanoTime() - scanStart;
         long emitStart = System.nanoTime();
         for (int sm = 0; sm < samples; sm++) {
@@ -511,13 +513,12 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             if (profSample) { long tn = System.nanoTime(); profPrepNs += tn - tp; tp = tn; }
             if (id == Voxels.GRAVITY) {
                 if (wellTick) {
-                    int sn2 = be.simN();
                     packed = (packed & 0xFF000000) | VoxelColors.fastColor(id, be.t[i], be.press[i], 0.0F,
                             i % sn2, (i / sn2) % sn2, i / (sn2 * sn2), wellTime, cache.rainbow[j], cache.tints[j], be.life[i] & 0xFF);
                     cache.rgba[j] = packed;
                 }
             } else if (cache.hasDynamic && cache.dynamic[j] != 0 && dynTick) {
-                int sn2 = be.simN(); int x = i % sn2, y = (i / sn2) % sn2, z = i / (sn2 * sn2);
+                int x = i % sn2, y = (i / sn2) % sn2, z = i / (sn2 * sn2);
                 float sp2 = be.vx[i] * be.vx[i] + be.vy[i] * be.vy[i] + be.vz[i] * be.vz[i];
                 float speed = sp2 > 0.0001F ? (float) Math.sqrt(sp2) : 0.0F;
                 // Colour cache: fastColor is a pure function of quantized inputs for
@@ -553,7 +554,6 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                 g = Math.min(255, g + lift);
                 b = Math.min(255, b + lift);
             }
-            int sn2 = be.simN();
             // Cell coords only for paths that need them (dither/sheen/creatures/trails, all
             // off-or-rare by default); the common path needs none - centres come from the cache.
             boolean creature = id == Voxels.BIRD || id == Voxels.FISH
@@ -728,7 +728,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             if (profSample) { long tn = System.nanoTime(); profCondNs += tn - tp; tp = tn; }
             birdQuad(vc, m, vx, vy, vz, sn2, brx, bry, brz, bux, buy, buz,
                     r, g, b, a,
-                    shimR, shimU, scale, scale, be.voxelScaleX(), be.voxelScaleY(), be.voxelScaleZ());
+                    shimR, shimU, scale, scale, fsx, fsy, fsz);
             frameEmitted++;
             if (slotDyn) frameDynQuads++; else frameStaticQuads++;
         }
@@ -792,7 +792,6 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         // type forces a buffer flush per voxel block and starves the GPU). Capped so a huge glowing
         // sea cannot triple the per-frame vertex/sort cost.
         if (anyBloom) {
-            int sn2 = be.simN();
             int budget = 4096;
             for (int j = primaryStart; j < visible.length && budget > 0; j += step) {
                 int i = visible[j];
