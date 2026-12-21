@@ -38,3 +38,17 @@ regardless of the Fall cap slider. Revert to 2048 for the old slower feel.
 S1 (and the two adjustments above) were superseded by a full restore of the user-verified
 "perfect" set saved in `PERFECT-SETTINGS-2026-12-20.md`: stride 3, delay 2, passes 1,
 fall cap 16, fall speed 2048, speed 50, tps 10. Treat S1 as historical.
+
+## C1 - client render test profile (2026-12-20)
+
+Which file takes effect: `powdercraft-client.properties` overrides the common toml at client
+startup in singleplayer, so the properties values are the effective ones; both files were
+changed to keep them consistent.
+
+| Key | Before C1 | After C1 | Revert to |
+|---|---|---|---|
+| maxDrawnQuadsPerFrame (toml) / quadsPerFrame (prefs) | 200000 | 100000 | 200000 |
+| maxRenderPixelsPerBlock (toml) / maxPixelsPerBlock (prefs) | 7000 | 2000 | 7000 |
+| renderRefreshMs (toml) / meshRefreshMs (prefs) | 0 | unchanged | 0 |
+| voxelSizePercent (prefs) | 150 | unchanged | 150 |
+| qualityPreset (prefs) | 2 | unchanged | 2 |

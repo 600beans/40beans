@@ -168,8 +168,11 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
     private static int rawThisFrame;
     // ---- Debug-overlay instrumentation (reset in beginFrame; no behavior) ----
     public static long frameRenderNs, frameRebuildNs;
+    public static long frameScanNs, frameEmitNs, frameWallNs;
     public static int frameVertices, frameFields, frameVboFields, frameEmittedFields;
     public static int frameRebuilds, frameDeferredRebuilds;
+    public static int frameVisited, frameEmitted, frameStaticSlots, frameDynSlots;
+    public static int frameStaticVerts, frameDynVerts;
     private static int capHitFrames, capFrames;
 
     /** Share of frames (session) where the global draw budget capped the scene. */
@@ -188,12 +191,21 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         if (rawLastFrame > t.globalBudget) capHitFrames++;
         frameRenderNs = 0L;
         frameRebuildNs = 0L;
+        frameScanNs = 0L;
+        frameEmitNs = 0L;
+        frameWallNs = 0L;
         frameVertices = 0;
         frameFields = 0;
         frameVboFields = 0;
         frameEmittedFields = 0;
         frameRebuilds = 0;
         frameDeferredRebuilds = 0;
+        frameVisited = 0;
+        frameEmitted = 0;
+        frameStaticSlots = 0;
+        frameDynSlots = 0;
+        frameStaticVerts = 0;
+        frameDynVerts = 0;
     }
 
     /** Drops every cached mesh; call when a render-style toggle changes what rebuild() produces. */
@@ -306,6 +318,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             }
         }
         if (cache == null) return;
+        long scanStart = System.nanoTime();
         frameFields++;
         if (ClientSimState.fieldGrid) drawFieldGrid(buffers, pose, be);
 
@@ -314,6 +327,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         if (be.stableRender()) {
             frameEmittedFields++;
             renderStable(be, pose, buffers, cache, partialTick);
+            frameScanNs += System.nanoTime() - scanStart;
             return;
         }
 
@@ -457,7 +471,10 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         boolean anyBloom = false;
         int wallCount = 0;
         double hx = sx / (2.0D * be.simN()), hy = sy / (2.0D * be.simN()), hz = sz / (2.0D * be.simN());
+        frameScanNs += System.nanoTime() - scanStart;
+        long emitStart = System.nanoTime();
         for (int sm = 0; sm < samples; sm++) {
+            frameVisited++;
             int j = step <= 1 ? sm : (int) (((long) (start + sm * step) % count) * perm % count);
             int i = visible[j];
             int packed = cache.rgba[j];
@@ -468,6 +485,8 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             if (id == Voxels.REFLECTION_GEL) MirrorPass.addVoxel(be, i);
             boolean slotDyn = j < cache.dynSlot.length && cache.dynSlot[j];
             if (hadVbo && !slotDyn) continue; // baked in the retained VBO, drawn once below
+            CountingVertexConsumer.staticSlot = !slotDyn;
+            if (slotDyn) frameDynSlots++; else frameStaticSlots++;
             if (tee != null) tee.capturing = !slotDyn;
             if (id == Voxels.GRAVITY) {
                 if (wellTick) {
@@ -683,13 +702,18 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             birdQuad(vc, m, vx, vy, vz, sn2, brx, bry, brz, bux, buy, buz,
                     r, g, b, a,
                     shimR, shimU, scale, scale, be.voxelScaleX(), be.voxelScaleY(), be.voxelScaleZ());
+            frameEmitted++;
         }
+        frameEmitNs += System.nanoTime() - emitStart;
 
+        long wallStart = System.nanoTime();
         if (tee != null) tee.capturing = true; // greedy walls are static by construction
+        CountingVertexConsumer.staticSlot = true;
         if (wallCount > 0) {
             greedyWalls(vc, m, wallCount, be.simN(), sx, sy, sz, hx, hy, hz,
                     minX, maxX, minY, maxY, minZ, maxZ, camX, camY, camZ);
         }
+        frameWallNs += System.nanoTime() - wallStart;
         if (tee != null) {
             finishCapture(cache, tee);
         }
@@ -877,12 +901,15 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
     /** Counts emitted vertices for the debug overlay; pure passthrough otherwise. */
     private static final class CountingVertexConsumer implements VertexConsumer {
         private final VertexConsumer real;
+        /** Which bucket the current voxel's vertices belong to (set per voxel, not per vertex). */
+        static boolean staticSlot = true;
 
         CountingVertexConsumer(VertexConsumer real) { this.real = real; }
 
         @Override public VertexConsumer vertex(double x, double y, double z) {
             real.vertex(x, y, z);
             frameVertices++;
+            if (staticSlot) frameStaticVerts++; else frameDynVerts++;
             return this;
         }
 
