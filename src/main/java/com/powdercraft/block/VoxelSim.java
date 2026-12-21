@@ -316,6 +316,18 @@ public final class VoxelSim {
     public int nonAir;
     /** Cell writes this step (swap/put/morph), reset at the start of every step. Diagnostic. */
     public int writesThisStep;
+    /** Sampled breakdown of the layer sweep: heat vs reaction handling (1 in 512 voxels). */
+    private static final int SL_MASK = 511;
+    private static long slHeatNs, slReactNs;
+    private static int slHeatN, slReactN;
+
+    public static long slHeatUs() { return slHeatN == 0 ? 0L : slHeatNs / slHeatN / 1000L; }
+    public static int slHeatCount() { return slHeatN; }
+    public static long slReactUs() { return slReactN == 0 ? 0L : slReactNs / slReactN / 1000L; }
+    public static int slReactCount() { return slReactN; }
+    public static void resetSl() {
+        slHeatNs = 0L; slReactNs = 0L; slHeatN = 0; slReactN = 0;
+    }
     /** Cheap per-step counters (flushed to PerfProbe at the end of the step). Diagnostic. */
     public int layerVisits, fallPowder, fallLiquid, spreadAttempts, reactionAttempts, swapCalls, capHits;
 
@@ -1242,6 +1254,7 @@ public final class VoxelSim {
             int id = self.c[at];
             if (id == 0) continue;
             layerVisits++;
+            boolean slSample = (layerVisits & SL_MASK) == 0; // 1 in 512 voxels
             Voxels.K kind = Voxels.kind(id);
             if ((kind == Voxels.K.GAS) != gasPass) continue;
             if (self.moved[at] == moveStamp) continue;
@@ -1268,7 +1281,9 @@ public final class VoxelSim {
                 continue;
             }
             if (!movementOnly) {
+            long slTp = slSample ? System.nanoTime() : 0L;
             heat(id, x, y, z, tuning);
+            if (slSample) { long now = System.nanoTime(); slHeatNs += now - slTp; slHeatN++; slTp = now; }
             if ((stepCounter & 7) == 0 || isWaterLike(id) || self.charge[at] != 0 || self.wet[at] != 0) {
                 if (r.nextInt(isWaterLike(id) ? 4 : 10) == 0) tickWetCharge(id, x, y, z, at);
             }
@@ -1321,7 +1336,7 @@ public final class VoxelSim {
                 busy = true;
             }
             reactionAttempts++;
-            if (phase(id, at, tuning)) continue;
+            if (phase(id, at, tuning)) { if (slSample) { slReactNs += System.nanoTime() - slTp; slReactN++; } continue; }
             int budget = tuning.maxReactions;
             // Locality gate (kinetic Monte Carlo): a cell that neither moved nor neighbours a
             // mover this step has no new contact - it can only hit pure-chance reactions
@@ -1345,9 +1360,11 @@ public final class VoxelSim {
                     sparkReaction(id, x, y, z);
                     reactionSparkByproduct(id, x, y, z);
                     universalReactionDrop(id, x, y, z);
+                    if (slSample) { slReactNs += System.nanoTime() - slTp; slReactN++; }
                     continue;
                 }
             }
+            if (slSample) { slReactNs += System.nanoTime() - slTp; slReactN++; }
             }
             // VOID / CLNE handled as static in react; still keep busy
             if (kind == Voxels.K.POWDER) {

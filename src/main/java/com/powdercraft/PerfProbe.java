@@ -103,8 +103,7 @@ public final class PerfProbe {
     }
 
     private static void log() {
-        StringBuilder sb = new StringBuilder("PerfProbe 30s avg/call: ");
-        for (int i = 0; i < SLOTS; i++) {
+        StringBuilder sb = new StringBuilder("PerfProbe 30s avg/call: ");        for (int i = 0; i < SLOTS; i++) {
             // The summary below still needs the per-tick totals: reset them after it.
             if (i == FIELDS || i == TICKSIM || i == ENCODE || i == BRUSH) continue;
             if (calls[i] == 0) continue;
@@ -142,6 +141,12 @@ public final class PerfProbe {
         fieldsStepped = 0;
         fieldsDeferred = 0;
         syncCalls = 0;
+        // Sampled layer breakdown: heat vs reaction handling per voxel (movement is the rest).
+        sb.append(" | layer sample: heat=").append(com.powdercraft.block.VoxelSim.slHeatUs()).append("us(n=")
+                .append(com.powdercraft.block.VoxelSim.slHeatCount()).append(") react=")
+                .append(com.powdercraft.block.VoxelSim.slReactUs()).append("us(n=")
+                .append(com.powdercraft.block.VoxelSim.slReactCount()).append(')');
+        com.powdercraft.block.VoxelSim.resetSl();
         org.slf4j.LoggerFactory.getLogger("powdercraft").info(sb.toString());
         // Server tick cost next to the subsystem split so the overlay and the log agree.
         net.minecraft.server.MinecraftServer srv = net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer();
