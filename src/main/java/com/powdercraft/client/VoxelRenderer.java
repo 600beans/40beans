@@ -56,6 +56,11 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
     private static final Vector3f RIGHT = new Vector3f();
     private static final Vector3f UP = new Vector3f();
     private static final Vector3f FORWARD = new Vector3f();
+    /** Per-frame camera and buffer setup, hoisted out of the per-field loop (reset in beginFrame). */
+    private static net.minecraft.client.Camera frameCamera;
+    private static Vec3 frameCamPos;
+    private static MultiBufferSource frameBuffers;
+    private static VertexConsumer frameDebugVc;
     /** Temporary toward-camera depth bias applied to coplanar glow quads (0 outside halo drawing). */
     private static float DEPTH_PUSH;
 
@@ -246,6 +251,10 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         frameStaticQuads = 0;
         frameDynQuads = 0;
         frameCulled = 0;
+        frameCamera = null;
+        frameCamPos = null;
+        frameBuffers = null;
+        frameDebugVc = null;
         profSelected = 0;
         java.util.Arrays.fill(profCatNs, 0L);
         java.util.Arrays.fill(profCatN, 0);
@@ -400,13 +409,24 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         pose.pushPose();
         pose.translate(be.renderOffsetX(), be.renderOffsetY(), be.renderOffsetZ());
 
+        // Per-frame invariants: every field shares the camera and the buffer source, and the
+        // DebugQuads RenderType resolves to one BufferBuilder (one draw at flush, not one per
+        // field). Hoisting these out of the per-field loop removes 199x repeated setup.
         Camera camera = Minecraft.getInstance().gameRenderer.getMainCamera();
-        RIGHT.set(camera.getLeftVector()).negate();
-        UP.set(camera.getUpVector());
-        FORWARD.set(camera.getLookVector());
+        if (frameCamera != camera) {
+            frameCamera = camera;
+            RIGHT.set(camera.getLeftVector()).negate();
+            UP.set(camera.getUpVector());
+            FORWARD.set(camera.getLookVector());
+            frameCamPos = camera.getPosition();
+        }
         Matrix4f m = pose.last().pose();
         prepareEmit(m);
-        VertexConsumer vc = buffers.getBuffer(RenderType.debugQuads());
+        if (frameBuffers != buffers) {
+            frameBuffers = buffers;
+            frameDebugVc = buffers.getBuffer(RenderType.debugQuads());
+        }
+        VertexConsumer vc = frameDebugVc;
         // Retained-VBO capture: on the first frame after a rebuild, tee static slots' vertices
         // into a persistent buffer; later frames draw it directly and emit only dynamic slots.
         boolean hadVbo = cache.vbo != null;
@@ -433,7 +453,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         if (retainedEnabled && hadVbo && cache.vbo != null) {
             drawRetained(cache, m);
         }
-        Vec3 camPos = camera.getPosition();
+        Vec3 camPos = frameCamPos != null ? frameCamPos : camera.getPosition();
         double camX = camPos.x - be.getBlockPos().getX() - be.renderOffsetX();
         double camY = camPos.y - be.getBlockPos().getY() - be.renderOffsetY();
         double camZ = camPos.z - be.getBlockPos().getZ() - be.renderOffsetZ();
