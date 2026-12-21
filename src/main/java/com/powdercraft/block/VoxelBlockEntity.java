@@ -28,8 +28,10 @@ public abstract class VoxelBlockEntity extends BlockEntity {
     public static int totalFieldCount;
     /** Fields currently asleep (debug counter). */
     public static int sleepingFieldCount;
-    /** Wake-ups triggered by a neighbouring field this tick (debug counter). */
-    public static int neighbourWakesThisTick;
+    /** Cross-field neighbour notifications this tick (not every one is a wake-up). */
+    public static int neighbourNotifications;
+    /** Actual wake-ups of sleeping fields caused by neighbours this tick. */
+    public static int neighbourWakeUps;
     private boolean fieldCounted = true;
 
     @Override
@@ -455,11 +457,9 @@ public abstract class VoxelBlockEntity extends BlockEntity {
         // otherwise a busy water mass can never let any of its fields sleep.
         if (!be.active) {
             be.wake();
-        } else if (be.level != null && !be.level.isClientSide) {
-            BlockState bs = be.level.getBlockState(be.worldPosition);
-            if (bs.getBlock() instanceof ParticleBlock) be.level.scheduleTick(be.worldPosition, bs.getBlock(), 1);
+            neighbourWakeUps++;
         }
-        neighbourWakesThisTick++;
+        neighbourNotifications++;
     }
 
     public void wake() {
@@ -616,8 +616,9 @@ public abstract class VoxelBlockEntity extends BlockEntity {
                 diagForcedNs / 1_000_000.0D, diagExtraNs / 1_000_000.0D,
                 deferredThisTick,
                 diagDeferMin == Integer.MAX_VALUE ? -1 : diagDeferMin, diagDeferMax);
-        line += String.format(java.util.Locale.ROOT, " sleeping=%d wakeN=%d", sleepingFieldCount, neighbourWakesThisTick);
-        neighbourWakesThisTick = 0;
+        line += String.format(java.util.Locale.ROOT, " sleeping=%d wakeUps=%d notify=%d", sleepingFieldCount, neighbourWakeUps, neighbourNotifications);
+        neighbourWakeUps = 0;
+        neighbourNotifications = 0;
         // Visible during a profiling session (perfLog on); quiet otherwise.
         if (PowderConfig.PERF_LOG.get()) logger.info(line);
         else logger.debug(line);
