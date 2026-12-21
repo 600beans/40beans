@@ -501,6 +501,32 @@ public abstract class VoxelBlockEntity extends BlockEntity {
     private static int deferredThisTick;
     /** Consecutive ticks this field's whole step was deferred by the shared budget. */
     private int deferredTicks;
+    /** Per-game-tick budget diagnostics: reset and logged when the tick rolls over. */
+    private static int diagOrder;
+    private static int diagRan;
+    private static int diagForced;
+    private static long diagForcedNs;
+    private static long diagExtraNs;
+    private static int diagDeferMin = Integer.MAX_VALUE;
+    private static int diagDeferMax = -1;
+
+    /** Logs one game tick of budget diagnostics (debug level) and starts a fresh window. */
+    private static void logBudgetDiag(long tick) {
+        if (tick < 0L) return;
+        org.slf4j.LoggerFactory.getLogger("powdercraft").debug(
+                "perf tick {}: ran={} forced={} forcedFirst={}ms extra={}ms deferred={} idx=[{}..{}]",
+                tick, diagRan, diagForced,
+                diagForcedNs / 1_000_000.0D, diagExtraNs / 1_000_000.0D,
+                deferredThisTick,
+                diagDeferMin == Integer.MAX_VALUE ? -1 : diagDeferMin, diagDeferMax);
+        diagOrder = 0;
+        diagRan = 0;
+        diagForced = 0;
+        diagForcedNs = 0L;
+        diagExtraNs = 0L;
+        diagDeferMin = Integer.MAX_VALUE;
+        diagDeferMax = -1;
+    }
 
     protected void afterStep(Level level, BlockPos pos, BlockState state) {}
 
@@ -567,10 +593,7 @@ public abstract class VoxelBlockEntity extends BlockEntity {
             // The tracker is keyed by the game tick, so every field sees the same window.
             long tickId = level.getGameTime();
             if (tickId != budgetTick) {
-                if (deferredThisTick > 0) {
-                    org.slf4j.LoggerFactory.getLogger("powdercraft")
-                            .debug("perf: deferred {} field step(s) in tick {}", deferredThisTick, budgetTick);
-                }
+                logBudgetDiag(budgetTick);
                 budgetTick = tickId;
                 budgetStartNano = System.nanoTime();
                 deferredThisTick = 0;
@@ -580,13 +603,20 @@ public abstract class VoxelBlockEntity extends BlockEntity {
             int maxDefer = Math.max(0, PowderConfig.SIM_MAX_DEFER_TICKS.get());
             // Whole-step deferral is the last resort (it can shear border-crossing streams):
             // only when the budget is already spent and this field has not hit the cap.
-            boolean deferStep = System.nanoTime() - budgetStartNano >= budgetNs
-                    && deferredTicks < maxDefer;
+            boolean budgetSpent = System.nanoTime() - budgetStartNano >= budgetNs;
+            boolean hitDeferCap = deferredTicks >= maxDefer;
+            boolean deferStep = budgetSpent && !hitDeferCap;
+            boolean forcedStep = budgetSpent && hitDeferCap;
+            int orderIndex = diagOrder++;
             if (deferStep) {
                 deferredTicks++;
                 deferredThisTick++;
+                if (orderIndex < diagDeferMin) diagDeferMin = orderIndex;
+                if (orderIndex > diagDeferMax) diagDeferMax = orderIndex;
             } else {
                 deferredTicks = 0;
+                diagRan++;
+                if (forcedStep) diagForced++;
             }
             com.powdercraft.PerfProbe.countField(deferStep);
             int colorBefore = colorVersion;
@@ -612,8 +642,15 @@ public abstract class VoxelBlockEntity extends BlockEntity {
                 // the neighbour's pass instead of being reset by its own Arrays.fill.
                 sim.setMoveStamp((byte) ((level.getGameTime() * 73 + pass * 151 + 1) & 0xFF));
                 com.powdercraft.PerfProbe.begin();
+                long passStart = System.nanoTime();
                 if (pass < fullPasses) sim.step(level.getRandom());
                 else sim.stepMotion(level.getRandom());
+                long passNs = System.nanoTime() - passStart;
+                if (pass == 0) {
+                    if (forcedStep) diagForcedNs += passNs;
+                } else {
+                    diagExtraNs += passNs;
+                }
                 com.powdercraft.PerfProbe.end(com.powdercraft.PerfProbe.SIM);
                 anyChanged |= sim.changed;
                 anyBusy |= sim.busy;
