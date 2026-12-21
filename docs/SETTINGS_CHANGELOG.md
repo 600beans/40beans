@@ -28,3 +28,7 @@ startup TPS slider resolves to exactly delay 3 instead of overwriting S1.
 Post-S1 adjustment after a feel test: `speedScale` raised 50 -> 100 (both files). With S1's
 fallStepCap of 8 that gives the same effective fall distance as the earlier "perfect" set
 (cap 16 at 50%). Revert to 50 if the old crawl is wanted back.
+
+Second post-S1 adjustment: `fallSpeedMultiplier`/`fallSpeed` raised 2048 -> 4096 again (both
+files). The effective per-pass cap scales with fallSpeed / 5000, so at 2048 the cap was ~3
+regardless of the Fall cap slider. Revert to 2048 for the old slower feel.
