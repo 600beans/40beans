@@ -169,10 +169,10 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
     // ---- Debug-overlay instrumentation (reset in beginFrame; no behavior) ----
     public static long frameRenderNs, frameRebuildNs;
     public static long frameScanNs, frameEmitNs, frameWallNs;
-    public static int frameVertices, frameFields, frameVboFields, frameEmittedFields;
+    public static int frameFields, frameVboFields, frameEmittedFields;
     public static int frameRebuilds, frameDeferredRebuilds;
     public static int frameVisited, frameEmitted, frameStaticSlots, frameDynSlots;
-    public static int frameStaticVerts, frameDynVerts;
+    public static int frameStaticQuads, frameDynQuads;
     private static int capHitFrames, capFrames;
 
     /** Share of frames (session) where the global draw budget capped the scene. */
@@ -194,7 +194,6 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         frameScanNs = 0L;
         frameEmitNs = 0L;
         frameWallNs = 0L;
-        frameVertices = 0;
         frameFields = 0;
         frameVboFields = 0;
         frameEmittedFields = 0;
@@ -204,8 +203,8 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         frameEmitted = 0;
         frameStaticSlots = 0;
         frameDynSlots = 0;
-        frameStaticVerts = 0;
-        frameDynVerts = 0;
+        frameStaticQuads = 0;
+        frameDynQuads = 0;
     }
 
     /** Drops every cached mesh; call when a render-style toggle changes what rebuild() produces. */
@@ -357,9 +356,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         UP.set(camera.getUpVector());
         FORWARD.set(camera.getLookVector());
         Matrix4f m = pose.last().pose();
-        VertexConsumer vc = ClientSimState.debugOverlay
-                ? new CountingVertexConsumer(buffers.getBuffer(RenderType.debugQuads()))
-                : buffers.getBuffer(RenderType.debugQuads());
+        VertexConsumer vc = buffers.getBuffer(RenderType.debugQuads());
         // Retained-VBO capture: on the first frame after a rebuild, tee static slots' vertices
         // into a persistent buffer; later frames draw it directly and emit only dynamic slots.
         boolean hadVbo = cache.vbo != null;
@@ -487,7 +484,6 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             if (id == Voxels.REFLECTION_GEL) MirrorPass.addVoxel(be, i);
             boolean slotDyn = j < cache.dynSlot.length && cache.dynSlot[j];
             if (hadVbo && !slotDyn) continue; // baked in the retained VBO, drawn once below
-            CountingVertexConsumer.staticSlot = !slotDyn;
             if (slotDyn) frameDynSlots++; else frameStaticSlots++;
             if (tee != null) tee.capturing = !slotDyn;
             if (id == Voxels.GRAVITY) {
@@ -705,12 +701,12 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                     r, g, b, a,
                     shimR, shimU, scale, scale, be.voxelScaleX(), be.voxelScaleY(), be.voxelScaleZ());
             frameEmitted++;
+            if (slotDyn) frameDynQuads++; else frameStaticQuads++;
         }
         frameEmitNs += System.nanoTime() - emitStart;
 
         long wallStart = System.nanoTime();
         if (tee != null) tee.capturing = true; // greedy walls are static by construction
-        CountingVertexConsumer.staticSlot = true;
         if (wallCount > 0) {
             greedyWalls(vc, m, wallCount, be.simN(), sx, sy, sz, hx, hy, hz,
                     minX, maxX, minY, maxY, minZ, maxZ, camX, camY, camZ);
@@ -900,59 +896,6 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
     }
 
     /** Forwards vertices to the real consumer and (while capturing) into a retained BufferBuilder. */
-    /** Counts emitted vertices for the debug overlay; pure passthrough otherwise. */
-    private static final class CountingVertexConsumer implements VertexConsumer {
-        private final VertexConsumer real;
-        /** Which bucket the current voxel's vertices belong to (set per voxel, not per vertex). */
-        static boolean staticSlot = true;
-
-        CountingVertexConsumer(VertexConsumer real) { this.real = real; }
-
-        @Override public VertexConsumer vertex(double x, double y, double z) {
-            real.vertex(x, y, z);
-            frameVertices++;
-            if (staticSlot) frameStaticVerts++; else frameDynVerts++;
-            return this;
-        }
-
-        @Override public VertexConsumer color(int r, int g, int b, int a) {
-            real.color(r, g, b, a);
-            return this;
-        }
-
-        @Override public VertexConsumer uv(float u, float v) {
-            real.uv(u, v);
-            return this;
-        }
-
-        @Override public VertexConsumer overlayCoords(int u, int v) {
-            real.overlayCoords(u, v);
-            return this;
-        }
-
-        @Override public VertexConsumer uv2(int u, int v) {
-            real.uv2(u, v);
-            return this;
-        }
-
-        @Override public VertexConsumer normal(float x, float y, float z) {
-            real.normal(x, y, z);
-            return this;
-        }
-
-        @Override public void endVertex() {
-            real.endVertex();
-        }
-
-        @Override public void defaultColor(int r, int g, int b, int a) {
-            real.defaultColor(r, g, b, a);
-        }
-
-        @Override public void unsetDefaultColor() {
-            real.unsetDefaultColor();
-        }
-    }
-
     private static final class TeeVertexConsumer implements VertexConsumer {
         private final VertexConsumer real;
         com.mojang.blaze3d.vertex.BufferBuilder cap;
@@ -1089,9 +1032,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                                      Cached cache, float partialTick) {
         pose.pushPose();
         pose.translate(be.renderOffsetX(), be.renderOffsetY(), be.renderOffsetZ());
-        VertexConsumer vc = ClientSimState.debugOverlay
-                ? new CountingVertexConsumer(buffers.getBuffer(RenderType.debugQuads()))
-                : buffers.getBuffer(RenderType.debugQuads());
+        VertexConsumer vc = buffers.getBuffer(RenderType.debugQuads());
         Matrix4f m = pose.last().pose();
         // Retained VBO for stable cubes: capture emits ALL faces (camera-side tests would go
         // stale within a snapshot); dynamic slots still emit per frame below.

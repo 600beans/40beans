@@ -218,16 +218,13 @@ public final class ClientEvents {
                 com.powdercraft.client.VoxelRenderer.frameScanNs / 1_000_000.0,
                 com.powdercraft.client.VoxelRenderer.frameEmitNs / 1_000_000.0,
                 com.powdercraft.client.VoxelRenderer.frameWallNs / 1_000_000.0), x, y, green); y += line;
-        g.drawString(mc.font, String.format(java.util.Locale.ROOT, "quads %d  verts %d  cap hit %.0f%%",
-                com.powdercraft.client.VoxelRenderer.frameVertices / 4,
-                com.powdercraft.client.VoxelRenderer.frameVertices,
-                com.powdercraft.client.VoxelRenderer.capHitPercent()), x, y, green); y += line;
+        g.drawString(mc.font, String.format(java.util.Locale.ROOT, "cap hit %.0f%%", com.powdercraft.client.VoxelRenderer.capHitPercent()), x, y, green); y += line;
         g.drawString(mc.font, "visited " + com.powdercraft.client.VoxelRenderer.frameVisited
                 + "  emitted " + com.powdercraft.client.VoxelRenderer.frameEmitted
                 + "  slots S/D " + com.powdercraft.client.VoxelRenderer.frameStaticSlots
                 + "/" + com.powdercraft.client.VoxelRenderer.frameDynSlots
-                + "  quads S/D " + com.powdercraft.client.VoxelRenderer.frameStaticVerts / 4
-                + "/" + com.powdercraft.client.VoxelRenderer.frameDynVerts / 4, x, y, green); y += line;
+                + "  quads S/D " + com.powdercraft.client.VoxelRenderer.frameStaticQuads
+                + "/" + com.powdercraft.client.VoxelRenderer.frameDynQuads, x, y, green); y += line;
         g.drawString(mc.font, "fields drawn " + com.powdercraft.client.VoxelRenderer.frameFields
                 + " (vbo " + com.powdercraft.client.VoxelRenderer.frameVboFields
                 + ", emit " + com.powdercraft.client.VoxelRenderer.frameEmittedFields + ")",
