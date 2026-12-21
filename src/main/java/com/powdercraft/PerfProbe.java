@@ -157,6 +157,20 @@ public final class PerfProbe {
                 .append("ns(n=").append(com.powdercraft.block.VoxelSim.mvCount(3))
                 .append(") props=").append(com.powdercraft.block.VoxelSim.mvNsAvg(4))
                 .append("ns(n=").append(com.powdercraft.block.VoxelSim.mvCount(4)).append(')');
+        // Candidate-predicate probe: sampled, read-only, RNG-free.
+        long pSampled = com.powdercraft.block.VoxelSim.predSampled();
+        if (pSampled > 0) {
+            sb.append(" | predicate: exam=").append(com.powdercraft.block.VoxelSim.predExamined())
+                    .append(" sampled=").append(pSampled)
+                    .append(" cand=").append(com.powdercraft.block.VoxelSim.predCandidateHits())
+                    .append(String.format(java.util.Locale.ROOT, " (%.0f%%)", 100.0 * com.powdercraft.block.VoxelSim.predCandidateHits() / pSampled))
+                    .append(String.format(java.util.Locale.ROOT, " overhead=%.2fms", com.powdercraft.block.VoxelSim.predNsTotal() / 1.0E6))
+                    .append(" cats:");
+            for (int i = 0; i < 8; i++) {
+                sb.append(' ').append(com.powdercraft.block.VoxelSim.predCategoryName(i))
+                        .append('=').append(com.powdercraft.block.VoxelSim.predCategoryHits(i));
+            }
+        }
         com.powdercraft.block.VoxelSim.resetSl();
         org.slf4j.LoggerFactory.getLogger("powdercraft").info(sb.toString());
         // Server tick cost next to the subsystem split so the overlay and the log agree.

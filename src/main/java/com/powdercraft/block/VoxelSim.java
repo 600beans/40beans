@@ -329,6 +329,11 @@ public final class VoxelSim {
         slHeatNs = 0L; slReactNs = 0L; slHeatN = 0; slReactN = 0;
         java.util.Arrays.fill(mvNs, 0L);
         java.util.Arrays.fill(mvN, 0);
+        java.util.Arrays.fill(predCatHits, 0L);
+        predExamined = 0L;
+        predSampled = 0L;
+        predCandidateHits = 0L;
+        predNsTotal = 0L;
     }
 
     // Movement-sweep sample categories: only 1 in 512 voxels is timed, one marker per section.
@@ -336,6 +341,81 @@ public final class VoxelSim {
     private static final long[] mvNs = new long[MV_COUNT];
     private static final int[] mvN = new int[MV_COUNT];
     private static long slTp2;
+
+    // ---- Candidate-predicate probe (instrumentation only: read-only, no RNG, no mutation) ----
+    public static final int PC_FALL = 0, PC_MOTION = 1, PC_SPREAD = 2, PC_AIR = 3, PC_REACT = 4,
+            PC_THERMAL = 5, PC_ANCHOR = 6, PC_SPECIAL = 7, PC_CATEGORIES = 8;
+    private static final String[] PC_LABELS =
+            {"fall", "motion", "spread", "air", "react", "thermal", "anchor", "special"};
+    private static final int PRED_MASK = 63; // 1 in 64 cells is evaluated
+    private static final long[] predCatHits = new long[PC_CATEGORIES];
+    private static long predExamined, predSampled, predCandidateHits, predNsTotal;
+
+    public static long predExamined() { return predExamined; }
+    public static long predSampled() { return predSampled; }
+    public static long predCandidateHits() { return predCandidateHits; }
+    public static long predNsTotal() { return predNsTotal; }
+    public static long predCategoryHits(int i) { return i >= 0 && i < PC_CATEGORIES ? predCatHits[i] : 0L; }
+    public static String predCategoryName(int i) { return i >= 0 && i < PC_LABELS.length ? PC_LABELS[i] : "?"; }
+
+    /**
+     * Conservative, RNG-free, read-only candidate test for one cell. False positives are fine,
+     * false negatives are not - anything whose behaviour cannot be cheaply represented is
+     * classified as always eligible. Counts only; it never writes simulation state.
+     */
+    private void predicateProbe(int id, Voxels.K kind, int x, int y, int z, int at) {
+        long t0 = System.nanoTime();
+        predSampled++;
+        int weight = Voxels.sinkWeight(id);
+        boolean any = false;
+        // Falling: open or lighter cell below, or stored motion.
+        int below = get(x, y - 1, z);
+        if (below <= 0 || Voxels.sinkWeight(below) < weight) { predCatHits[PC_FALL]++; any = true; }
+        if (self.fallVel[at] != 0.0F || self.fallFrac[at] != 0.0F) { predCatHits[PC_MOTION]++; any = true; }
+        // Spreading: a liquid can always attempt it (cooldown is not cheaply provable here).
+        if (kind == Voxels.K.LIQUID) { predCatHits[PC_SPREAD]++; any = true; }
+        // Air/pressure influence.
+        if (self.press[at] != 0.0F) { predCatHits[PC_AIR]++; any = true; }
+        else {
+            int an = airN();
+            int ai = (x >> 2) + an * ((y >> 2) + an * (z >> 2));
+            if (ai >= 0 && ai < self.air[0].length
+                    && (self.air[0][ai] != 0.0F || self.air[1][ai] != 0.0F
+                        || self.air[2][ai] != 0.0F || self.air[3][ai] != 0.0F)) {
+                predCatHits[PC_AIR]++;
+                any = true;
+            }
+        }
+        // Reactions: any reactive element is eligible (contact and thresholds are not cheaply decidable).
+        if (CAN_REACT[id]) { predCatHits[PC_REACT]++; any = true; }
+        // Thermal/phase: conduction gate needs a neighbour, so check all six on sampled cells.
+        float t = self.t[at];
+        float amb = PowderConfig.ambientTemp();
+        boolean thermal = Math.abs(t - amb) > 0.5F;
+        if (!thermal) {
+            for (int d = 0; d < 6 && !thermal; d++) {
+                int nx = x + DX[d], ny = y + DY[d], nz = z + DZ[d];
+                int nid = get(nx, ny, nz);
+                if (nid <= 0) continue;
+                float tn = (nx >= 0 && nx < sn && ny >= 0 && ny < sn && nz >= 0 && nz < sn)
+                        ? self.t[idxI(nx, ny, nz)] : temp(nx, ny, nz);
+                if (Math.abs(tn - t) >= 0.05F) thermal = true;
+            }
+        }
+        if (thermal) { predCatHits[PC_THERMAL]++; any = true; }
+        // Brush cohesion still draining.
+        if (self.anchor[at] != 0) { predCatHits[PC_ANCHOR]++; any = true; }
+        // Elements with their own law are always eligible.
+        if (isGravSource(id) || PortalManager.isPortal(id) || Voxels.isGel(id) || Voxels.isEnergy(id)
+                || id == Voxels.REDSTONE || Voxels.isWormSegment(id) || id == Voxels.ANT
+                || id == Voxels.ANT_BODY || id == Voxels.ANT_TAIL || id == Voxels.BIRD || id == Voxels.FISH
+                || id == Voxels.TRON) {
+            predCatHits[PC_SPECIAL]++;
+            any = true;
+        }
+        if (any) predCandidateHits++;
+        predNsTotal += System.nanoTime() - t0;
+    }
 
     /** Closes the current movement category (sampled voxels only). */
     private static void mvMark(int cat) {
@@ -1376,6 +1456,8 @@ public final class VoxelSim {
             layerVisits++;
             boolean slSample = (layerVisits & SL_MASK) == 0; // 1 in 512 voxels
             Voxels.K kind = Voxels.kind(id);
+            predExamined++;
+            if ((layerVisits & PRED_MASK) == 0) predicateProbe(id, kind, x, y, z, at);
             if ((kind == Voxels.K.GAS) != gasPass) continue;
             if (self.moved[at] == moveStamp) continue;
             // Only the scheduled stripe runs the full rule set. Every other loose voxel still
