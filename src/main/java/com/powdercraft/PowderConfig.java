@@ -27,6 +27,8 @@ public final class PowderConfig {
     public static final ForgeConfigSpec.IntValue SIM_MAX_DEFER_TICKS;
     /** Forced-set wall budget per tick: once the cap-forced fields spend it, more stay deferred. */
     public static final ForgeConfigSpec.IntValue SIM_FORCED_BUDGET_MS;
+    /** Consecutive write-free steps before a mixed inert field may sleep. */
+    public static final ForgeConfigSpec.IntValue SIM_MIXED_SLEEP_STEPS;
     public static final ForgeConfigSpec.IntValue MAX_DUST_FIELDS;
     public static final ForgeConfigSpec.IntValue ENERGY_DELAY;
     public static final ForgeConfigSpec.IntValue CLONE_INTERVAL;
@@ -527,6 +529,9 @@ public final class PowderConfig {
                         "Under sustained overload the rest stay deferred so the server tick can recover",
                         "and the deferred queue drains. Light scenes run the full set as before.")
                 .defineInRange("simForcedBudgetMs", 10, 1, 50);
+        SIM_MIXED_SLEEP_STEPS = b.comment("Consecutive write-free simulation steps required before a mixed",
+                        "field of inert matter may sleep. Higher = more conservative.")
+                .defineInRange("simMixedSleepSteps", 20, 1, 200);
 	        MAX_DUST_FIELDS = b.comment("Hard cap on live voxel fields (each costs roughly 250 KB of heap).",
                         "Lower it if heavy reaction scenes run the JVM out of memory; matter that would",
                         "need a new field past the cap is simply not created.")

@@ -531,6 +531,10 @@ public abstract class VoxelBlockEntity extends BlockEntity {
     private static int overloadTicks;
     /** Whether this field last fell asleep through the settled path (periodic boundary recheck). */
     private boolean sleptSettled;
+    /** Consecutive steps with no cell writes and no changes (mixed-field sleep gate). */
+    private int quietSteps;
+    private int stepWrites;
+    private boolean stepChanged;
     /** Ring of the last 100 server tick durations (ns), for the debug overlay's worst tick. */
     private static final long[] tickDurations = new long[100];
     private static int tickDurationPos;
@@ -594,16 +598,24 @@ public abstract class VoxelBlockEntity extends BlockEntity {
         if (diagSeen == null || diagSeen.length < n) diagSeen = new boolean[n];
         else java.util.Arrays.fill(diagSeen, false);
         int distinct = 0;
+        int pressNonzero = 0, anchors = 0, gases = 0;
+        float maxVel = 0.0F, tMin = Float.MAX_VALUE, tMax = -Float.MAX_VALUE;
         for (int i = 0; i < c.length; i++) {
             int id = c[i];
-            if (id <= 0 || id >= diagSeen.length || diagSeen[id]) continue;
-            diagSeen[id] = true;
-            distinct++;
+            if (id != 0 && id < diagSeen.length && !diagSeen[id]) { diagSeen[id] = true; distinct++; }
+            if (press[i] != 0.0F) pressNonzero++;
+            if (anchor[i] != 0) anchors++;
+            if (id != 0 && Voxels.kind(id) == Voxels.K.GAS) gases++;
+            float av = Math.abs(fallVel[i]) + Math.abs(fallFrac[i]);
+            if (av > maxVel) maxVel = av;
+            if (t[i] < tMin) tMin = t[i];
+            if (t[i] > tMax) tMax = t[i];
         }
         org.slf4j.LoggerFactory.getLogger("powdercraft").info(
-                "perf field {}: occupied={} distinct={} writes={} changed={} busy={} airBusy={} wakes={}",
+                "perf field {}: occupied={} distinct={} writes={} changed={} busy={} airBusy={} wakes={}" +
+                        " press={} anchors={} gas={} maxVel={} temp=[{}, {}] quiet={}",
                 pos, occupiedCells, distinct, sim.writesThisStep, sim.changed, sim.busy, sim.airBusy,
-                externalWakes);
+                externalWakes, pressNonzero, anchors, gases, maxVel, tMin, tMax, quietSteps);
     }
 
     /** Logs one game tick of budget diagnostics and starts a fresh window. */
@@ -750,10 +762,15 @@ public abstract class VoxelBlockEntity extends BlockEntity {
                 if (forcedStep) diagForced++;
             }
             com.powdercraft.PerfProbe.countField(deferStep);
+            stepWrites = 0;
+            stepChanged = false;
             // Settled full-pile fast path: a completely packed single-element field at ambient
             // temperature that changed nothing last step cannot move or react. Skip every pass
             // and let the idle counter put it to sleep; paint/heat/wake disturbs it again.
-            boolean settled = !deferStep && !lastStepChanged && sim.settledFullField();
+            // Mixed fields need sustained inactivity (no writes for N steps) AND an inert
+            // content test before they may settle.
+            boolean settled = !deferStep && !lastStepChanged && (sim.settledFullField()
+                    || (quietSteps >= PowderConfig.SIM_MIXED_SLEEP_STEPS.get() && sim.settledMixedField()));
             int colorBefore = colorVersion;
             boolean anyChanged = false;
             boolean anyBusy = false;
@@ -790,6 +807,8 @@ public abstract class VoxelBlockEntity extends BlockEntity {
                     diagExtraNs += passNs;
                 }
                 com.powdercraft.PerfProbe.end(com.powdercraft.PerfProbe.SIM);
+                stepWrites += sim.writesThisStep;
+                stepChanged |= sim.changed;
                 anyChanged |= sim.changed;
                 anyBusy |= sim.busy;
                 // Sub-tick sync: flush mid-tick so the client can draw intermediate states between
@@ -819,6 +838,9 @@ public abstract class VoxelBlockEntity extends BlockEntity {
                 shapeVersion++;
             }
             if (colorVersion != colorBefore) dirty = true;
+            // Mixed-field sleep gate: count steps that produced nothing at all.
+            if (stepWrites == 0 && !stepChanged) quietSteps++;
+            else quietSteps = 0;
             // Only real changes count: including busy here made a busy field never settle,
             // because busy itself kept the settled gate from engaging.
             lastStepChanged = anyChanged;

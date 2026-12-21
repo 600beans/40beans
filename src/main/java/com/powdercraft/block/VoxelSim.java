@@ -1113,45 +1113,96 @@ public final class VoxelSim {
                 if (ch == 0 ? Math.abs(v - ambP) > 0.01F : v != 0.0F) return false;
             }
         }
-        return boundariesClosed(first);
+        return boundariesClosed();
     }
 
     /**
-     * True when no particle of this (fully packed) field can leave through a block boundary:
-     * every neighbouring face is either a solid block or a voxel-field layer with no empty and
-     * no lighter cell. A neighbour that becomes open must wake this field (the asleep poll
-     * re-checks periodically because an internal move in the neighbour does not notify us).
+     * Conservative mixed-field settled test: every voxel is inert (cannot react at all), not a
+     * gas or a well, with no stored motion, pressure or cohesion and at ambient temperature; no
+     * air motion; and no particle can leave through a boundary. Empty cells are allowed because
+     * the caller additionally requires many consecutive write-free steps.
      */
-    private boolean boundariesClosed(int id) {
+    public boolean settledMixedField() {
+        if (self.gravCount != 0 || self.gravitonCount != 0) return false;
+        float amb = PowderConfig.ambientTemp();
+        float ambP = PowderConfig.AMBIENT_PRESSURE.get().floatValue();
+        for (int i = 0; i < self.c.length; i++) {
+            int id = self.c[i];
+            if (id == 0) continue;
+            if (id >= CAN_REACT.length || CAN_REACT[id]) return false; // contact chemistry could fire
+            if (Voxels.kind(id) == Voxels.K.GAS) return false;         // gases drift
+            if (isGravSource(id) || isReactiveStatic(id)) return false;
+            if (Math.abs(self.t[i] - amb) > 8.0F) return false;        // thermal activity
+            if (self.fallVel[i] != 0.0F || self.fallFrac[i] != 0.0F) return false; // stored motion
+            if (self.press[i] != 0.0F) return false;                   // pressure work
+            if (self.anchor[i] != 0) return false;                     // pending cohesion
+        }
+        for (int ch = 0; ch < Math.min(4, self.air.length); ch++) {
+            for (float v : self.air[ch]) {
+                if (ch == 0 ? Math.abs(v - ambP) > 0.01F : v != 0.0F) return false;
+            }
+        }
+        return boundariesClosed();
+    }
+
+    /**
+     * True when no particle can leave through a block boundary: for every occupied cell on a
+     * face of this field, the neighbour across that face is a solid block or a voxel cell with
+     * no empty and no lighter matter. Diagonal escapes need two faces open, so the face test
+     * covers them too.
+     */
+    private boolean boundariesClosed() {
         Level lv = self.getLevel();
         if (lv == null) return false;
         BlockPos base = self.getBlockPos();
-        int weight = Voxels.sinkWeight(id);
+        int n = sn;
         for (int d = 0; d < 6; d++) {
             BlockPos np = base.offset(DX[d], DY[d], DZ[d]);
-            if (!(lv.getBlockEntity(np) instanceof VoxelBlockEntity nv)) {
+            VoxelBlockEntity nv = lv.getBlockEntity(np) instanceof VoxelBlockEntity v ? v : null;
+            if (nv == null) {
                 BlockState bs = lv.getBlockState(np);
-                if (bs.isAir() || bs.canBeReplaced()) return false; // open space beside us
-                continue;                                          // solid block: closed
+                if ((bs.isAir() || bs.canBeReplaced()) && faceHasOccupied(d)) return false;
+                continue; // solid block: closed
             }
             if (nv.sealed()) continue;
-            int n = nv.simN();
-            // Facing layer of the neighbour: axis d/2, layer 0 for positive dirs, n-1 negative.
+            int nn = nv.simN();
+            // Different field sizes: the facing planes do not line up - be conservative.
+            if (nn != n) return false;
             int axis = d / 2;
-            int layer = (d & 1) == 0 ? 0 : n - 1;
+            int ourLayer = (d & 1) == 0 ? n - 1 : 0;
+            int nLayer = (d & 1) == 0 ? 0 : nn - 1;
             for (int u = 0; u < n; u++) {
                 for (int v = 0; v < n; v++) {
-                    int nx = axis == 0 ? layer : u;
-                    int ny = axis == 1 ? layer : (axis == 0 ? u : v);
-                    int nz = axis == 2 ? layer : v;
-                    int nidx = nx + n * (ny + n * nz);
-                    int nid = nv.c[nidx];
-                    if (nid == 0) return false;                     // empty: we could move in
-                    if (Voxels.sinkWeight(nid) < weight) return false; // lighter: we could sink
+                    int ox = axis == 0 ? ourLayer : u;
+                    int oy = axis == 1 ? ourLayer : (axis == 0 ? u : v);
+                    int oz = axis == 2 ? ourLayer : v;
+                    int oid = self.c[ox + n * (oy + n * oz)];
+                    if (oid == 0) continue;
+                    int nx = axis == 0 ? nLayer : u;
+                    int ny = axis == 1 ? nLayer : (axis == 0 ? u : v);
+                    int nz = axis == 2 ? nLayer : v;
+                    int nid = nv.c[nx + nn * (ny + nn * nz)];
+                    if (nid == 0) return false;                          // empty: we could move in
+                    if (Voxels.sinkWeight(nid) < Voxels.sinkWeight(oid)) return false; // lighter: we could sink
                 }
             }
         }
         return true;
+    }
+
+    /** Whether this field's face in direction d has any occupied cell. */
+    private boolean faceHasOccupied(int d) {
+        int axis = d / 2;
+        int layer = (d & 1) == 0 ? sn - 1 : 0;
+        for (int u = 0; u < sn; u++) {
+            for (int v = 0; v < sn; v++) {
+                int x = axis == 0 ? layer : u;
+                int y = axis == 1 ? layer : (axis == 0 ? u : v);
+                int z = axis == 2 ? layer : v;
+                if (self.c[x + sn * (y + sn * z)] != 0) return true;
+            }
+        }
+        return false;
     }
 
     public void setMoveStamp(byte stamp) {
