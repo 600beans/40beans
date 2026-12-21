@@ -227,7 +227,12 @@ public final class ClientEvents {
                 + "/" + com.powdercraft.client.VoxelRenderer.frameDynQuads, x, y, green); y += line;
         g.drawString(mc.font, "fields drawn " + com.powdercraft.client.VoxelRenderer.frameFields
                 + " (vbo " + com.powdercraft.client.VoxelRenderer.frameVboFields
-                + ", emit " + com.powdercraft.client.VoxelRenderer.frameEmittedFields + ")",
+                + ", emit " + com.powdercraft.client.VoxelRenderer.frameEmittedFields
+                + ") rebuilt " + com.powdercraft.client.VoxelRenderer.frameRebuilds
+                + " deferred " + com.powdercraft.client.VoxelRenderer.frameDeferredRebuilds
+                + " reused " + Math.max(0, com.powdercraft.client.VoxelRenderer.frameFields
+                        - com.powdercraft.client.VoxelRenderer.frameRebuilds
+                        - com.powdercraft.client.VoxelRenderer.frameDeferredRebuilds),
                 x, y, green); y += line;
         // ---- Server block (singleplayer: same JVM, read directly) ----
         net.minecraft.server.MinecraftServer srv = mc.getSingleplayerServer();

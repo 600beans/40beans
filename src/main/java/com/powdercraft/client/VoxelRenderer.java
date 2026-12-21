@@ -356,6 +356,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         UP.set(camera.getUpVector());
         FORWARD.set(camera.getLookVector());
         Matrix4f m = pose.last().pose();
+        prepareEmit(m);
         VertexConsumer vc = buffers.getBuffer(RenderType.debugQuads());
         // Retained-VBO capture: on the first frame after a rebuild, tee static slots' vertices
         // into a persistent buffer; later frames draw it directly and emit only dynamic slots.
@@ -1034,6 +1035,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         pose.translate(be.renderOffsetX(), be.renderOffsetY(), be.renderOffsetZ());
         VertexConsumer vc = buffers.getBuffer(RenderType.debugQuads());
         Matrix4f m = pose.last().pose();
+        prepareEmit(m);
         // Retained VBO for stable cubes: capture emits ALL faces (camera-side tests would go
         // stale within a snapshot); dynamic slots still emit per frame below.
         boolean hadVbo = cache.vbo != null;
@@ -1223,6 +1225,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
     private static void drawFieldGrid(MultiBufferSource buffers, PoseStack pose, VoxelBlockEntity be) {
         VertexConsumer vc = buffers.getBuffer(RenderType.lines());
         Matrix4f m = pose.last().pose();
+        prepareEmit(m);
         int col = 0x5A80D0FF;
         double inset = 0.004D;
         double x0 = 0.5D - be.voxelScaleX() * 0.5D + inset, x1 = 0.5D + be.voxelScaleX() * 0.5D - inset;
@@ -2170,8 +2173,26 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         }
     }
 
+    /** True when the current field's pose matrix is a pure translation (the normal BER case). */
+    private static boolean MAT_TRANSLATION;
+    private static float MTX, MTY, MTZ;
+
+    /** Detects a translation-only pose once per field so emit() can skip the 3x3 multiply. */
+    private static void prepareEmit(Matrix4f m) {
+        MAT_TRANSLATION = m.m00() == 1.0F && m.m01() == 0.0F && m.m02() == 0.0F
+                && m.m10() == 0.0F && m.m11() == 1.0F && m.m12() == 0.0F
+                && m.m20() == 0.0F && m.m21() == 0.0F && m.m22() == 1.0F;
+        if (MAT_TRANSLATION) {
+            MTX = m.m30();
+            MTY = m.m31();
+            MTZ = m.m32();
+        }
+    }
+
     /** vc.vertex(m, x, y, z) without vanilla's per-vertex {@code new Vector4f} allocation. */
     private static VertexConsumer emit(VertexConsumer vc, Matrix4f m, float x, float y, float z) {
+        // Translation-only pose: three adds instead of nine multiplies per vertex.
+        if (MAT_TRANSLATION) return vc.vertex(x + MTX, y + MTY, z + MTZ);
         return vc.vertex(
                 m.m00() * x + m.m10() * y + m.m20() * z + m.m30(),
                 m.m01() * x + m.m11() * y + m.m21() * z + m.m31(),
