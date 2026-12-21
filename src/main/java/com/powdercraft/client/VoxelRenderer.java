@@ -471,6 +471,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         boolean anyBloom = false;
         int wallCount = 0;
         double hx = sx / (2.0D * be.simN()), hy = sy / (2.0D * be.simN()), hz = sz / (2.0D * be.simN());
+        final int sn2 = be.simN(); // hoisted: same for every voxel of the field
         frameScanNs += System.nanoTime() - scanStart;
         long emitStart = System.nanoTime();
         for (int sm = 0; sm < samples; sm++) {
@@ -490,13 +491,12 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             if (tee != null) tee.capturing = !slotDyn;
             if (id == Voxels.GRAVITY) {
                 if (wellTick) {
-                    int sn2 = be.simN();
                     packed = (packed & 0xFF000000) | VoxelColors.fastColor(id, be.t[i], be.press[i], 0.0F,
                             i % sn2, (i / sn2) % sn2, i / (sn2 * sn2), wellTime, cache.rainbow[j], cache.tints[j], be.life[i] & 0xFF);
                     cache.rgba[j] = packed;
                 }
             } else if (cache.hasDynamic && cache.dynamic[j] != 0 && dynTick) {
-                int sn2 = be.simN(); int x = i % sn2, y = (i / sn2) % sn2, z = i / (sn2 * sn2);
+                int x = i % sn2, y = (i / sn2) % sn2, z = i / (sn2 * sn2);
                 float sp2 = be.vx[i] * be.vx[i] + be.vy[i] * be.vy[i] + be.vz[i] * be.vz[i];
                 float speed = sp2 > 0.0001F ? (float) Math.sqrt(sp2) : 0.0F;
                 // Colour cache: fastColor is a pure function of quantized inputs for
@@ -517,7 +517,8 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                     // Temporal colour: ease toward the fresh shade so palette changes do not snap.
                     packed = (packed & 0xFF000000) | blendRgb(cache.rgba[j], fresh, 0.30F);
                     cache.rgba[j] = packed;
-                    if (cache.colorKey != null) cache.colorKey[j] = colorKeyOf(be, i, speed, cache.tints[j]);
+                    // Reuse the key already computed above (it was recomputed here before).
+                    if (!animated && cache.colorKey != null) cache.colorKey[j] = ckey;
                 }
             }
             int r = (packed >>> 16) & 255, g = (packed >>> 8) & 255, b = packed & 255, a = packed >>> 24;
@@ -531,7 +532,6 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                 g = Math.min(255, g + lift);
                 b = Math.min(255, b + lift);
             }
-            int sn2 = be.simN();
             // Cell coords only for paths that need them (dither/sheen/creatures/trails, all
             // off-or-rare by default); the common path needs none - centres come from the cache.
             boolean creature = id == Voxels.BIRD || id == Voxels.FISH
@@ -629,32 +629,35 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             }
             // Creature models recompute their centre from cell coords inside birdQuad; hand them the
             // same interpolation offset loose voxels get above so bodies glide instead of snapping.
-            CREATURE_OFF[0] = (float) (cx - (0.5D + (((vx + 0.5D) / (double) sn2) - 0.5D) * sx));
-            CREATURE_OFF[1] = (float) (cy - (0.5D + (((vy + 0.5D) / (double) sn2) - 0.5D) * sy));
-            CREATURE_OFF[2] = (float) (cz - (0.5D + (((vz + 0.5D) / (double) sn2) - 0.5D) * sz));
+            // Only creatures read CREATURE_OFF - skip the per-voxel division for ordinary matter.
+            if (creature) {
+                CREATURE_OFF[0] = (float) (cx - (0.5D + (((vx + 0.5D) / (double) sn2) - 0.5D) * sx));
+                CREATURE_OFF[1] = (float) (cy - (0.5D + (((vy + 0.5D) / (double) sn2) - 0.5D) * sy));
+                CREATURE_OFF[2] = (float) (cz - (0.5D + (((vz + 0.5D) / (double) sn2) - 0.5D) * sz));
+            }
             if (id == Voxels.BIRD) {
                 // Birds are composed from body/head/beak/tail/wing quads instead of one square.
                 bird(vc, m, vx, vy, vz, sn2, brx, bry, brz, bux, buy, buz,
                         r, g, b, Math.max(a, 170), 0.90F, time,
-                        be.voxelScaleX(), be.voxelScaleY(), be.voxelScaleZ());
+                        (float) sx, (float) sy, (float) sz);
                 continue;
             }
             if (id == Voxels.FISH) {
                 fishModel(vc, m, vx, vy, vz, sn2, brx, bry, brz, bux, buy, buz,
                         r, g, b, Math.max(a, 170), time,
-                        be.voxelScaleX(), be.voxelScaleY(), be.voxelScaleZ());
+                        (float) sx, (float) sy, (float) sz);
                 continue;
             }
             if (Voxels.isWormSegment(id)) {
                 wormModel(vc, m, id, vx, vy, vz, sn2, brx, bry, brz, bux, buy, buz,
                         r, g, b, Math.max(a, 170), time,
-                        be.voxelScaleX(), be.voxelScaleY(), be.voxelScaleZ());
+                        (float) sx, (float) sy, (float) sz);
                 continue;
             }
             if (Voxels.isAntSegment(id)) {
                 antModel(vc, m, id, vx, vy, vz, sn2, brx, bry, brz, bux, buy, buz,
                         r, g, b, Math.max(a, 170), time,
-                        be.voxelScaleX(), be.voxelScaleY(), be.voxelScaleZ());
+                        (float) sx, (float) sy, (float) sz);
                 continue;
             }
             // Motion streak: vx/vy/vz carry the whole displacement of the step, so a voxel that
@@ -668,7 +671,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                     trail(vc, m, vx, vy, vz, sn2, brx, bry, brz, bux, buy, buz,
                             r, g, b, 150, scale,
                             tvx, tvy, tvz, Math.min(16.0F, (float) Math.sqrt(tsp2)),
-                            be.voxelScaleX(), be.voxelScaleY(), be.voxelScaleZ());
+                            (float) sx, (float) sy, (float) sz);
                 }
             }
             if (ClientSimState.fullBits) {
@@ -701,7 +704,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             }
             birdQuad(vc, m, vx, vy, vz, sn2, brx, bry, brz, bux, buy, buz,
                     r, g, b, a,
-                    shimR, shimU, scale, scale, be.voxelScaleX(), be.voxelScaleY(), be.voxelScaleZ());
+                    shimR, shimU, scale, scale, (float) sx, (float) sy, (float) sz);
             frameEmitted++;
         }
         frameEmitNs += System.nanoTime() - emitStart;
@@ -764,7 +767,6 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         // type forces a buffer flush per voxel block and starves the GPU). Capped so a huge glowing
         // sea cannot triple the per-frame vertex/sort cost.
         if (anyBloom) {
-            int sn2 = be.simN();
             int budget = 4096;
             for (int j = primaryStart; j < visible.length && budget > 0; j += step) {
                 int i = visible[j];
