@@ -1,0 +1,26 @@
+# Settings changelog
+
+Rollback record for config test profiles. The instance config lives outside the repo at
+`<PRISM_INSTANCE>\minecraft\config\`.
+
+## S1 - perf test profile (2026-12-20)
+
+Which file takes effect: in singleplayer the common toml is read first, then
+`powdercraft-client.properties` overrides the keys it contains at client startup (simStride,
+fallStepCap, ...). `particleDelayTicks` exists only in the toml - but the prefs `tps` key
+re-derives delay/passes on startup, so it was moved from 10 to 7 (passes stay 1) so the
+startup TPS slider resolves to exactly delay 3 instead of overwriting S1.
+
+| Key | Before S1 | After S1 | Revert to |
+|---|---|---|---|
+| simulationStride (toml + prefs simStride) | 3 | 2 | 3 |
+| particleDelayTicks (toml) | 2 | 3 | 2 |
+| tps (prefs; re-derives delay/passes) | 10 | 7 | 10 |
+| fallStepCap (toml + prefs) | 16 | 8 | 16 |
+| fallSpeedMultiplier (toml) / fallSpeed (prefs) | 2048.0 | unchanged | 2048.0 |
+| liquidSpreadSpeed (toml + prefs) | 200 | unchanged | 200 |
+| pressureStepInterval (toml) / pressureInterval (prefs) | 1 | unchanged | 1 |
+| airStepInterval (toml) / airInterval (prefs) | 1 | unchanged | 1 |
+| blockSyncIntervalTicks (toml) / syncInterval (prefs) | 1 | unchanged | 1 |
+| simTickBudgetMs (toml) | 25 | unchanged | 25 |
+| simMaxDeferTicks (toml) | 3 | unchanged | 3 |

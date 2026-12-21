@@ -238,9 +238,16 @@ public final class ClientEvents {
         for (int sl = 0; sl < com.powdercraft.PerfProbe.SLOTS; sl++) {
             int us = com.powdercraft.PerfProbe.averageUs(sl);
             if (us == 0) continue;
-            g.drawString(mc.font, com.powdercraft.PerfProbe.slotName(sl) + " " + us + " us", x, y, green);
+            g.drawString(mc.font, com.powdercraft.PerfProbe.slotName(sl) + " "
+                    + String.format(java.util.Locale.ROOT, "%.2f ms", us / 1000.0), x, y, green);
             y += line;
         }
+        StringBuilder cnt = new StringBuilder("per step:");
+        for (int ci = 0; ci < com.powdercraft.PerfProbe.CNT_SLOTS; ci++) {
+            cnt.append(' ').append(com.powdercraft.PerfProbe.counterName(ci))
+                    .append('=').append(com.powdercraft.PerfProbe.counterPerStep(ci));
+        }
+        g.drawString(mc.font, cnt.toString(), x, y, green); y += line;
         Runtime rt = Runtime.getRuntime();
         g.drawString(mc.font, "heap " + ((rt.totalMemory() - rt.freeMemory()) >> 20) + "/" + (rt.maxMemory() >> 20) + " MB",
                 x, y, green);

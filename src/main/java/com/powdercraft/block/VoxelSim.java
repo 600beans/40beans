@@ -316,6 +316,8 @@ public final class VoxelSim {
     public int nonAir;
     /** Cell writes this step (swap/put/morph), reset at the start of every step. Diagnostic. */
     public int writesThisStep;
+    /** Cheap per-step counters (flushed to PerfProbe at the end of the step). Diagnostic. */
+    public int layerVisits, fallPowder, fallLiquid, spreadAttempts, reactionAttempts, swapCalls, capHits;
 
     public VoxelSim(VoxelBlockEntity self) {
         this(self, DEFAULT_N);
@@ -803,6 +805,7 @@ public final class VoxelSim {
     }
 
     private void swap(int x, int y, int z, int tx, int ty, int tz) {
+        swapCalls++;
         VoxelBlockEntity a = ensure(x, y, z);
         VoxelBlockEntity b = ensure(tx, ty, tz);
         if (a == null || b == null) return;
@@ -977,6 +980,7 @@ public final class VoxelSim {
         lightningCellsThisStep = 0;
         nonAir = 0;
         writesThisStep = 0;
+        resetCounters();
         Arrays.fill(state, (byte) 0);
         Arrays.fill(passMoved, (byte) 0);
         // Occupancy comes from the exact per-cell bitmap: 64 word popcounts instead of 4096 reads.
@@ -1008,16 +1012,23 @@ public final class VoxelSim {
         simStride = tuning.simStride;
         simPhase = stepCounter++ % simStride;
         layerStart = r.nextInt(sn * sn);
+        com.powdercraft.PerfProbe.begin();
         for (int y = 0; y < sn; y++) layer(y, false, tuning);
+        com.powdercraft.PerfProbe.end(com.powdercraft.PerfProbe.LAYER_DOWN);
+        com.powdercraft.PerfProbe.begin();
         for (int y = sn - 1; y >= 0; y--) layer(y, true, tuning);
+        com.powdercraft.PerfProbe.end(com.powdercraft.PerfProbe.LAYER_UP);
         // Margolus block-gravity pass: the partition shifts every pass, heavier voxels sink.
+        com.powdercraft.PerfProbe.begin();
         margolusParity ^= 1;
         margolusPass(margolusParity);
+        com.powdercraft.PerfProbe.end(com.powdercraft.PerfProbe.MARGOLUS);
         // Gravity is not a fall-speed effect: it keeps working at any slider value.
         com.powdercraft.PerfProbe.begin();
         if (gravTuning().enabled) orbitStep();
         if (gravTuning().enabled) gravityPostPasses();
         com.powdercraft.PerfProbe.end(com.powdercraft.PerfProbe.GRAV);
+        flushCounters();
         if (changed) busy = true;
     }
 
@@ -1032,6 +1043,7 @@ public final class VoxelSim {
         busy = false;
         airBusy = false;
         writesThisStep = 0;
+        resetCounters();
         Arrays.fill(state, (byte) 0);
         Arrays.fill(passMoved, (byte) 0);
         int occupied = 0;
@@ -1043,18 +1055,48 @@ public final class VoxelSim {
         layerStart = r.nextInt(sn * sn);
         movementOnly = true;
         try {
+            com.powdercraft.PerfProbe.begin();
             for (int y = 0; y < sn; y++) layer(y, false, tuning);
+            com.powdercraft.PerfProbe.end(com.powdercraft.PerfProbe.LAYER_DOWN);
+            com.powdercraft.PerfProbe.begin();
             for (int y = sn - 1; y >= 0; y--) layer(y, true, tuning);
+            com.powdercraft.PerfProbe.end(com.powdercraft.PerfProbe.LAYER_UP);
         } finally {
             movementOnly = false;
         }
+        com.powdercraft.PerfProbe.begin();
         margolusParity ^= 1;
         margolusPass(margolusParity);
+        com.powdercraft.PerfProbe.end(com.powdercraft.PerfProbe.MARGOLUS);
+        flushCounters();
         if (changed) busy = true;
     }
 
     public void setMoveStamp(byte stamp) {
         moveStamp = stamp == 0 ? 1 : stamp;
+    }
+
+    /** Clears the per-step diagnostic counters. */
+    private void resetCounters() {
+        layerVisits = 0;
+        fallPowder = 0;
+        fallLiquid = 0;
+        spreadAttempts = 0;
+        reactionAttempts = 0;
+        swapCalls = 0;
+        capHits = 0;
+    }
+
+    /** Pushes this step's counters into PerfProbe (averaged per step over the 30 s window). */
+    private void flushCounters() {
+        com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_LAYER, layerVisits);
+        com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_FALL_POWDER, fallPowder);
+        com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_FALL_LIQUID, fallLiquid);
+        com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_SPREAD, spreadAttempts);
+        com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_REACT, reactionAttempts);
+        com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_SWAP, swapCalls);
+        com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_CAP, capHits);
+        com.powdercraft.PerfProbe.countStep();
     }
 
 
@@ -1178,6 +1220,7 @@ public final class VoxelSim {
             }
             int id = self.c[at];
             if (id == 0) continue;
+            layerVisits++;
             Voxels.K kind = Voxels.kind(id);
             if ((kind == Voxels.K.GAS) != gasPass) continue;
             if (self.moved[at] == moveStamp) continue;
@@ -1256,6 +1299,7 @@ public final class VoxelSim {
                 }
                 busy = true;
             }
+            reactionAttempts++;
             if (phase(id, at, tuning)) continue;
             int budget = tuning.maxReactions;
             // Locality gate (kinetic Monte Carlo): a cell that neither moved nor neighbours a
@@ -1316,9 +1360,11 @@ public final class VoxelSim {
                 int steps = term > 0 ? acceleratedSteps(at, term, false) : 0;
                 // Column cohesion: never outrun the same-element voxel below (blob stays a blob).
                 if (steps > 0) steps = Math.min(steps, columnBudget(x, y, z, id));
+                if (steps >= Voxels.looseStepCap()) capHits++;
                 int cx = x, cy = y, cz = z;
                 boolean blocked = false;
                 for (int s = 0; s < steps; s++) {
+                    fallPowder++;
                     if (!fall(id, cx, cy, cz)) { blocked = true; break; }
                     // Liquid drag: if the grain swapped places with liquid, it sinks no further this tick.
                     int displaced = get(cx, cy, cz);
@@ -1389,10 +1435,12 @@ public final class VoxelSim {
                 if (lterm > 0) equalizeFallVel(at, x, y, z, id);
                 int lsteps = lterm > 0 ? acceleratedSteps(at, lterm, true) : 0;
                 if (lsteps > 0) lsteps = Math.min(lsteps, columnBudget(x, y, z, id));
+                if (lsteps >= Voxels.looseStepCap()) capHits++;
                 boolean fell = false;
                 boolean lblocked = false;
                 int cx = x, cy = y, cz = z;
                 for (int s = 0; s < lsteps; s++) {
+                    fallLiquid++;
                     if (!fall(id, cx, cy, cz)) { lblocked = true; break; }
                     fell = true;
                     cx = mvX;
@@ -1429,6 +1477,7 @@ public final class VoxelSim {
                         attempts = Math.min(attempts, 3); // chained spread is real per-voxel cost
                         int px = x, py = y, pz = z;
                         for (int a = 0; a < attempts; a++) {
+                            spreadAttempts++;
                             if (!spread(id, px, py, pz, a > 0)) break;
                             if (get(mvX, mvY, mvZ) != id) break; // landed on something else: stop
                             px = mvX; py = mvY; pz = mvZ;

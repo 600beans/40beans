@@ -11,9 +11,18 @@ public final class PerfProbe {
     public static volatile boolean enabled;
 
     public static final int SIM = 0, AIR = 1, PRESSURE = 2, GRAV = 3, SYNC = 4,
-            TICKSIM = 5, ENCODE = 6, BRUSH = 7, FIELDS = 8, SLOTS = 9;
+            TICKSIM = 5, ENCODE = 6, BRUSH = 7, FIELDS = 8, SLOTS = 9,
+            LAYER_DOWN = 10, LAYER_UP = 11, MARGOLUS = 12;
     private static final String[] NAMES =
-            {"sim", "air", "pressure", "grav", "sync", "ticksim", "encode", "brush", "fields"};
+            {"sim", "air", "pressure", "grav", "sync", "ticksim", "encode", "brush", "fields",
+                    "layer down", "layer up", "margolus"};
+    // ---- Step counters (cheap ints; no nanoTime per voxel) ----
+    public static final int CNT_LAYER = 0, CNT_FALL_POWDER = 1, CNT_FALL_LIQUID = 2, CNT_SPREAD = 3,
+            CNT_REACT = 4, CNT_SWAP = 5, CNT_CAP = 6, CNT_SLOTS = 7;
+    private static final String[] CNT_NAMES =
+            {"visited", "fall powder", "fall liquid", "spreads", "reactions", "swaps", "cap hits"};
+    private static final long[] counter = new long[CNT_SLOTS];
+    private static int counterSteps;
     private static final long[] total = new long[SLOTS];
     private static final int[] calls = new int[SLOTS];
     private static final long WINDOW_NS = 30_000_000_000L;
@@ -64,6 +73,25 @@ public final class PerfProbe {
         if (enabled) syncCalls++;
     }
 
+    /** Adds to a step counter (cheap ints, flushed per simulation step). */
+    public static void count(int slot, int n) {
+        if (enabled && n > 0 && slot >= 0 && slot < CNT_SLOTS) counter[slot] += n;
+    }
+
+    /** One simulation step finished: counters are averaged over these. */
+    public static void countStep() {
+        if (enabled) counterSteps++;
+    }
+
+    /** Per-step average of one counter since the last 30 s window. */
+    public static long counterPerStep(int slot) {
+        return counterSteps == 0 || slot < 0 || slot >= CNT_SLOTS ? 0L : counter[slot] / counterSteps;
+    }
+
+    public static String counterName(int slot) {
+        return slot >= 0 && slot < CNT_NAMES.length ? CNT_NAMES[slot] : "?";
+    }
+
     /** Live per-slot average in microseconds without resetting, for the debug overlay. */
     public static int averageUs(int slot) {
         int n = calls[slot];
@@ -93,6 +121,15 @@ public final class PerfProbe {
                     .append(" deferred=").append(fieldsDeferred / ticks)
                     .append(" syncs=").append(syncCalls / ticks);
         }
+        // Per-step averages of the cheap integer counters.
+        if (counterSteps > 0) {
+            sb.append(" | per step:");
+            for (int i = 0; i < CNT_SLOTS; i++) {
+                sb.append(' ').append(CNT_NAMES[i]).append('=').append(counter[i] / counterSteps);
+            }
+        }
+        java.util.Arrays.fill(counter, 0L);
+        counterSteps = 0;
         total[TICKSIM] = 0;
         total[ENCODE] = 0;
         total[BRUSH] = 0;
