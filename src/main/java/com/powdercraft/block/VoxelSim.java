@@ -386,17 +386,30 @@ public final class VoxelSim {
                 any = true;
             }
         }
-        // Reactions: any reactive element is eligible (contact and thresholds are not cheaply decidable).
-        if (CAN_REACT[id]) { predCatHits[PC_REACT]++; any = true; }
-        // Thermal/phase: conduction gate needs a neighbour, so check all six on sampled cells.
+        // Reactions: a reactive element is eligible only if it has a neighbour to react with,
+        // or it is self-driven. Anything uncertain stays eligible (false positives are fine).
+        if (CAN_REACT[id]) {
+            boolean selfDriven = Voxels.isEnergy(id) || isReactiveStatic(id) || isGravSource(id)
+                    || Voxels.radioactive(id) || id == Voxels.TRON
+                    || Voxels.isWormSegment(id) || id == Voxels.BIRD || id == Voxels.FISH
+                    || id == Voxels.ANT || id == Voxels.ANT_BODY || id == Voxels.ANT_TAIL;
+            boolean hasNeighbour = false;
+            for (int d = 0; d < 6 && !hasNeighbour; d++) {
+                hasNeighbour = get(x + DX[d], y + DY[d], z + DZ[d]) > 0;
+            }
+            if (selfDriven || hasNeighbour) { predCatHits[PC_REACT]++; any = true; }
+        }
+        // Thermal/phase: eligible when the voxel is off ambient, off the local air temperature,
+        // or has a conducting neighbour with a real gradient.
         float t = self.t[at];
         float amb = PowderConfig.ambientTemp();
         boolean thermal = Math.abs(t - amb) > 0.5F;
+        if (!thermal && Math.abs(t - airTemp(x, y, z)) > 0.01F) thermal = true;
         if (!thermal) {
             for (int d = 0; d < 6 && !thermal; d++) {
                 int nx = x + DX[d], ny = y + DY[d], nz = z + DZ[d];
                 int nid = get(nx, ny, nz);
-                if (nid <= 0) continue;
+                if (nid <= 0 || Math.min(Voxels.conductivity(id), Voxels.conductivity(nid)) <= 0) continue;
                 float tn = (nx >= 0 && nx < sn && ny >= 0 && ny < sn && nz >= 0 && nz < sn)
                         ? self.t[idxI(nx, ny, nz)] : temp(nx, ny, nz);
                 if (Math.abs(tn - t) >= 0.05F) thermal = true;
