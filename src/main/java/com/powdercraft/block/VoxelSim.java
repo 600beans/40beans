@@ -743,7 +743,7 @@ public final class VoxelSim {
             PortalManager.registerAuto(sl, be.getBlockPos(), id);
         }
         be.portalCd[i] = 0;
-        if (be != self) be.wake();
+        if (be != self) VoxelBlockEntity.wakeNeighbour(be);
         changed = true;
     }
 
@@ -792,7 +792,7 @@ public final class VoxelSim {
         be.touch();
         noteReactionChange(x, y, z, id);
         if (Voxels.isFireElement(id)) notePortalIgnition(be, x, y, z);
-        if (be != self) be.wake();
+        if (be != self) VoxelBlockEntity.wakeNeighbour(be);
         changed = true;
     }
 
@@ -905,8 +905,8 @@ public final class VoxelSim {
         b.moved[j] = moveStamp;
         a.touch();
         b.touch();
-        if (a != self) a.wake();
-        if (b != self) b.wake();
+        if (a != self) VoxelBlockEntity.wakeNeighbour(a);
+        if (b != self) VoxelBlockEntity.wakeNeighbour(b);
         changed = true;
     }
 
@@ -4883,7 +4883,7 @@ public final class VoxelSim {
                         target.exposure[j] = (byte) Math.max(target.exposure[j] & 0xFF,
                                 radioCap(Voxels.URANIUM));
                         target.touch();
-                        target.wake();
+                        VoxelBlockEntity.wakeNeighbour(target);
                         target.setChanged();
                     }
                 } else if (neighbour == 0) {

@@ -26,6 +26,10 @@ public abstract class VoxelBlockEntity extends BlockEntity {
      *  crossing into air creates new fields (~250 KB arrays each); unbounded proliferation at
      *  high TPS OOM-crashed the heap (2026-12-15). Decremented in setRemoved. */
     public static int totalFieldCount;
+    /** Fields currently asleep (debug counter). */
+    public static int sleepingFieldCount;
+    /** Wake-ups triggered by a neighbouring field this tick (debug counter). */
+    public static int neighbourWakesThisTick;
     private boolean fieldCounted = true;
 
     @Override
@@ -444,9 +448,18 @@ public abstract class VoxelBlockEntity extends BlockEntity {
         return true;
     }
 
+    /** Wakes a field because a neighbouring field changed it (counted for diagnostics). */
+    public static void wakeNeighbour(VoxelBlockEntity be) {
+        be.wake();
+        neighbourWakesThisTick++;
+    }
+
     public void wake() {
         externalWakes++;
-        active = true;
+        if (!active) {
+            active = true;
+            if (sleepingFieldCount > 0) sleepingFieldCount--;
+        }
         idle = 0;
         // Ensure the block actually ticks soon; placement/wake paths don't always schedule a tick.
         if (level != null && !level.isClientSide) {
@@ -595,6 +608,8 @@ public abstract class VoxelBlockEntity extends BlockEntity {
                 diagForcedNs / 1_000_000.0D, diagExtraNs / 1_000_000.0D,
                 deferredThisTick,
                 diagDeferMin == Integer.MAX_VALUE ? -1 : diagDeferMin, diagDeferMax);
+        line += String.format(java.util.Locale.ROOT, " sleeping=%d wakeN=%d", sleepingFieldCount, neighbourWakesThisTick);
+        neighbourWakesThisTick = 0;
         // Visible during a profiling session (perfLog on); quiet otherwise.
         if (PowderConfig.PERF_LOG.get()) logger.info(line);
         else logger.debug(line);
@@ -801,7 +816,7 @@ public abstract class VoxelBlockEntity extends BlockEntity {
             if (anyBusy) idle = 0;
             // A deferred field did no work, so it counts toward idling: a quiet field can still
             // fall asleep while it waits, shrinking the queue that keeps others deferred.
-            else if (++idle > 20) { active = false; sleptSettled = settled; }
+            else if (++idle > 20) { active = false; sleptSettled = settled; sleepingFieldCount++; }
             afterStep(level, pos, state);
         }
         // Ages once every 20 ticks (one unit of life = 1 second). Slower than before, so every
