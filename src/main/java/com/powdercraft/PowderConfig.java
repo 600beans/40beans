@@ -21,6 +21,10 @@ public final class PowderConfig {
     public static final ForgeConfigSpec.IntValue AIR_STEP_INTERVAL;
     public static final ForgeConfigSpec.IntValue SIMULATION_RANGE_CHUNKS;
     public static final ForgeConfigSpec.IntValue MAX_REACTIONS_PER_STEP;
+    /** Shared per-game-tick simulation budget across every field, in milliseconds. */
+    public static final ForgeConfigSpec.IntValue SIM_TICK_BUDGET_MS;
+    /** Max ticks in a row one field's whole step may be deferred by the shared budget. */
+    public static final ForgeConfigSpec.IntValue SIM_MAX_DEFER_TICKS;
     public static final ForgeConfigSpec.IntValue MAX_DUST_FIELDS;
     public static final ForgeConfigSpec.IntValue ENERGY_DELAY;
     public static final ForgeConfigSpec.IntValue CLONE_INTERVAL;
@@ -506,6 +510,13 @@ public final class PowderConfig {
         MAX_REACTIONS_PER_STEP = b.comment("Maximum reactions that may fire per voxel block per step.",
                         "0 disables the budget. Bounded reactions keep a crowded scene from spiking.")
                 .defineInRange("maxReactionsPerStep", MAX_REACTIONS_DEFAULT, 0, 512);
+        SIM_TICK_BUDGET_MS = b.comment("Milliseconds of voxel simulation ALL fields together may spend per game tick.",
+                        "Extra passes stop when it is spent, and a field that would start with nothing left is",
+                        "deferred to the next tick. Bounds the server tick cost as more fields become active.")
+                .defineInRange("simTickBudgetMs", 25, 1, 100);
+        SIM_MAX_DEFER_TICKS = b.comment("Max ticks in a row one field's whole step may be deferred by the budget.",
+                        "At the cap the field always runs, so no field can starve.")
+                .defineInRange("simMaxDeferTicks", 3, 0, 20);
 	        MAX_DUST_FIELDS = b.comment("Hard cap on live voxel fields (each costs roughly 250 KB of heap).",
                         "Lower it if heavy reaction scenes run the JVM out of memory; matter that would",
                         "need a new field past the cap is simply not created.")

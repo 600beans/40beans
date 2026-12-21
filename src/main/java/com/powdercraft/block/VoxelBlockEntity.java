@@ -495,6 +495,12 @@ public abstract class VoxelBlockEntity extends BlockEntity {
     private long firstStepTick = -1L;
     private static long staggerTick = -1L;
     private static int staggerCount;
+    /** Shared per-tick sim budget bookkeeping: reset when the game tick changes. */
+    private static long budgetTick = -1L;
+    private static long budgetStartNano;
+    private static int deferredThisTick;
+    /** Consecutive ticks this field's whole step was deferred by the shared budget. */
+    private int deferredTicks;
 
     protected void afterStep(Level level, BlockPos pos, BlockState state) {}
 
@@ -546,6 +552,30 @@ public abstract class VoxelBlockEntity extends BlockEntity {
             firstStepTick = gt0 + (staggerCount++ % 40);
         }
         if (active && level.getGameTime() >= firstStepTick && level.getGameTime() % stepEvery == 0) {
+            // Shared per-tick budget: N busy fields must not spend N x 6 ms of a 50 ms tick.
+            // The tracker is keyed by the game tick, so every field sees the same window.
+            long tickId = level.getGameTime();
+            if (tickId != budgetTick) {
+                if (deferredThisTick > 0) {
+                    org.slf4j.LoggerFactory.getLogger("powdercraft")
+                            .debug("perf: deferred {} field step(s) in tick {}", deferredThisTick, budgetTick);
+                }
+                budgetTick = tickId;
+                budgetStartNano = System.nanoTime();
+                deferredThisTick = 0;
+            }
+            long budgetNs = Math.max(1L, PowderConfig.SIM_TICK_BUDGET_MS.get()) * 1_000_000L;
+            int maxDefer = Math.max(0, PowderConfig.SIM_MAX_DEFER_TICKS.get());
+            // Whole-step deferral is the last resort (it can shear border-crossing streams):
+            // only when the budget is already spent and this field has not hit the cap.
+            boolean deferStep = System.nanoTime() - budgetStartNano >= budgetNs
+                    && deferredTicks < maxDefer;
+            if (deferStep) {
+                deferredTicks++;
+                deferredThisTick++;
+            } else {
+                deferredTicks = 0;
+            }
             int colorBefore = colorVersion;
             boolean anyChanged = false;
             boolean anyBusy = false;
@@ -559,13 +589,12 @@ public abstract class VoxelBlockEntity extends BlockEntity {
             // so scale the per-step budget by the delay before splitting the passes.
             int syncsPerStep = Math.max(1, tune.syncsPerTick * Math.max(1, stepEvery));
             int flushEvery = Math.max(1, totalPasses / syncsPerStep);
-            // Per-field pass budget: passes beyond the first are DROPPED (not queued) when this
-            // field's step exceeds 6 ms - high voxel TPS degrades to fewer passes instead of
-            // melting the tick. (Cross-field deferral was removed; this is per-field only and
-            // pass 0 always runs, so no field can starve.)
+            // Extra passes are limited by min(6 ms of this field, what the shared budget has
+            // left): many busy fields degrade to fewer passes instead of melting the tick.
             long stepStart = System.nanoTime();
-            for (int pass = 0; pass < totalPasses; pass++) {
-                if (pass > 0 && System.nanoTime() - stepStart > 6_000_000L) break;
+            for (int pass = 0; pass < totalPasses && !deferStep; pass++) {
+                long remaining = budgetNs - (System.nanoTime() - budgetStartNano);
+                if (pass > 0 && (System.nanoTime() - stepStart > 6_000_000L || remaining <= 0L)) break;
                 // Shared across every field: a voxel crossing a block border stays "moved" for
                 // the neighbour's pass instead of being reset by its own Arrays.fill.
                 sim.setMoveStamp((byte) ((level.getGameTime() * 73 + pass * 151 + 1) & 0xFF));
@@ -589,7 +618,7 @@ public abstract class VoxelBlockEntity extends BlockEntity {
                 shapeVersion++;
             }
             if (colorVersion != colorBefore) dirty = true;
-            if (anyBusy) idle = 0;
+            if (anyBusy || deferStep) idle = 0;
             else if (++idle > 20) active = false;
             afterStep(level, pos, state);
         }
