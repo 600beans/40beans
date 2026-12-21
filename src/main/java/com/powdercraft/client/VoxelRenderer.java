@@ -83,6 +83,8 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         final byte[] dynamic;
         final byte[] liquid;
         final byte[] faces;
+        /** One byte per slot of stable material decisions (see drawRecord). */
+        final byte[] rec;
         final int[] tints;
         final int[] small;
         final short[] smallIds;
@@ -114,7 +116,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                int[] rgba, byte[] rainbow, byte[] dynamic, byte[] liquid, byte[] faces,
                int[] tints, int[] small, short[] smallIds, int[] smallRgba,
                byte[] smallRainbow, byte[] smallDynamic, int[] smallTints,
-               boolean hasDynamic, float[] centers, int perm, int sampleCount, boolean[] dynSlot) {
+               boolean hasDynamic, float[] centers, int perm, int sampleCount, boolean[] dynSlot, byte[] rec) {
             this.shape = shape;
             this.color = color;
             this.cap = cap;
@@ -127,6 +129,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             this.dynamic = dynamic;
             this.liquid = liquid;
             this.faces = faces;
+            this.rec = rec;
             this.tints = tints;
             this.small = small;
             this.smallIds = smallIds;
@@ -554,6 +557,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             int i = visible[j];
             int packed = cache.rgba[j];
             int id = cache.ids[j];
+            int rec = cache.rec[j]; // stable material decisions, packed at rebuild
             // A mirror must not reflect itself: while the mirrored image is being built, the
             // reflection gel is skipped so its own white surface cannot occlude the scene behind it.
             if (id == Voxels.REFLECTION_GEL && MirrorPass.isRendering()) continue;
@@ -634,14 +638,13 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             }
             // Cell coords only for paths that need them (dither/sheen/creatures/trails, all
             // off-or-rare by default); the common path needs none - centres come from the cache.
-            boolean creature = id == Voxels.BIRD || id == Voxels.FISH
-                    || Voxels.isWormSegment(id) || Voxels.isAntSegment(id);
+            boolean creature = (rec & DR_CREATURE) != 0;
             profCreature = creature;
             if (profSample && creature) profPathN[PP_CREATURE]++;
             int vx = 0, vy = 0, vz = 0;
             if (creature || ClientSimState.ditherDissolve || ClientSimState.liquidSheen
                     || ClientSimState.motionTrails || ClientSimState.heatShimmer
-                    || ((be.life[i] & 0xFF) > 0 && (Voxels.kind(id) == Voxels.K.GAS || Voxels.isEnergy(id)))) {
+                    || ((be.life[i] & 0xFF) > 0 && (rec & DR_GAS_OR_ENERGY) != 0)) {
                 vx = i % sn2; vy = (i / sn2) % sn2; vz = i / (sn2 * sn2);
             }
             // Noise dissolve: finite-life voxels speckle away as life runs out, so expiring
@@ -651,7 +654,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             // regular lines at distance, hash just looks like dispersing grain.
             {
                 int life = be.life[i] & 0xFF;
-                if (life > 0 && (Voxels.kind(id) == Voxels.K.GAS || Voxels.isEnergy(id) || ClientSimState.ditherDissolve)) {
+                if (life > 0 && ((rec & DR_GAS_OR_ENERGY) != 0 || ClientSimState.ditherDissolve)) {
                     int maxL = VoxelColors.maxLifeOf(id);
                     // Smooth dissipation: full density for the first quarter of life, then a
                     // smoothstepped speckle-thin to nothing over the remaining 75% (was linear
@@ -680,7 +683,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             profMark(PC_COND);
             // hx/hy/hz precomputed before the loop
             int faces = cache.faces[j] & 0xFF;
-            if (Voxels.isWall(id)) {
+            if ((rec & DR_WALL) != 0) {
                 if (profSample) profPathN[PP_WALL]++;
                 if (faces == 0) faces = 0x3F; // fallback
                 if (!slotDyn && sn2 <= 16 && wallCount < WALL_CELL.length) {
@@ -695,19 +698,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                 }
                 continue;
             }
-            float scale = 1.0F;
-            // Liquid scale effects dropped (src-shrink + surface 1.10x bump): src changes on every
-            // swap and the surface flag flips per snapshot, so voxel size pulsed at step rate -
-            // a liquid-only vibration source. Liquids now draw at uniform scale like everything else.
-            if (id == Voxels.DUSTY || id == Voxels.GLOW_MOTE) {
-                scale *= (id == Voxels.DUSTY ? 0.35F : 0.45F); // effect-only specks, not chunky matter
-            } else if (id == Voxels.FISH) {
-                scale *= 2.10F; // creature bodies read bigger than loose dust
-            } else if (Voxels.isWormSegment(id)) {
-                scale *= id == Voxels.WORM_TAIL ? 1.15F : 1.35F;
-            } else if (Voxels.isAntSegment(id)) {
-                scale *= id == Voxels.ANT_TAIL ? 1.05F : 1.20F;
-            }
+            float scale = SCALE_CLASS[(rec >> 3) & 7];
             // Creature models recompute their centre from cell coords inside birdQuad; hand them the
             // same interpolation offset loose voxels get above so bodies glide instead of snapping.
             CREATURE_OFF[0] = (float) (cx - (0.5D + (((vx + 0.5D) / (double) sn2) - 0.5D) * sx));
@@ -1579,6 +1570,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         byte[] dynamic;
         byte[] rainbows;
         int[] tints;
+        byte[] rec;
         int sampleCount;
         boolean hasDyn;
     }
@@ -1705,6 +1697,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         s.dynamic = new byte[primary];
         s.rainbows = new byte[primary];
         s.tints = new int[primary];
+        s.rec = new byte[primary];
         boolean dynOffArr = be.offX.length == be.simSize();
         int slot = 0;
         for (int j = 0; j < n; j++) {
@@ -1718,6 +1711,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                     || (dynOffArr && be.offActive && (be.offX[cell] != 0.0F || be.offY[cell] != 0.0F || be.offZ[cell] != 0.0F));
             s.visible[slot] = cell;
             s.ids[slot] = SCRATCH_IDS[j];
+            s.rec[slot] = drawRecord(sid);
             s.rgba[slot] = SCRATCH_COLORS[j];
             s.centers[slot * 3] = SCRATCH_CENTER[j * 3];
             s.centers[slot * 3 + 1] = SCRATCH_CENTER[j * 3 + 1];
@@ -1783,6 +1777,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         int[] tints = new int[total];
         float[] centers = new float[total * 3];
         boolean[] dynSlot = new boolean[total];
+        byte[] rec = new byte[total];
         for (int s = 0; s < slabCount; s++) {
             Slab slab = slabs[s];
             int at = ranges[s];
@@ -1792,6 +1787,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             System.arraycopy(slab.rgba, 0, rgba, at, len);
             System.arraycopy(slab.centers, 0, centers, at * 3, len * 3);
             System.arraycopy(slab.dynSlot, 0, dynSlot, at, len);
+            System.arraycopy(slab.rec, 0, rec, at, len);
             System.arraycopy(slab.faces, 0, faces, at, len);
             System.arraycopy(slab.liquid, 0, liquidArr, at, len);
             System.arraycopy(slab.dynamic, 0, dynamic, at, len);
@@ -1801,7 +1797,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         Cached nc = new Cached(be.shapeVersion, be.colorVersion, cap, ClientSimState.fullBits, nowMs,
                 visible, ids, rgba, rainbows, dynamic, liquidArr, faces, tints,
                 new int[0], new short[0], new int[0], new byte[0], new byte[0], new int[0],
-                hasDynamic, centers, scramblePerm(total), sumEff, dynSlot);
+                hasDynamic, centers, scramblePerm(total), sumEff, dynSlot, rec);
         nc.slabs = slabs;
         nc.slabRanges = ranges;
         return nc;
@@ -1923,12 +1919,14 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         byte[] smallRainbows = new byte[extra];
         byte[] smallDynamic = new byte[extra];
         int[] smallTints = new int[extra];
+        byte[] rec = new byte[n];
         if (stable) {
             dynSlot = new boolean[n];
             boolean dynOffArrS = be.offX.length == be.simSize();
             for (int j = 0; j < n; j++) {
                 int cell = SCRATCH_VISIBLE[j];
                 int sid = SCRATCH_IDS[j];
+                rec[j] = drawRecord(sid);
                 dynSlot[j] = SCRATCH_DYNAMIC[j] != 0
                         || be.vx[cell] != 0.0F || be.vy[cell] != 0.0F || be.vz[cell] != 0.0F
                         || (dynOffArrS && be.offActive && (be.offX[cell] != 0.0F || be.offY[cell] != 0.0F || be.offZ[cell] != 0.0F));
@@ -1966,6 +1964,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                 boolean keptPrimary = false;
                 if (slot < primary && (pick(seed, cell) & 0x7FFFFFFFL) < keepLimit) {
                     int sid = SCRATCH_IDS[j];
+                    rec[slot] = drawRecord(sid);
                     dynSlot[slot] = SCRATCH_DYNAMIC[j] != 0
                             || sid == Voxels.BIRD || sid == Voxels.FISH
                             || Voxels.isWormSegment(sid) || Voxels.isAntSegment(sid)
@@ -2010,6 +2009,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                 liquid = java.util.Arrays.copyOf(liquid, slot);
                 faces = java.util.Arrays.copyOf(faces, slot);
                 tints = java.util.Arrays.copyOf(tints, slot);
+                rec = java.util.Arrays.copyOf(rec, slot);
             }
             if (ss < extra) {
                 small = java.util.Arrays.copyOf(small, ss);
@@ -2022,7 +2022,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         }
         return new Cached(be.shapeVersion, be.colorVersion, cap, ClientSimState.fullBits, nowMs, visible, ids, rgba, rainbows,
                 dynamic, liquid, faces, tints, small, smallIds, smallRgba, smallRainbows, smallDynamic,
-                smallTints, hasDynamic, centers, scramblePerm(visible.length), effectiveN, dynSlot);
+                smallTints, hasDynamic, centers, scramblePerm(visible.length), effectiveN, dynSlot, rec);
     }
 
     /** Exposed faces of a voxel; a missing neighbour is a wall we still want to see from inside. */
@@ -2158,6 +2158,32 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             LIFT[v] = Math.min(255, (int) (v * 1.18F));
             DIM[v] = (int) (v * 0.80F);
         }
+    }
+
+    // Draw record: one byte per slot holding only decisions that depend on the element id alone.
+    private static final int DR_WALL = 1, DR_CREATURE = 2, DR_GAS_OR_ENERGY = 4;
+    private static final float[] SCALE_CLASS =
+            {1.0F, 0.35F, 0.45F, 2.10F, 1.15F, 1.35F, 1.05F, 1.20F};
+
+    /**
+     * Packs the stable, material-only per-voxel decisions so the draw loop does one array read
+     * plus bit tests instead of repeated id comparisons. Everything camera-, time-, life- or
+     * temperature-dependent deliberately stays out of this record.
+     */
+    private static byte drawRecord(int id) {
+        int rec = 0;
+        if (Voxels.isWall(id)) rec |= DR_WALL;
+        if (id == Voxels.BIRD || id == Voxels.FISH
+                || Voxels.isWormSegment(id) || Voxels.isAntSegment(id)) rec |= DR_CREATURE;
+        if (Voxels.kind(id) == Voxels.K.GAS || Voxels.isEnergy(id)) rec |= DR_GAS_OR_ENERGY;
+        int cls;
+        if (id == Voxels.DUSTY) cls = 1;
+        else if (id == Voxels.GLOW_MOTE) cls = 2;
+        else if (id == Voxels.FISH) cls = 3;
+        else if (Voxels.isWormSegment(id)) cls = id == Voxels.WORM_TAIL ? 4 : 5;
+        else if (Voxels.isAntSegment(id)) cls = id == Voxels.ANT_TAIL ? 6 : 7;
+        else cls = 0;
+        return (byte) (rec | (cls << 3));
     }
 
     private static void birdQuad(VertexConsumer vc, Matrix4f m, int x, int y, int z, int sn,
