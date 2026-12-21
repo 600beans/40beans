@@ -25,6 +25,8 @@ public final class PowderConfig {
     public static final ForgeConfigSpec.IntValue SIM_TICK_BUDGET_MS;
     /** Max ticks in a row one field's whole step may be deferred by the shared budget. */
     public static final ForgeConfigSpec.IntValue SIM_MAX_DEFER_TICKS;
+    /** Forced-set wall budget per tick: once the cap-forced fields spend it, more stay deferred. */
+    public static final ForgeConfigSpec.IntValue SIM_FORCED_BUDGET_MS;
     public static final ForgeConfigSpec.IntValue MAX_DUST_FIELDS;
     public static final ForgeConfigSpec.IntValue ENERGY_DELAY;
     public static final ForgeConfigSpec.IntValue CLONE_INTERVAL;
@@ -521,6 +523,10 @@ public final class PowderConfig {
         SIM_MAX_DEFER_TICKS = b.comment("Max ticks in a row one field's whole step may be deferred by the budget.",
                         "At the cap the field always runs, so no field can starve.")
                 .defineInRange("simMaxDeferTicks", 3, 0, 20);
+        SIM_FORCED_BUDGET_MS = b.comment("Wall budget per tick for fields forced to run by the defer cap.",
+                        "Under sustained overload the rest stay deferred so the server tick can recover",
+                        "and the deferred queue drains. Light scenes run the full set as before.")
+                .defineInRange("simForcedBudgetMs", 10, 1, 50);
 	        MAX_DUST_FIELDS = b.comment("Hard cap on live voxel fields (each costs roughly 250 KB of heap).",
                         "Lower it if heavy reaction scenes run the JVM out of memory; matter that would",
                         "need a new field past the cap is simply not created.")

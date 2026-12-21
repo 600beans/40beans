@@ -502,6 +502,10 @@ public abstract class VoxelBlockEntity extends BlockEntity {
     private static int deferredThisTick;
     /** Consecutive ticks this field's whole step was deferred by the shared budget. */
     private int deferredTicks;
+    /** Whether the previous step of this field changed anything (settled-pile gate). */
+    private boolean lastStepChanged;
+    /** Whether the previous game tick overspent the forced-set budget (fairness/demotion). */
+    private static boolean lastTickOverBudget;
     /** Ring of the last 100 server tick durations (ns), for the debug overlay's worst tick. */
     private static final long[] tickDurations = new long[100];
     private static int tickDurationPos;
@@ -594,6 +598,7 @@ public abstract class VoxelBlockEntity extends BlockEntity {
         lastRan = diagRan;
         lastForced = diagForced;
         lastDeferred = deferredThisTick;
+        lastTickOverBudget = diagForcedNs > Math.max(0, PowderConfig.SIM_FORCED_BUDGET_MS.get()) * 1_000_000L;
         diagOrder = 0;
         diagRan = 0;
         diagFullRan = 0;
@@ -687,8 +692,15 @@ public abstract class VoxelBlockEntity extends BlockEntity {
             // only when the budget is already spent and this field has not hit the cap.
             boolean budgetSpent = System.nanoTime() - budgetStartNano >= budgetNs;
             boolean hitDeferCap = deferredTicks >= maxDefer;
-            boolean deferStep = budgetSpent && !hitDeferCap;
-            boolean forcedStep = budgetSpent && hitDeferCap;
+            // Fairness: a field that has waited far past the cap always runs.
+            boolean starved = deferredTicks >= maxDefer + 6;
+            // Under sustained overload, cap-forced fields share a wall budget too: once it is
+            // spent the rest keep deferring so the tick can recover and the queue drains.
+            long forcedBudgetNs = Math.max(0, PowderConfig.SIM_FORCED_BUDGET_MS.get()) * 1_000_000L;
+            boolean forcedBudgetSpent = lastTickOverBudget && diagForcedNs >= forcedBudgetNs;
+            boolean deferStep = budgetSpent
+                    && (!hitDeferCap || (forcedBudgetSpent && !starved));
+            boolean forcedStep = budgetSpent && hitDeferCap && !deferStep;
             int orderIndex = diagOrder++;
             if (deferStep) {
                 deferredTicks++;
@@ -701,6 +713,10 @@ public abstract class VoxelBlockEntity extends BlockEntity {
                 if (forcedStep) diagForced++;
             }
             com.powdercraft.PerfProbe.countField(deferStep);
+            // Settled full-pile fast path: a completely packed single-element field at ambient
+            // temperature that changed nothing last step cannot move or react. Skip every pass
+            // and let the idle counter put it to sleep; paint/heat/wake disturbs it again.
+            boolean settled = !deferStep && !lastStepChanged && sim.settledFullField();
             int colorBefore = colorVersion;
             boolean anyChanged = false;
             boolean anyBusy = false;
@@ -717,7 +733,7 @@ public abstract class VoxelBlockEntity extends BlockEntity {
             // Extra passes are limited by min(6 ms of this field, what the shared budget has
             // left): many busy fields degrade to fewer passes instead of melting the tick.
             long stepStart = System.nanoTime();
-            for (int pass = 0; pass < totalPasses && !deferStep; pass++) {
+            for (int pass = 0; pass < totalPasses && !deferStep && !settled; pass++) {
                 long remaining = budgetNs - (System.nanoTime() - budgetStartNano);
                 if (pass > 0 && (System.nanoTime() - stepStart > 6_000_000L || remaining <= 0L)) break;
                 // Shared across every field: a voxel crossing a block border stays "moved" for
@@ -725,7 +741,10 @@ public abstract class VoxelBlockEntity extends BlockEntity {
                 sim.setMoveStamp((byte) ((level.getGameTime() * 73 + pass * 151 + 1) & 0xFF));
                 com.powdercraft.PerfProbe.begin();
                 long passStart = System.nanoTime();
-                if (pass < fullPasses) sim.step(level.getRandom());
+                // Overload-only demotion: while the forced set overspends, quiet fields run
+                // motion-only passes; full chemistry resumes as soon as the queue drains.
+                boolean demote = lastTickOverBudget && pass < fullPasses && !lastStepChanged;
+                if (pass < fullPasses && !demote) sim.step(level.getRandom());
                 else sim.stepMotion(level.getRandom());
                 long passNs = System.nanoTime() - passStart;
                 if (pass == 0) {
@@ -763,6 +782,7 @@ public abstract class VoxelBlockEntity extends BlockEntity {
                 shapeVersion++;
             }
             if (colorVersion != colorBefore) dirty = true;
+            lastStepChanged = anyChanged || anyBusy;
             if (anyBusy || deferStep) idle = 0;
             else if (++idle > 20) active = false;
             afterStep(level, pos, state);

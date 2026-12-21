@@ -1072,6 +1072,27 @@ public final class VoxelSim {
         if (changed) busy = true;
     }
 
+    /**
+     * True when this field is completely packed with one non-reactive element at ambient
+     * temperature: no cell is empty, nothing is a gas or a well, and no chemistry can fire.
+     * The tick path uses it (with "nothing changed last step") to skip every pass, so a
+     * settled pile sleeps until it is painted, heated or otherwise disturbed.
+     */
+    public boolean settledFullField() {
+        if (self.gravCount != 0 || self.remainingVoxels() != self.c.length) return false;
+        float amb = PowderConfig.ambientTemp();
+        int first = -1;
+        for (int i = 0; i < self.c.length; i++) {
+            int id = self.c[i];
+            if (id == 0) return false;
+            if (Voxels.kind(id) == Voxels.K.GAS || isGravSource(id) || isReactiveStatic(id)) return false;
+            if (first < 0) first = id;
+            else if (id != first) return false;
+            if (Math.abs(self.t[i] - amb) > 8.0F) return false; // hot/cold: chemistry must keep running
+        }
+        return true;
+    }
+
     public void setMoveStamp(byte stamp) {
         moveStamp = stamp == 0 ? 1 : stamp;
     }
