@@ -175,7 +175,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
     public static int frameStaticQuads, frameDynQuads, frameCulled;
     private static int capHitFrames, capFrames;
     // ---- Sampled emission profiling: 1 in 512 voxels, every category timed on a sample ----
-    private static final int PROF_MASK = 511;
+    private static final int PROF_MASK = 4095;
     public static final int PC_PREP = 0, PC_COLOR = 1, PC_COND = 2, PC_GEOM = 3, PC_CULL = 4,
             PC_BIRD_GEOM = 5, PC_SUBMIT = 6, PC_COUNT = 7;
     public static final int PP_BB = 0, PP_CREATURE = 1, PP_WALL = 2, PP_CULL = 3, PP_OTHER = 4, PP_COUNT = 5;
@@ -2129,6 +2129,16 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
     }
 
     /** One offset billboard part of a creature, measured in base half-pixels. */
+    /** Precomputed top-edge lift (x1.18) and bottom-edge dim (x0.80) per channel - identical values, no float math per quad. */
+    private static final int[] LIFT = new int[256];
+    private static final int[] DIM = new int[256];
+    static {
+        for (int v = 0; v < 256; v++) {
+            LIFT[v] = Math.min(255, (int) (v * 1.18F));
+            DIM[v] = (int) (v * 0.80F);
+        }
+    }
+
     private static void birdQuad(VertexConsumer vc, Matrix4f m, int x, int y, int z, int sn,
                                  float brx, float bry, float brz, float bux, float buy, float buz,
                                  int r, int g, int b, int a,
@@ -2145,8 +2155,8 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         cx += FORWARD.x * DEPTH_PUSH; cy += FORWARD.y * DEPTH_PUSH; cz += FORWARD.z * DEPTH_PUSH;
         // Soft top-light: the upper edge of each speck is a little brighter than the lower one, so
         // a flat square reads as a tiny lit volume instead of a solid sticker. No extra quads.
-        int rt = Math.min(255, (int) (r * 1.18F)), gt = Math.min(255, (int) (g * 1.18F)), bt = Math.min(255, (int) (b * 1.18F));
-        int rb = (int) (r * 0.80F), gb = (int) (g * 0.80F), bb = (int) (b * 0.80F);
+        int rt = LIFT[r], gt = LIFT[g], bt = LIFT[b];
+        int rb = DIM[r], gb = DIM[g], bb = DIM[b];
         if (profSample) {
             long now = System.nanoTime();
             profCatNs[PC_BIRD_GEOM] += now - profBirdTp;
