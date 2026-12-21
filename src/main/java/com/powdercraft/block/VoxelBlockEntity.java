@@ -791,7 +791,9 @@ public abstract class VoxelBlockEntity extends BlockEntity {
                 shapeVersion++;
             }
             if (colorVersion != colorBefore) dirty = true;
-            lastStepChanged = anyChanged || anyBusy;
+            // Only real changes count: including busy here made a busy field never settle,
+            // because busy itself kept the settled gate from engaging.
+            lastStepChanged = anyChanged;
             if (anyBusy) idle = 0;
             // A deferred field did no work, so it counts toward idling: a quiet field can still
             // fall asleep while it waits, shrinking the queue that keeps others deferred.
