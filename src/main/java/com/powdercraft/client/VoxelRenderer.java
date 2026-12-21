@@ -2152,6 +2152,9 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         float cz = 0.5F + ((z + 0.5F) - c0) * wz + brz * offR + buz * offU + CREATURE_OFF[2];
         float rx = brx * halfR, ry = bry * halfR, rz = brz * halfR;
         float ux = bux * halfU, uy = buy * halfU, uz = buz * halfU;
+        // Corner offsets reused by all four vertices: c ± (r + u) and c ± (r - u).
+        float rpx = rx + ux, rpy = ry + uy, rpz = rz + uz;
+        float rmx = rx - ux, rmy = ry - uy, rmz = rz - uz;
         cx += FORWARD.x * DEPTH_PUSH; cy += FORWARD.y * DEPTH_PUSH; cz += FORWARD.z * DEPTH_PUSH;
         // Soft top-light: the upper edge of each speck is a little brighter than the lower one, so
         // a flat square reads as a tiny lit volume instead of a solid sticker. No extra quads.
@@ -2163,10 +2166,10 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             profCatN[PC_BIRD_GEOM]++;
             profBirdTp = now;
         }
-        emit(vc, m, cx - rx - ux, cy - ry - uy, cz - rz - uz).color(rb, gb, bb, a).endVertex();
-        emit(vc, m, cx + rx - ux, cy + ry - uy, cz + rz - uz).color(rb, gb, bb, a).endVertex();
-        emit(vc, m, cx + rx + ux, cy + ry + uy, cz + rz + uz).color(rt, gt, bt, a).endVertex();
-        emit(vc, m, cx - rx + ux, cy - ry + uy, cz - rz + uz).color(rt, gt, bt, a).endVertex();
+        emit(vc, m, cx - rpx, cy - rpy, cz - rpz).color(rb, gb, bb, a).endVertex();
+        emit(vc, m, cx + rmx, cy + rmy, cz + rmz).color(rb, gb, bb, a).endVertex();
+        emit(vc, m, cx + rpx, cy + rpy, cz + rpz).color(rt, gt, bt, a).endVertex();
+        emit(vc, m, cx - rmx, cy - rmy, cz - rmz).color(rt, gt, bt, a).endVertex();
         if (profSample) {
             profCatNs[PC_SUBMIT] += System.nanoTime() - profBirdTp;
             profCatN[PC_SUBMIT]++;
