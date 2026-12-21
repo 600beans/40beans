@@ -450,7 +450,15 @@ public abstract class VoxelBlockEntity extends BlockEntity {
 
     /** Wakes a field because a neighbouring field changed it (counted for diagnostics). */
     public static void wakeNeighbour(VoxelBlockEntity be) {
-        be.wake();
+        // Only a sleeping neighbour needs a full wake. An active field already ticks, and its
+        // idle counter should reflect its own work, not how often neighbours touched it -
+        // otherwise a busy water mass can never let any of its fields sleep.
+        if (!be.active) {
+            be.wake();
+        } else if (be.level != null && !be.level.isClientSide) {
+            BlockState bs = be.level.getBlockState(be.worldPosition);
+            if (bs.getBlock() instanceof ParticleBlock) be.level.scheduleTick(be.worldPosition, bs.getBlock(), 1);
+        }
         neighbourWakesThisTick++;
     }
 
