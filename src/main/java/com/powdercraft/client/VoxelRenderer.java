@@ -172,7 +172,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
     public static int frameFields, frameVboFields, frameEmittedFields;
     public static int frameRebuilds, frameDeferredRebuilds;
     public static int frameVisited, frameEmitted, frameStaticSlots, frameDynSlots;
-    public static int frameStaticQuads, frameDynQuads;
+    public static int frameStaticQuads, frameDynQuads, frameCulled;
     private static int capHitFrames, capFrames;
     // ---- Sampled emission profiling: 1 in 512 voxels, every category timed on a sample ----
     private static final int PROF_MASK = 511;
@@ -245,6 +245,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         frameDynSlots = 0;
         frameStaticQuads = 0;
         frameDynQuads = 0;
+        frameCulled = 0;
         profSelected = 0;
         java.util.Arrays.fill(profCatNs, 0L);
         java.util.Arrays.fill(profCatN, 0);
@@ -574,6 +575,32 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             }
             int r = (packed >>> 16) & 255, g = (packed >>> 8) & 255, b = packed & 255, a = packed >>> 24;
             profMark(PC_COLOR);
+            double cx = cache.centers[j * 3];
+            double cy = cache.centers[j * 3 + 1];
+            double cz = cache.centers[j * 3 + 2];
+            // Exact-cell design (A/B-confirmed "beautiful" three times): displacements draw
+            // at their exact snapshot cell - ANY applied glide reads as bounce. Folds never
+            // carry a live offset now (see VoxelBlockEntity fold); this gate is dormant
+            // machinery kept for possible selective re-enable. fracY sub-cell fall applies.
+            if (hasOff && be.offActive && interpTau >= 8.0F) {
+                cx += be.offX[i] * (sx / sn2);
+                cy += be.offY[i] * (sy / sn2);
+                cz += be.offZ[i] * (sz / sn2);
+            }
+            // Sub-cell fall fraction: drawn a fraction of a cell below the snapshot cell centre.
+            if (hasFracY && be.fracY[i] != 0.0F) cy -= be.fracY[i] * (hy * 2.0D);
+            profMark(PC_GEOM);
+            // Per-voxel culling: behind the camera or beyond 128 blocks - skip before any emit.
+            // Kept after the colour-cache update (cached colours never go stale) and moved ahead
+            // of bloom/dissolve/sheen/creature work, which is where the per-voxel cost lives.
+            {
+                double relX = cx - camX, relY = cy - camY, relZ = cz - camZ;
+                double fwd = relX * FORWARD.x + relY * FORWARD.y + relZ * FORWARD.z;
+                if (fwd < -1.0D) { frameCulled++; if (profSample) profPathN[PP_CULL]++; continue; }
+                double d2 = relX * relX + relY * relY + relZ * relZ;
+                if (d2 > 16384.0D) { frameCulled++; if (profSample) profPathN[PP_CULL]++; continue; }
+            }
+            profMark(PC_CULL);
             boolean bloom = ClientSimState.bloomLevel > 0 && shouldBloom(id, be.t[i], be.tint[i]);
             if (bloom) {
                 anyBloom = true;
@@ -630,31 +657,6 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                 b = Math.min(255, (int) (b * sh) + 6);
             }
             profMark(PC_COND);
-            double cx = cache.centers[j * 3];
-            double cy = cache.centers[j * 3 + 1];
-            double cz = cache.centers[j * 3 + 2];
-            // Exact-cell design (A/B-confirmed "beautiful" three times): displacements draw
-            // at their exact snapshot cell - ANY applied glide reads as bounce. Folds never
-            // carry a live offset now (see VoxelBlockEntity fold); this gate is dormant
-            // machinery kept for possible selective re-enable. fracY sub-cell fall applies.
-            if (hasOff && be.offActive && interpTau >= 8.0F) {
-                cx += be.offX[i] * (sx / sn2);
-                cy += be.offY[i] * (sy / sn2);
-                cz += be.offZ[i] * (sz / sn2);
-            }
-            // Sub-cell fall fraction: drawn a fraction of a cell below the snapshot cell centre.
-            if (hasFracY && be.fracY[i] != 0.0F) cy -= be.fracY[i] * (hy * 2.0D);
-            profMark(PC_GEOM);
-            // Per-voxel culling: behind the camera or beyond 128 blocks - skip before any emit.
-            // (Engine culls whole BEs by AABB; partially-visible fields still paid for every voxel.)
-            {
-                double relX = cx - camX, relY = cy - camY, relZ = cz - camZ;
-                double fwd = relX * FORWARD.x + relY * FORWARD.y + relZ * FORWARD.z;
-                if (fwd < -1.0D) { if (profSample) profPathN[PP_CULL]++; continue; }
-                double d2 = relX * relX + relY * relY + relZ * relZ;
-                if (d2 > 16384.0D) { if (profSample) profPathN[PP_CULL]++; continue; }
-            }
-            profMark(PC_CULL);
             // hx/hy/hz precomputed before the loop
             int faces = cache.faces[j] & 0xFF;
             if (Voxels.isWall(id)) {
