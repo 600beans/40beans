@@ -506,6 +506,8 @@ public abstract class VoxelBlockEntity extends BlockEntity {
     private boolean lastStepChanged;
     /** Whether the previous game tick overspent the forced-set budget (fairness/demotion). */
     private static boolean lastTickOverBudget;
+    /** Ticks the forced budget stays engaged after an overspend, so it cannot oscillate on/off. */
+    private static int overloadTicks;
     /** Ring of the last 100 server tick durations (ns), for the debug overlay's worst tick. */
     private static final long[] tickDurations = new long[100];
     private static int tickDurationPos;
@@ -598,7 +600,14 @@ public abstract class VoxelBlockEntity extends BlockEntity {
         lastRan = diagRan;
         lastForced = diagForced;
         lastDeferred = deferredThisTick;
-        lastTickOverBudget = diagForcedNs > Math.max(0, PowderConfig.SIM_FORCED_BUDGET_MS.get()) * 1_000_000L;
+        // Hysteresis: one cheap tick must not disarm the forced budget and let the next tick
+        // spike again (the logs showed a 7 ms / 90 ms oscillation). Stay armed for 20 ticks.
+        if (diagForcedNs > Math.max(0, PowderConfig.SIM_FORCED_BUDGET_MS.get()) * 1_000_000L) {
+            overloadTicks = 20;
+        } else if (overloadTicks > 0) {
+            overloadTicks--;
+        }
+        lastTickOverBudget = overloadTicks > 0;
         diagOrder = 0;
         diagRan = 0;
         diagFullRan = 0;
