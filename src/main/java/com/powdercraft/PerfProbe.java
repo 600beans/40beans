@@ -77,7 +77,9 @@ public final class PerfProbe {
     private static void log() {
         StringBuilder sb = new StringBuilder("PerfProbe 30s avg/call: ");
         for (int i = 0; i < SLOTS; i++) {
-            if (calls[i] == 0 || i == FIELDS) continue;
+            // The summary below still needs the per-tick totals: reset them after it.
+            if (i == FIELDS || i == TICKSIM || i == ENCODE || i == BRUSH) continue;
+            if (calls[i] == 0) continue;
             sb.append(NAMES[i]).append('=').append(total[i] / calls[i] / 1000L).append("us(").append(calls[i]).append(") ");
             total[i] = 0;
             calls[i] = 0;
