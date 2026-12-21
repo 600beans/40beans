@@ -193,6 +193,13 @@ public final class PerfProbe {
                 .append("ns(n=").append(com.powdercraft.block.VoxelSim.lvCount(3))
                 .append(") rest=").append(com.powdercraft.block.VoxelSim.lvNsAvg(4))
                 .append("ns(n=").append(com.powdercraft.block.VoxelSim.lvCount(4)).append(')');
+        // Reaction path split: where a sampled reaction call spends its time.
+        sb.append(" | rxpath:");
+        for (int i = 0; i < 5; i++) {
+            sb.append(' ').append(com.powdercraft.block.VoxelSim.rxpName(i))
+                    .append('=').append(com.powdercraft.block.VoxelSim.rxpNsAvg(i))
+                    .append("ns(n=").append(com.powdercraft.block.VoxelSim.rxpCount(i)).append(')');
+        }
         com.powdercraft.block.VoxelSim.resetRx();
         com.powdercraft.block.VoxelSim.resetSl();
         org.slf4j.LoggerFactory.getLogger("powdercraft").info(sb.toString());

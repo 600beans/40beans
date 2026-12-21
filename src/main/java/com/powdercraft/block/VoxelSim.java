@@ -390,6 +390,16 @@ public final class VoxelSim {
 
     private static final long[] lvNs = new long[5];
     private static final int[] lvN = new int[5];
+    // Reaction path split (sampled): 0 Arrhenius, 1 everydayReactions, 2 specReactions,
+    // 3 dispatch to the lava branch, 4 dispatch to the water branch.
+    private static final int RXP_ARR = 0, RXP_EVERYDAY = 1, RXP_SPEC = 2, RXP_LAVA = 3, RXP_WATER = 4, RXP_COUNT = 5;
+    private static final String[] RXP_NAMES = {"arr", "everyday", "spec", "lavaPre", "waterPre"};
+    private static final long[] rxpNs = new long[RXP_COUNT];
+    private static final int[] rxpN = new int[RXP_COUNT];
+
+    public static long rxpNsAvg(int i) { return i < 0 || i >= RXP_COUNT || rxpN[i] == 0 ? 0L : rxpNs[i] / rxpN[i]; }
+    public static int rxpCount(int i) { return i < 0 || i >= RXP_COUNT ? 0 : rxpN[i]; }
+    public static String rxpName(int i) { return i >= 0 && i < RXP_NAMES.length ? RXP_NAMES[i] : "?"; }
 
     /** Sampled lava-branch cost per section: 0 water RN, 1 sand RN, 2 oil loop, 3 world reactions, 4 rest. */
     public static long lvNsAvg(int i) { return i < 0 || i >= lvNs.length || lvN[i] == 0 ? 0L : lvNs[i] / lvN[i]; }
@@ -401,6 +411,8 @@ public final class VoxelSim {
         rxSamples = 0;
         java.util.Arrays.fill(lvNs, 0L);
         java.util.Arrays.fill(lvN, 0);
+        java.util.Arrays.fill(rxpNs, 0L);
+        java.util.Arrays.fill(rxpN, 0);
         java.util.Arrays.fill(rxAttempts, 0);
         java.util.Arrays.fill(rxSuccess, 0);
         java.util.Arrays.fill(rxNsPerId, 0L);
@@ -9605,42 +9617,50 @@ public final class VoxelSim {
         // chemistry crawls via randomized skip; hot chemistry gets up to 3 extra rolls (calling
         // reactInner again re-rolls its internal random gates). Tron exempt: its lane-driving
         // must stay deterministic per step.
-        int calls = 1;
-        rxAttempts[id]++;
-        if (id != Voxels.TRON) {
-            float m = arrheniusMult(temp(x, y, z));
-            if (m < 1.0F) {
-                if (r.nextFloat() >= m) return false;
-            } else if (m > 1.0F) {
-                // Cap at ONE extra roll: reactInner is the most expensive per-voxel work in the
-                // sim, and 4x on every hot voxel tanked MSPT in big lava/molten scenes.
-                float extra = Math.min(1.0F, m - 1.0F);
-                calls += (int) extra + (r.nextFloat() < extra - (int) extra ? 1 : 0);
+        boolean sampled = (++rxCounter & RX_MASK) == 0;
+        rxSample = sampled;
+        long tLoop = 0L;
+        try {
+            int calls = 1;
+            rxAttempts[id]++;
+            if (id != Voxels.TRON) {
+                long ta = sampled ? System.nanoTime() : 0L;
+                try {
+                    float m = arrheniusMult(temp(x, y, z));
+                    if (m < 1.0F) {
+                        if (r.nextFloat() >= m) return false;
+                    } else if (m > 1.0F) {
+                        // Cap at ONE extra roll: reactInner is the most expensive per-voxel work in the
+                        // sim, and 4x on every hot voxel tanked MSPT in big lava/molten scenes.
+                        float extra = Math.min(1.0F, m - 1.0F);
+                        calls += (int) extra + (r.nextFloat() < extra - (int) extra ? 1 : 0);
+                    }
+                } finally {
+                    if (sampled) { rxpNs[RXP_ARR] += System.nanoTime() - ta; rxpN[RXP_ARR]++; }
+                }
             }
-        }
-        for (int i = 0; i < calls; i++) {
-            boolean sampled = (++rxCounter & RX_MASK) == 0;
-            long t0 = sampled ? System.nanoTime() : 0L;
-            if (sampled) rxSample = true;
-            try {
+            tLoop = sampled ? System.nanoTime() : 0L;
+            for (int i = 0; i < calls; i++) {
                 beginReaction(x, y, z);
                 try {
                     if (reactInner(id, x, y, z)) { rxSuccess[id]++; return true; }
                 } finally {
                     endReaction();
                 }
-            } finally {
-                if (sampled) {
-                    long dt = System.nanoTime() - t0;
+            }
+            return false;
+        } finally {
+            if (sampled) {
+                if (tLoop != 0L) {
+                    long dt = System.nanoTime() - tLoop;
                     rxInnerNs += dt;
                     rxNsPerId[id] += dt;
                     rxSamplesPerId[id]++;
                     rxSamples++;
-                    rxSample = false;
                 }
+                rxSample = false;
             }
         }
-        return false;
     }
 
     private boolean portalBehavior(int id, int x, int y, int z) {
@@ -11060,10 +11080,13 @@ public final class VoxelSim {
     }
 
     private boolean reactInner(int id, int x, int y, int z) {
+        long pre = rxSample ? System.nanoTime() : 0L;
         if (everydayReactions(id, x, y, z)) return true;
+        if (rxSample) { long now = System.nanoTime(); rxpNs[RXP_EVERYDAY] += now - pre; rxpN[RXP_EVERYDAY]++; pre = now; }
         // Portals are handled by the dedicated per-tick branch in step(); never let generic
         // chemistry consume or morph them.
         if (specReactions(id, x, y, z)) return true;
+        if (rxSample) { long now = System.nanoTime(); rxpNs[RXP_SPEC] += now - pre; rxpN[RXP_SPEC]++; pre = now; }
         if (id == Voxels.ANTIMATTER) {
             // convulse on itself
             addPressure(x, y, z, -0.8F);
@@ -11360,6 +11383,7 @@ public final class VoxelSim {
 
         /* ---- temperature / water interactions ----------------------------------------- */
         if (id == Voxels.LAVA_ELEMENT) {
+            if (rxSample) { long now = System.nanoTime(); rxpNs[RXP_LAVA] += now - pre; rxpN[RXP_LAVA]++; }
             long lvTp = rxSample ? System.nanoTime() : 0L;
             // MC rule: lava poured *onto* water quenches into cobblestone (never the other way round)
             if (get(x, y - 1, z) == Voxels.WATER_ELEMENT) {
@@ -11410,6 +11434,7 @@ public final class VoxelSim {
             return false;
         }
         if (id == Voxels.WATER_ELEMENT) {
+            if (rxSample) { long now = System.nanoTime(); rxpNs[RXP_WATER] += now - pre; rxpN[RXP_WATER]++; }
             // MC rule: water flowing onto lava makes obsidian; the reverse (lava on water) is cobblestone
             if (get(x, y - 1, z) == Voxels.LAVA_ELEMENT) {
                 put(x, y, z, Voxels.STEAM, 200.0F);
