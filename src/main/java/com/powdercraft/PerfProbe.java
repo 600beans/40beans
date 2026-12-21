@@ -106,5 +106,13 @@ public final class PerfProbe {
         fieldsDeferred = 0;
         syncCalls = 0;
         org.slf4j.LoggerFactory.getLogger("powdercraft").info(sb.toString());
+        // Server tick cost next to the subsystem split so the overlay and the log agree.
+        net.minecraft.server.MinecraftServer srv = net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer();
+        if (srv != null) {
+            float mspt = srv.getAverageTickTime();
+            org.slf4j.LoggerFactory.getLogger("powdercraft").info(String.format(java.util.Locale.ROOT,
+                    "PerfProbe server: mspt=%.2f tps=%.1f",
+                    mspt, Math.min(20.0F, 1000.0F / Math.max(50.0F, mspt))));
+        }
     }
 }

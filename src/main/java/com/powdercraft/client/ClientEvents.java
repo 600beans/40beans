@@ -207,8 +207,34 @@ public final class ClientEvents {
         net.minecraft.client.gui.GuiGraphics g = event.getGuiGraphics();
         int x = 4, y = 4, line = 11, green = 0x7CFF9A;
         g.drawString(mc.font, "Powdercraft debug", x, y, 0xFFFFFF); y += line;
-        g.drawString(mc.font, "FPS " + mc.getFps() + "  fields " + com.powdercraft.block.VoxelBlockEntity.totalFieldCount,
+        g.drawString(mc.font, "FPS " + mc.getFps(), x, y, green); y += line;
+        // ---- Client render block (per frame) ----
+        g.drawString(mc.font, String.format(java.util.Locale.ROOT, "render %.2f ms  rebuild %.2f ms (%d, %d deferred)",
+                com.powdercraft.client.VoxelRenderer.frameRenderNs / 1_000_000.0,
+                com.powdercraft.client.VoxelRenderer.frameRebuildNs / 1_000_000.0,
+                com.powdercraft.client.VoxelRenderer.frameRebuilds,
+                com.powdercraft.client.VoxelRenderer.frameDeferredRebuilds), x, y, green); y += line;
+        g.drawString(mc.font, String.format(java.util.Locale.ROOT, "quads %d  verts %d  cap hit %.0f%%",
+                com.powdercraft.client.VoxelRenderer.frameVertices / 4,
+                com.powdercraft.client.VoxelRenderer.frameVertices,
+                com.powdercraft.client.VoxelRenderer.capHitPercent()), x, y, green); y += line;
+        g.drawString(mc.font, "fields drawn " + com.powdercraft.client.VoxelRenderer.frameFields
+                + " (vbo " + com.powdercraft.client.VoxelRenderer.frameVboFields
+                + ", emit " + com.powdercraft.client.VoxelRenderer.frameEmittedFields + ")",
                 x, y, green); y += line;
+        // ---- Server block (singleplayer: same JVM, read directly) ----
+        net.minecraft.server.MinecraftServer srv = mc.getSingleplayerServer();
+        if (srv != null) {
+            float mspt = srv.getAverageTickTime();
+            float tps = Math.min(20.0F, 1000.0F / Math.max(50.0F, mspt));
+            g.drawString(mc.font, String.format(java.util.Locale.ROOT, "server %.2f ms  TPS %.1f  worst %.1f ms",
+                    mspt, tps, com.powdercraft.block.VoxelBlockEntity.worstTickMs()), x, y, green); y += line;
+            g.drawString(mc.font, "fields ran " + com.powdercraft.block.VoxelBlockEntity.lastTickRan()
+                    + "  deferred " + com.powdercraft.block.VoxelBlockEntity.lastTickDeferred()
+                    + "  forced " + com.powdercraft.block.VoxelBlockEntity.lastTickForced(), x, y, green); y += line;
+        } else {
+            g.drawString(mc.font, "server n/a", x, y, green); y += line;
+        }
         for (int sl = 0; sl < com.powdercraft.PerfProbe.SLOTS; sl++) {
             int us = com.powdercraft.PerfProbe.averageUs(sl);
             if (us == 0) continue;

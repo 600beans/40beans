@@ -502,6 +502,31 @@ public abstract class VoxelBlockEntity extends BlockEntity {
     private static int deferredThisTick;
     /** Consecutive ticks this field's whole step was deferred by the shared budget. */
     private int deferredTicks;
+    /** Ring of the last 100 server tick durations (ns), for the debug overlay's worst tick. */
+    private static final long[] tickDurations = new long[100];
+    private static int tickDurationPos;
+    private static long lastBudgetTickNano;
+    /** Last completed tick's budget counters (overlay reads these). */
+    private static int lastRan, lastForced, lastDeferred;
+
+    /** Worst server tick in the last 100 ticks, in ms (0 when unknown). */
+    public static float worstTickMs() {
+        long worst = 0L;
+        for (long d : tickDurations) if (d > worst) worst = d;
+        return worst / 1_000_000.0F;
+    }
+
+    /** Average server tick in the last 100 ticks, in ms (0 when unknown). */
+    public static float averageTickMs() {
+        long sum = 0L;
+        int n = 0;
+        for (long d : tickDurations) if (d > 0L) { sum += d; n++; }
+        return n == 0 ? 0.0F : sum / (float) n / 1_000_000.0F;
+    }
+
+    public static int lastTickRan() { return lastRan; }
+    public static int lastTickForced() { return lastForced; }
+    public static int lastTickDeferred() { return lastDeferred; }
     /** Per-game-tick budget diagnostics: reset and logged when the tick rolls over. */
     private static int diagOrder;
     private static int diagRan;
@@ -565,6 +590,10 @@ public abstract class VoxelBlockEntity extends BlockEntity {
         // Visible during a profiling session (perfLog on); quiet otherwise.
         if (PowderConfig.PERF_LOG.get()) logger.info(line);
         else logger.debug(line);
+        // Snapshot for the debug overlay before the counters are cleared.
+        lastRan = diagRan;
+        lastForced = diagForced;
+        lastDeferred = deferredThisTick;
         diagOrder = 0;
         diagRan = 0;
         diagFullRan = 0;
@@ -642,8 +671,13 @@ public abstract class VoxelBlockEntity extends BlockEntity {
             long tickId = level.getGameTime();
             if (tickId != budgetTick) {
                 logBudgetDiag(budgetTick);
+                long now = System.nanoTime();
+                if (lastBudgetTickNano != 0L) {
+                    tickDurations[tickDurationPos++ % 100] = now - lastBudgetTickNano;
+                }
+                lastBudgetTickNano = now;
                 budgetTick = tickId;
-                budgetStartNano = System.nanoTime();
+                budgetStartNano = now;
                 deferredThisTick = 0;
                 com.powdercraft.PerfProbe.countTick();
             }
