@@ -32,3 +32,9 @@ fallStepCap of 8 that gives the same effective fall distance as the earlier "per
 Second post-S1 adjustment: `fallSpeedMultiplier`/`fallSpeed` raised 2048 -> 4096 again (both
 files). The effective per-pass cap scales with fallSpeed / 5000, so at 2048 the cap was ~3
 regardless of the Fall cap slider. Revert to 2048 for the old slower feel.
+
+## Superseded
+
+S1 (and the two adjustments above) were superseded by a full restore of the user-verified
+"perfect" set saved in `PERFECT-SETTINGS-2026-12-20.md`: stride 3, delay 2, passes 1,
+fall cap 16, fall speed 2048, speed 50, tps 10. Treat S1 as historical.
