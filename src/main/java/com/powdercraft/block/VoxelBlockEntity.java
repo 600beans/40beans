@@ -214,6 +214,8 @@ public abstract class VoxelBlockEntity extends BlockEntity {
     public long renderClockNano;
     /** Game time of the last snapshot applied, used to interpolate over the sync interval. */
     public long lastSyncTime;
+    /** Game time of the last bulk edit (many cells in one sync), used for rebuild priority. */
+    public long bulkEditTick;
     /** Wall-clock receipt time of the last snapshot; sub-tick syncs share a game tick, so the
      *  interpolation alpha needs a finer clock than {@link #lastSyncTime}. */
     public long lastSyncNano;
@@ -1093,6 +1095,11 @@ public abstract class VoxelBlockEntity extends BlockEntity {
                     c[i] = wideIds
                             ? (short) ((di[k * 2] & 0xFF) | ((di[k * 2 + 1] & 0xFF) << 8))
                             : (short) (di[k] & 0xFF);
+                }
+                // A big single sync is a bulk edit (wand/brush/undo), not ordinary simulation
+                // churn: mark it so the renderer can rebuild this field ahead of background ones.
+                if (dc.length >= 128 && getLevel() != null) {
+                    bulkEditTick = getLevel().getGameTime();
                 }
             } else if (!resyncRequested && getLevel() != null && getLevel().isClientSide()) {
                 // Malformed/truncated delta: previously dropped silently, leaving the

@@ -387,6 +387,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
     private void renderBody(VoxelBlockEntity be, float partialTick, PoseStack pose, MultiBufferSource buffers,
                        int light, int overlay) {
         long setupStart = System.nanoTime();
+        if (be.isRemoved()) { CACHE.remove(be); return; } // unloaded/invalid: never hold it in the cache
         Tuning t = tuning();
         MirrorPass.addField(be);
         long nowMs = frameNowMs;
@@ -417,8 +418,15 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                     rebuildFrameMs = nowMs;
                     rebuildCount = 0;
                 }
-                if (rebuildCount >= 6) deferRebuild = true;
-                else rebuildCount++;
+                if (rebuildCount >= 6) {
+                    // Base budget spent: a freshly bulk-edited field (wand/brush/undo) may take
+                    // extras up to a hard 12 while this frame's rebuild time stays under 3 ms.
+                    boolean urgent = be.bulkEditTick > 0 && frameGameTime - be.bulkEditTick <= 40L;
+                    if (!urgent || rebuildCount >= 12 || frameRebuildNs >= 3_000_000L) deferRebuild = true;
+                    else rebuildCount++;
+                } else {
+                    rebuildCount++;
+                }
             }
             if (!deferRebuild) {
             long rbStart = System.nanoTime();
