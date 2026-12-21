@@ -508,6 +508,8 @@ public abstract class VoxelBlockEntity extends BlockEntity {
     private static boolean lastTickOverBudget;
     /** Ticks the forced budget stays engaged after an overspend, so it cannot oscillate on/off. */
     private static int overloadTicks;
+    /** Whether this field last fell asleep through the settled path (periodic boundary recheck). */
+    private boolean sleptSettled;
     /** Ring of the last 100 server tick durations (ns), for the debug overlay's worst tick. */
     private static final long[] tickDurations = new long[100];
     private static int tickDurationPos;
@@ -658,7 +660,9 @@ public abstract class VoxelBlockEntity extends BlockEntity {
         // directly; the anchored-globe check remains the only polling wake. Aging pauses while
         // asleep (finite-life particles resume on wake; settled fields have aged out already).
         if (!active) {
-            if (age % 40 == 0 && hasAnchoredVoxels()) wake();
+            // A settled field may have had a boundary opened by a neighbour's internal move,
+            // which does not notify us - re-check periodically like the anchored-globe poll.
+            if (age % 40 == 0 && (hasAnchoredVoxels() || sleptSettled)) wake();
             return;
         }
         Tuning tune = tuning();
@@ -797,7 +801,7 @@ public abstract class VoxelBlockEntity extends BlockEntity {
             if (anyBusy) idle = 0;
             // A deferred field did no work, so it counts toward idling: a quiet field can still
             // fall asleep while it waits, shrinking the queue that keeps others deferred.
-            else if (++idle > 20) active = false;
+            else if (++idle > 20) { active = false; sleptSettled = settled; }
             afterStep(level, pos, state);
         }
         // Ages once every 20 ticks (one unit of life = 1 second). Slower than before, so every
