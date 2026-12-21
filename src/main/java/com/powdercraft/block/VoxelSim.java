@@ -1260,6 +1260,8 @@ public final class VoxelSim {
                     int id = self.c[at];
                     if (id == 0) continue;
                     float p = self.press[at];
+                    float t = self.t[at];
+                    Voxels.K kind = Voxels.kind(id);
                     float sum = 0.0F;
                     int n = 0;
                     for (int d = 0; d < 6; d++) {
@@ -1277,11 +1279,10 @@ public final class VoxelSim {
                     }
                     float next = n > 0 ? p + ((sum / n) - p) * 0.24F : p * 0.90F;
                     // Hot matter generates pressure; cold matter slowly consumes it (condensation).
-                    float t = self.t[at];
                     if (t > 120.0F) next += Math.min(2.0F, (t - 120.0F) * 0.008F);
                     else if (t < 0.0F) next -= Math.min(0.5F, -t * 0.004F);
                     // Hydrostatic pressure: liquids under a column feel weight from above.
-                    if (Voxels.kind(id) == Voxels.K.LIQUID) {
+                    if (kind == Voxels.K.LIQUID) {
                         int above = get(x, y + 1, z);
                         if (above > 0 && Voxels.kind(above) == Voxels.K.LIQUID) {
                             // Enforce the hydrostatic law p = p_above + rho*g*h instead of a weak
@@ -1296,7 +1297,7 @@ public final class VoxelSim {
                     next = clampPressure(next);
                     if (Math.abs(next) < DENORM) next = 0.0F;
                     // Settled ambient liquids should not keep a block awake because of microscopic pressure drift.
-                    boolean settledLiquid = (Voxels.kind(id) == Voxels.K.LIQUID) && t > -5.0F && t < 80.0F && Math.abs(next) < 0.12F;
+                    boolean settledLiquid = (kind == Voxels.K.LIQUID) && t > -5.0F && t < 80.0F && Math.abs(next) < 0.12F;
                     if (settledLiquid) next = 0.0F;
                     float change = Math.abs(next - p);
                     if (change > 0.01F) {
