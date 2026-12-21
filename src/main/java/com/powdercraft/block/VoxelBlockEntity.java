@@ -510,15 +510,19 @@ public abstract class VoxelBlockEntity extends BlockEntity {
     private static int diagDeferMin = Integer.MAX_VALUE;
     private static int diagDeferMax = -1;
 
-    /** Logs one game tick of budget diagnostics (debug level) and starts a fresh window. */
+    /** Logs one game tick of budget diagnostics and starts a fresh window. */
     private static void logBudgetDiag(long tick) {
-        if (tick < 0L) return;
-        org.slf4j.LoggerFactory.getLogger("powdercraft").debug(
-                "perf tick {}: ran={} forced={} forcedFirst={}ms extra={}ms deferred={} idx=[{}..{}]",
+        if (tick < 0L || (diagRan == 0 && deferredThisTick == 0)) return;
+        org.slf4j.Logger logger = org.slf4j.LoggerFactory.getLogger("powdercraft");
+        String line = String.format(java.util.Locale.ROOT,
+                "perf tick %d: ran=%d forced=%d forcedFirst=%.2fms extra=%.2fms deferred=%d idx=[%d..%d]",
                 tick, diagRan, diagForced,
                 diagForcedNs / 1_000_000.0D, diagExtraNs / 1_000_000.0D,
                 deferredThisTick,
                 diagDeferMin == Integer.MAX_VALUE ? -1 : diagDeferMin, diagDeferMax);
+        // Visible during a profiling session (perfLog on); quiet otherwise.
+        if (PowderConfig.PERF_LOG.get()) logger.info(line);
+        else logger.debug(line);
         diagOrder = 0;
         diagRan = 0;
         diagForced = 0;
