@@ -225,6 +225,22 @@ public final class ClientEvents {
                 + "/" + com.powdercraft.client.VoxelRenderer.frameDynSlots
                 + "  quads S/D " + com.powdercraft.client.VoxelRenderer.frameStaticQuads
                 + "/" + com.powdercraft.client.VoxelRenderer.frameDynQuads, x, y, green); y += line;
+        int pn = com.powdercraft.client.VoxelRenderer.profSamples;
+        if (pn > 0) {
+            g.drawString(mc.font, String.format(java.util.Locale.ROOT,
+                    "sample us/vox: prep %.0f color %.0f cond %.0f geom %.0f cull %.0f submit %.0f (n=%d)",
+                    com.powdercraft.client.VoxelRenderer.profPrepNs / 1000.0 / pn,
+                    com.powdercraft.client.VoxelRenderer.profColorNs / 1000.0 / pn,
+                    com.powdercraft.client.VoxelRenderer.profCondNs / 1000.0 / pn,
+                    com.powdercraft.client.VoxelRenderer.profGeomNs / 1000.0 / pn,
+                    com.powdercraft.client.VoxelRenderer.profCullNs / 1000.0 / pn,
+                    com.powdercraft.client.VoxelRenderer.profSubmitNs / 1000.0 / pn, pn), x, y, green);
+            y += line;
+        }
+        g.drawString(mc.font, "quads billboard " + com.powdercraft.client.VoxelRenderer.frameQuadsBillboard
+                + " creature " + com.powdercraft.client.VoxelRenderer.frameQuadsCreature
+                + " bloom " + com.powdercraft.client.VoxelRenderer.frameQuadsBloom
+                + " small " + com.powdercraft.client.VoxelRenderer.frameQuadsSmall, x, y, green); y += line;
         g.drawString(mc.font, "fields drawn " + com.powdercraft.client.VoxelRenderer.frameFields
                 + " (vbo " + com.powdercraft.client.VoxelRenderer.frameVboFields
                 + ", emit " + com.powdercraft.client.VoxelRenderer.frameEmittedFields

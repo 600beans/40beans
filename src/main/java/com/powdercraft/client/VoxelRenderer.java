@@ -174,6 +174,13 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
     public static int frameVisited, frameEmitted, frameStaticSlots, frameDynSlots;
     public static int frameStaticQuads, frameDynQuads;
     private static int capHitFrames, capFrames;
+    // ---- Sampled emission profiling: only 1 in 64 visited voxels is timed ----
+    private static final int PROF_MASK = 63;
+    private static boolean profSample;
+    private static boolean profCreature;
+    public static long profPrepNs, profColorNs, profCondNs, profCullNs, profGeomNs, profSubmitNs;
+    public static int profSamples;
+    public static int frameQuadsBillboard, frameQuadsCreature, frameQuadsBloom, frameQuadsSmall;
 
     /** Share of frames (session) where the global draw budget capped the scene. */
     public static float capHitPercent() {
@@ -205,6 +212,17 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         frameDynSlots = 0;
         frameStaticQuads = 0;
         frameDynQuads = 0;
+        profPrepNs = 0L;
+        profColorNs = 0L;
+        profCondNs = 0L;
+        profCullNs = 0L;
+        profGeomNs = 0L;
+        profSubmitNs = 0L;
+        profSamples = 0;
+        frameQuadsBillboard = 0;
+        frameQuadsCreature = 0;
+        frameQuadsBloom = 0;
+        frameQuadsSmall = 0;
     }
 
     /** Drops every cached mesh; call when a render-style toggle changes what rebuild() produces. */
@@ -475,6 +493,9 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         long emitStart = System.nanoTime();
         for (int sm = 0; sm < samples; sm++) {
             frameVisited++;
+            profSample = (frameVisited & PROF_MASK) == 0; // 1 in 64 voxels is timed
+            profCreature = false;
+            long tp = profSample ? System.nanoTime() : 0L;
             int j = step <= 1 ? sm : (int) (((long) (start + sm * step) % count) * perm % count);
             int i = visible[j];
             int packed = cache.rgba[j];
@@ -487,6 +508,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             if (hadVbo && !slotDyn) continue; // baked in the retained VBO, drawn once below
             if (slotDyn) frameDynSlots++; else frameStaticSlots++;
             if (tee != null) tee.capturing = !slotDyn;
+            if (profSample) { long tn = System.nanoTime(); profPrepNs += tn - tp; tp = tn; }
             if (id == Voxels.GRAVITY) {
                 if (wellTick) {
                     int sn2 = be.simN();
@@ -520,6 +542,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                 }
             }
             int r = (packed >>> 16) & 255, g = (packed >>> 8) & 255, b = packed & 255, a = packed >>> 24;
+            if (profSample) { long tn = System.nanoTime(); profColorNs += tn - tp; tp = tn; }
             boolean bloom = ClientSimState.bloomLevel > 0 && shouldBloom(id, be.t[i], be.tint[i]);
             if (bloom) {
                 anyBloom = true;
@@ -535,6 +558,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             // off-or-rare by default); the common path needs none - centres come from the cache.
             boolean creature = id == Voxels.BIRD || id == Voxels.FISH
                     || Voxels.isWormSegment(id) || Voxels.isAntSegment(id);
+            profCreature = creature;
             int vx = 0, vy = 0, vz = 0;
             if (creature || ClientSimState.ditherDissolve || ClientSimState.liquidSheen
                     || ClientSimState.motionTrails || ClientSimState.heatShimmer
@@ -574,6 +598,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                 g = Math.min(255, (int) (g * sh) + 6);
                 b = Math.min(255, (int) (b * sh) + 6);
             }
+            if (profSample) { long tn = System.nanoTime(); profCondNs += tn - tp; tp = tn; }
             double cx = cache.centers[j * 3];
             double cy = cache.centers[j * 3 + 1];
             double cz = cache.centers[j * 3 + 2];
@@ -588,15 +613,17 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             }
             // Sub-cell fall fraction: drawn a fraction of a cell below the snapshot cell centre.
             if (hasFracY && be.fracY[i] != 0.0F) cy -= be.fracY[i] * (hy * 2.0D);
+            if (profSample) { long tn = System.nanoTime(); profGeomNs += tn - tp; tp = tn; }
             // Per-voxel culling: behind the camera or beyond 128 blocks - skip before any emit.
             // (Engine culls whole BEs by AABB; partially-visible fields still paid for every voxel.)
             {
                 double relX = cx - camX, relY = cy - camY, relZ = cz - camZ;
                 double fwd = relX * FORWARD.x + relY * FORWARD.y + relZ * FORWARD.z;
-                if (fwd < -1.0D) continue;
+                if (fwd < -1.0D) { if (profSample) profCullNs += System.nanoTime() - tp; continue; }
                 double d2 = relX * relX + relY * relY + relZ * relZ;
-                if (d2 > 16384.0D) continue;
+                if (d2 > 16384.0D) { if (profSample) profCullNs += System.nanoTime() - tp; continue; }
             }
+            if (profSample) { long tn = System.nanoTime(); profCullNs += tn - tp; tp = tn; }
             // hx/hy/hz precomputed before the loop
             int faces = cache.faces[j] & 0xFF;
             if (Voxels.isWall(id)) {
@@ -698,6 +725,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                 shimR = (float) Math.sin(ph) * 0.10F * scale;
                 shimU = (float) Math.cos(ph * 1.3F) * 0.08F * scale;
             }
+            if (profSample) { long tn = System.nanoTime(); profCondNs += tn - tp; tp = tn; }
             birdQuad(vc, m, vx, vy, vz, sn2, brx, bry, brz, bux, buy, buz,
                     r, g, b, a,
                     shimR, shimU, scale, scale, be.voxelScaleX(), be.voxelScaleY(), be.voxelScaleZ());
@@ -722,6 +750,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         int smallCount = ClientSimState.fullBits ? 0 : cache.small.length;
         int smallStart = step <= 1 ? 0 : firstSample(offset, step, smallCount);
         for (int j = smallStart; j < smallCount; j += step) {
+            frameQuadsSmall++;
             int i = cache.small[j];
             int packed = cache.smallRgba[j];
             int id = cache.smallIds[j];
@@ -2072,6 +2101,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                                  int r, int g, int b, int a,
                                  float offR, float offU, float halfR, float halfU,
                                  float sx, float sy, float sz) {
+        long tp = profSample ? System.nanoTime() : 0L;
         float wx = FRAME_WX, wy = FRAME_WY, wz = FRAME_WZ;
         float c0 = FRAME_C0;
         float cx = 0.5F + ((x + 0.5F) - c0) * wx + brx * offR + bux * offU + CREATURE_OFF[0];
@@ -2084,10 +2114,16 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         // a flat square reads as a tiny lit volume instead of a solid sticker. No extra quads.
         int rt = Math.min(255, (int) (r * 1.18F)), gt = Math.min(255, (int) (g * 1.18F)), bt = Math.min(255, (int) (b * 1.18F));
         int rb = (int) (r * 0.80F), gb = (int) (g * 0.80F), bb = (int) (b * 0.80F);
+        if (profSample) { long tn = System.nanoTime(); profGeomNs += tn - tp; tp = tn; }
         emit(vc, m, cx - rx - ux, cy - ry - uy, cz - rz - uz).color(rb, gb, bb, a).endVertex();
         emit(vc, m, cx + rx - ux, cy + ry - uy, cz + rz - uz).color(rb, gb, bb, a).endVertex();
         emit(vc, m, cx + rx + ux, cy + ry + uy, cz + rz + uz).color(rt, gt, bt, a).endVertex();
         emit(vc, m, cx - rx + ux, cy - ry + uy, cz - rz + uz).color(rt, gt, bt, a).endVertex();
+        if (profSample) {
+            profSubmitNs += System.nanoTime() - tp;
+            profSamples++;
+        }
+        if (profCreature) frameQuadsCreature++; else frameQuadsBillboard++;
     }
 
     /** Fish assembled from body, tail, dorsal fin, side fin and an eye. */
@@ -2254,6 +2290,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                              float brx, float bry, float brz, float bux, float buy, float buz,
                              int r, int g, int b, float scale, float drop,
                              float sx, float sy, float sz) {
+        frameQuadsBloom++;
         // Every quad this halo emits is nudged slightly toward the camera (z-fight guard).
         DEPTH_PUSH = -0.05F;
         int h = (x * 73856093) ^ (y * 19349663) ^ (z * 83492791);
