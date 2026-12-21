@@ -123,3 +123,96 @@ Start with the enqueue infrastructure + the validation sweep behind a config fla
 measure the active fraction in real scenes, and only then enable the sparse movement walk. If the
 shared-RNG divergence is unacceptable, the prerequisite is switching movement decisions to
 per-cell deterministic rolls - a separate, user-visible behaviour decision.
+
+---
+
+# Revision 2 - two-stage architecture
+
+## 9. Cost accounting correction
+
+The earlier line "heat, pressure, air and reactions total ~6 us" conflated units. Corrected from
+the logs:
+
+| Section | Cost | Unit |
+|---|---|---|
+| layer down | 618-842 us | per pass (whole field) |
+| layer up | 20-45 us | per pass |
+| pressureStep | 105-215 us | per pass |
+| airStep | 75-91 us | per pass |
+| margolus | 13-14 us | per pass |
+| heat | 0-1 us | per sampled voxel |
+| react | 2-6 us | per sampled voxel |
+
+So pressure is a real per-pass cost (10-25% of a pass), not negligible; heat and reactions are
+per-voxel and small. A ~800-1000 us field pass = layer down (~620-840) + pressure (~105-215) +
+air (~75-91) + margolus (~13) + overhead. Movement inside layer down is the largest single part,
+but pressure is a genuine second target.
+
+## 10. Stage separation
+
+Stage 1 (discovery, no RNG): a cheap per-cell predicate deciding whether a cell *could* act.
+Conservative examples:
+- below cell empty or lighter, or `fallVel/fallFrac != 0`;
+- air pressure/wind at the cell nonzero (`push` possible);
+- liquid with spread cooldown 0 and an open/lower lateral neighbour;
+- `CAN_REACT` element with a contact pair or a phase threshold nearby;
+- temperature differing from a neighbour by more than the conduction gate;
+- anchor pending, wet/charge pending, or a special element law.
+
+Stage 2 (execution): the existing full rule set, only for candidates. Discovery can be a full
+cheap scan or an incrementally maintained set.
+
+## 11. Ordering preservation
+
+The cheapest exact-order design is the *ordered candidate walk*: iterate the same hashed
+column/plane order as today, but execute only cells whose active stamp is set. The scan stays
+O(N) but its per-cell cost is a stamp test (a few ns), while execution is O(A). This preserves the
+relative order of executed cells exactly, which matters for `moved` stamps, stripe phases and
+collision resolution.
+
+## 12. RNG analysis (can the shared stream be preserved?)
+
+Draw sites in a full pass, in walk order:
+- `heat()`: one `r.nextInt(6)` per occupied voxel, every full pass, unconditional.
+- wet/charge: one roll for many voxels.
+- steam/device sampling: `r.nextInt(120)` per voxel.
+- `fall()`: friction roll only when blocked below; heading roll when sliding; swap choices.
+- `spread()`: rolls per attempt. Reactions and `phase()`: many rolls, branch-dependent.
+
+Conclusion: every occupied voxel consumes at least one draw (heat) in a full pass, and blocked
+cells consume draws in motion passes too. Avoiding movement math while keeping the stream would
+require executing every draw-consuming branch - which is most of the cost - so exact stream
+preservation is impractical. This is the fundamental exactness barrier.
+
+## 13. Three approaches compared
+
+| | A: full scan + predicate | B: incremental candidate list | C: per-cell deterministic RNG |
+|---|---|---|---|
+| RNG semantics | unchanged (no draws skipped) | reordered draws -> statistical only | new per-cell stream (hash of cell, step, salt) |
+| Max saving | low (skips only non-RNG work) | high on settled fields (5-20x movement) | none alone; prerequisite for B's exactness and threading |
+| Exactness vs today | bit-exact | not bit-exact | not bit-exact, but self-consistent/parallel-safe |
+| Memory | none | stamp + queue ~32 KB/field | none |
+| Maintenance | per-cell predicate | enqueue 6 neighbours per mutation | hash per roll (~5-10 ns vs ~3-5 ns) |
+| Risk | low | medium (missed enqueues) | medium (behaviour sequence changes) |
+
+## 14. Memory and maintenance estimates
+
+- B: `int[ssize]` stamp + `int[ssize]` queue = 32 KB per field; at the 4096-field cap that is up to
+  128 MB if every field is active, allocated lazily per field.
+- Every mutation enqueues 6 neighbours: a busy field with thousands of mutations per pass pays
+  nearly the same as the scan it replaces. An adaptive fallback (active > ~30% -> full walk) is
+  required.
+- Border exchanges must enqueue the mirrored cells in the neighbour field (it already gets woken).
+
+## 15. Recommendation
+
+1. First add the *predicate as a counter only* (no behaviour change): count candidate cells per
+   pass in real scenes. That gives the exact ceiling for A and B before any risky work.
+2. If the active fraction is below ~20%: implement B as the ordered candidate walk (preserves
+   order), keep pressure/air/reactions full, add the validation sweep, and accept statistical RNG
+   equivalence - or do C first if you want exactness and future threading.
+3. If the active fraction is high: stop - the worklist cannot win, and the remaining levers are
+   pressure (dense by nature) and per-voxel movement math.
+4. Treat C as a separate behaviour decision: it changes the random sequence once, then makes all
+   later sparsity exact and parallel-safe.
+
