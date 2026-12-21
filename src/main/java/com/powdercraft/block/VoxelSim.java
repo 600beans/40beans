@@ -327,7 +327,26 @@ public final class VoxelSim {
     public static int slReactCount() { return slReactN; }
     public static void resetSl() {
         slHeatNs = 0L; slReactNs = 0L; slHeatN = 0; slReactN = 0;
+        java.util.Arrays.fill(mvNs, 0L);
+        java.util.Arrays.fill(mvN, 0);
     }
+
+    // Movement-sweep sample categories: only 1 in 512 voxels is timed, one marker per section.
+    private static final int MV_ANCHOR = 0, MV_FALL = 1, MV_SPREAD = 2, MV_PUSH = 3, MV_PROPS = 4, MV_COUNT = 5;
+    private static final long[] mvNs = new long[MV_COUNT];
+    private static final int[] mvN = new int[MV_COUNT];
+    private static long slTp2;
+
+    /** Closes the current movement category (sampled voxels only). */
+    private static void mvMark(int cat) {
+        long now = System.nanoTime();
+        mvNs[cat] += now - slTp2;
+        mvN[cat]++;
+        slTp2 = now;
+    }
+
+    public static long mvUs(int cat) { return mvN[cat] == 0 ? 0L : mvNs[cat] / mvN[cat] / 1000L; }
+    public static int mvCount(int cat) { return mvN[cat]; }
     /** Cheap per-step counters (flushed to PerfProbe at the end of the step). Diagnostic. */
     public int layerVisits, fallPowder, fallLiquid, spreadAttempts, reactionAttempts, swapCalls, capHits;
 
@@ -1467,6 +1486,7 @@ public final class VoxelSim {
             }
             if (slSample) { slReactNs += System.nanoTime() - slTp; slReactN++; }
             }
+            if (slSample) slTp2 = System.nanoTime();
             // VOID / CLNE handled as static in react; still keep busy
             if (kind == Voxels.K.POWDER) {
                 // Gels stick to the first surface they touch: once attached they have no gravity.
@@ -1479,13 +1499,16 @@ public final class VoxelSim {
                 // a span touching a post, rope or solid; a lone plank still falls.
                 if (id == Voxels.ROPE) continue;
                 if (id == Voxels.BRIDGE_PLANK && plankHeld(x, y, z)) continue;
-                if (!movementOnly && Voxels.motionAllowed() && tuning.airSimulation && !gravHeld(at) && push(id, x, y, z)) continue;
+                if (!movementOnly && Voxels.motionAllowed() && tuning.airSimulation && !gravHeld(at) && push(id, x, y, z)) { if (slSample) mvMark(MV_PUSH); continue; }
+                if (slSample) mvMark(MV_PUSH);
                 if (movementOnly) {
-                    if (anchor(x, y, z) > 8) continue;
+                    if (anchor(x, y, z) > 8) { if (slSample) mvMark(MV_ANCHOR); continue; }
                 } else if (anchored(id, x, y, z)) {
                     tickAnchor(id, x, y, z);
+                    if (slSample) mvMark(MV_ANCHOR);
                     continue;
                 }
+                if (slSample) mvMark(MV_ANCHOR);
                 // Sawdust trapped below the surface bobs upward by displacing the water above it.
                 if (id == Voxels.SAWDUST && get(x, y + 1, z) == Voxels.WATER_ELEMENT) {
                     swap(x, y, z, x, y + 1, z);
@@ -1500,6 +1523,7 @@ public final class VoxelSim {
                 // Column cohesion: never outrun the same-element voxel below (blob stays a blob).
                 if (steps > 0) steps = Math.min(steps, columnBudget(x, y, z, id));
                 if (steps >= Voxels.looseStepCap()) capHits++;
+                if (slSample) mvMark(MV_PROPS);
                 int cx = x, cy = y, cz = z;
                 boolean blocked = false;
                 for (int s = 0; s < steps; s++) {
@@ -1522,6 +1546,7 @@ public final class VoxelSim {
                 }
                 if (cy != y) passMoved[at] = (byte) Math.min(127, y - cy);
                 recordMotion(cx, cy, cz, cx - x, cy - y, cz - z);
+                if (slSample) mvMark(MV_FALL);
             } else if (kind == Voxels.K.LIQUID) {
                 // Liquids break grass/plants on contact.
                 if (!movementOnly) for (int d = 0; d < 6; d++) {
@@ -1554,13 +1579,16 @@ public final class VoxelSim {
                     }
                 }
                 if (stuckToAdhesive(x, y, z)) continue;
-                if (!movementOnly && Voxels.motionAllowed() && tuning.airSimulation && !gravHeld(at) && push(id, x, y, z)) continue;
+                if (!movementOnly && Voxels.motionAllowed() && tuning.airSimulation && !gravHeld(at) && push(id, x, y, z)) { if (slSample) mvMark(MV_PUSH); continue; }
+                if (slSample) mvMark(MV_PUSH);
                 if (movementOnly) {
-                    if (anchor(x, y, z) > 8) continue;
+                    if (anchor(x, y, z) > 8) { if (slSample) mvMark(MV_ANCHOR); continue; }
                 } else if (anchored(id, x, y, z)) {
                     tickAnchor(id, x, y, z);
+                    if (slSample) mvMark(MV_ANCHOR);
                     continue;
                 }
+                if (slSample) mvMark(MV_ANCHOR);
                 // heavy liquids plunge (mercury, lava), light ones ooze (oil, diesel)
                 // Held liquids do not fall: ungated fall let velocity spool to terminal while GRAV
                 // hauled the voxel upward, so gravity outran the pull and matter just rained back.
@@ -1575,6 +1603,7 @@ public final class VoxelSim {
                 int lsteps = lterm > 0 ? acceleratedSteps(at, lterm, true) : 0;
                 if (lsteps > 0) lsteps = Math.min(lsteps, columnBudget(x, y, z, id));
                 if (lsteps >= Voxels.looseStepCap()) capHits++;
+                if (slSample) mvMark(MV_PROPS);
                 boolean fell = false;
                 boolean lblocked = false;
                 int cx = x, cy = y, cz = z;
@@ -1604,6 +1633,7 @@ public final class VoxelSim {
                 }
                 if (cy != y) passMoved[at] = (byte) Math.min(127, y - cy);
                 recordMotion(cx, cy, cz, cx - x, cy - y, cz - z);
+                if (slSample) mvMark(MV_FALL);
                 if (!movementOnly && !fell) {
                     // Liquid spread speed slider: 0 = no sideways spreading. Above 100% the voxel
                     // chains extra spread attempts, each continuing from where it actually landed
@@ -1623,6 +1653,7 @@ public final class VoxelSim {
                         }
                     }
                 }
+                if (slSample) mvMark(MV_SPREAD);
                 if (!movementOnly && Voxels.motionAllowed() && Voxels.isMagnetic(id)) magnetNudge(id, cx, cy, cz);
             } else if (kind == Voxels.K.GAS) {
                 // NOTE: no unconditional busy=true here - settled gas fields must be allowed to

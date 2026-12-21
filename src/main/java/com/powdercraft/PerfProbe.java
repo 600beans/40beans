@@ -146,6 +146,17 @@ public final class PerfProbe {
                 .append(com.powdercraft.block.VoxelSim.slHeatCount()).append(") react=")
                 .append(com.powdercraft.block.VoxelSim.slReactUs()).append("us(n=")
                 .append(com.powdercraft.block.VoxelSim.slReactCount()).append(')');
+        // Sampled movement-sweep split (which section of the layer walk costs what).
+        sb.append(" | move sample: anchor=").append(com.powdercraft.block.VoxelSim.mvUs(0))
+                .append("us(n=").append(com.powdercraft.block.VoxelSim.mvCount(0))
+                .append(") fall=").append(com.powdercraft.block.VoxelSim.mvUs(1))
+                .append("us(n=").append(com.powdercraft.block.VoxelSim.mvCount(1))
+                .append(") spread=").append(com.powdercraft.block.VoxelSim.mvUs(2))
+                .append("us(n=").append(com.powdercraft.block.VoxelSim.mvCount(2))
+                .append(") push=").append(com.powdercraft.block.VoxelSim.mvUs(3))
+                .append("us(n=").append(com.powdercraft.block.VoxelSim.mvCount(3))
+                .append(") props=").append(com.powdercraft.block.VoxelSim.mvUs(4))
+                .append("us(n=").append(com.powdercraft.block.VoxelSim.mvCount(4)).append(')');
         com.powdercraft.block.VoxelSim.resetSl();
         org.slf4j.LoggerFactory.getLogger("powdercraft").info(sb.toString());
         // Server tick cost next to the subsystem split so the overlay and the log agree.
