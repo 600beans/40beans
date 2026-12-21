@@ -1210,10 +1210,10 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         float nz = (float) ((x1 - x0) * (y3 - y0) - (y1 - y0) * (x3 - x0));
         float len = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
         if (len > 1.0E-6F) { nx /= len; ny /= len; nz /= len; } else { nx = 0; ny = 1; nz = 0; }
-        emit(vc, m, (float) x0, (float) y0, (float) z0).color(r, g, b, a).normal(nx, ny, nz).endVertex();
-        emit(vc, m, (float) x1, (float) y1, (float) z1).color(r, g, b, a).normal(nx, ny, nz).endVertex();
-        emit(vc, m, (float) x2, (float) y2, (float) z2).color(r, g, b, a).normal(nx, ny, nz).endVertex();
-        emit(vc, m, (float) x3, (float) y3, (float) z3).color(r, g, b, a).normal(nx, ny, nz).endVertex();
+        emit(vc, m, (float) x0, (float) y0, (float) z0).color(r, g, b, a).endVertex();
+        emit(vc, m, (float) x1, (float) y1, (float) z1).color(r, g, b, a).endVertex();
+        emit(vc, m, (float) x2, (float) y2, (float) z2).color(r, g, b, a).endVertex();
+        emit(vc, m, (float) x3, (float) y3, (float) z3).color(r, g, b, a).endVertex();
     }
 
     /**
@@ -1241,8 +1241,8 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                              double x0, double y0, double z0, double x1, double y1, double z1, int argb) {
         float nx = (float) (x1 - x0), ny = (float) (y1 - y0), nz = (float) (z1 - z0);
         int r = (argb >> 16) & 255, g = (argb >> 8) & 255, b = argb & 255, a = (argb >>> 24) & 255;
-        emit(vc, m, (float) x0, (float) y0, (float) z0).color(r, g, b, a).normal(nx, ny, nz).endVertex();
-        emit(vc, m, (float) x1, (float) y1, (float) z1).color(r, g, b, a).normal(nx, ny, nz).endVertex();
+        emit(vc, m, (float) x0, (float) y0, (float) z0).color(r, g, b, a).endVertex();
+        emit(vc, m, (float) x1, (float) y1, (float) z1).color(r, g, b, a).endVertex();
     }
 
     /**
@@ -2006,13 +2006,10 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         // and with each other; a hair toward the camera keeps LEQUAL passing instead of
         // z-fighting as the view moves. Zero for all non-halo drawing.
         cx += FORWARD.x * DEPTH_PUSH; cy += FORWARD.y * DEPTH_PUSH; cz += FORWARD.z * DEPTH_PUSH;
-
-        quadNormal(rx, ry, rz, ux, uy, uz);
-        float nx = QN[0], ny = QN[1], nz = QN[2];
-        emit(vc, m, cx - rx - ux, cy - ry - uy, cz - rz - uz).color(r, g, b, a).normal(nx, ny, nz).endVertex();
-        emit(vc, m, cx + rx - ux, cy + ry - uy, cz + rz - uz).color(r, g, b, a).normal(nx, ny, nz).endVertex();
-        emit(vc, m, cx + rx + ux, cy + ry + uy, cz + rz + uz).color(r, g, b, a).normal(nx, ny, nz).endVertex();
-        emit(vc, m, cx - rx + ux, cy - ry + uy, cz - rz + uz).color(r, g, b, a).normal(nx, ny, nz).endVertex();
+        emit(vc, m, cx - rx - ux, cy - ry - uy, cz - rz - uz).color(r, g, b, a).endVertex();
+        emit(vc, m, cx + rx - ux, cy + ry - uy, cz + rz - uz).color(r, g, b, a).endVertex();
+        emit(vc, m, cx + rx + ux, cy + ry + uy, cz + rz + uz).color(r, g, b, a).endVertex();
+        emit(vc, m, cx - rx + ux, cy - ry + uy, cz - rz + uz).color(r, g, b, a).endVertex();
     }
 
     /** Scratch for {@link #quadNormal} - render thread only, no per-quad allocation. */
@@ -2084,12 +2081,10 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         // a flat square reads as a tiny lit volume instead of a solid sticker. No extra quads.
         int rt = Math.min(255, (int) (r * 1.18F)), gt = Math.min(255, (int) (g * 1.18F)), bt = Math.min(255, (int) (b * 1.18F));
         int rb = (int) (r * 0.80F), gb = (int) (g * 0.80F), bb = (int) (b * 0.80F);
-        quadNormal(rx, ry, rz, ux, uy, uz);
-        float nx = QN[0], ny = QN[1], nz = QN[2];
-        emit(vc, m, cx - rx - ux, cy - ry - uy, cz - rz - uz).color(rb, gb, bb, a).normal(nx, ny, nz).endVertex();
-        emit(vc, m, cx + rx - ux, cy + ry - uy, cz + rz - uz).color(rb, gb, bb, a).normal(nx, ny, nz).endVertex();
-        emit(vc, m, cx + rx + ux, cy + ry + uy, cz + rz + uz).color(rt, gt, bt, a).normal(nx, ny, nz).endVertex();
-        emit(vc, m, cx - rx + ux, cy - ry + uy, cz - rz + uz).color(rt, gt, bt, a).normal(nx, ny, nz).endVertex();
+        emit(vc, m, cx - rx - ux, cy - ry - uy, cz - rz - uz).color(rb, gb, bb, a).endVertex();
+        emit(vc, m, cx + rx - ux, cy + ry - uy, cz + rz - uz).color(rb, gb, bb, a).endVertex();
+        emit(vc, m, cx + rx + ux, cy + ry + uy, cz + rz + uz).color(rt, gt, bt, a).endVertex();
+        emit(vc, m, cx - rx + ux, cy - ry + uy, cz - rz + uz).color(rt, gt, bt, a).endVertex();
     }
 
     /** Fish assembled from body, tail, dorsal fin, side fin and an eye. */
@@ -2200,17 +2195,15 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         float ex = cx - dx * len * wx, ey = cy - dy * len * wy, ez = cz - dz * len * wz;
         float w = Math.max(0.05F, scale) * 0.45F;
         float rx = brx * w, ry = bry * w, rz = brz * w;
-        quadNormal(rx, ry, rz, dx * len * wx, dy * len * wy, dz * len * wz);
-        float nx = QN[0], ny = QN[1], nz = QN[2];
-        emit(vc, m, cx - rx, cy - ry, cz - rz).color(r, g, b, a).normal(nx, ny, nz).endVertex();
-        emit(vc, m, cx + rx, cy + ry, cz + rz).color(r, g, b, a).normal(nx, ny, nz).endVertex();
-        emit(vc, m, ex + rx, ey + ry, ez + rz).color(r, g, b, 0).normal(nx, ny, nz).endVertex();
-        emit(vc, m, ex - rx, ey - ry, ez - rz).color(r, g, b, 0).normal(nx, ny, nz).endVertex();
+        emit(vc, m, cx - rx, cy - ry, cz - rz).color(r, g, b, a).endVertex();
+        emit(vc, m, cx + rx, cy + ry, cz + rz).color(r, g, b, a).endVertex();
+        emit(vc, m, ex + rx, ey + ry, ez + rz).color(r, g, b, 0).endVertex();
+        emit(vc, m, ex - rx, ey - ry, ez - rz).color(r, g, b, 0).endVertex();
         // Reverse winding too: the quad is drawn with culling on, so one orientation is always visible.
-        emit(vc, m, ex - rx, ey - ry, ez - rz).color(r, g, b, 0).normal(nx, ny, nz).endVertex();
-        emit(vc, m, ex + rx, ey + ry, ez + rz).color(r, g, b, 0).normal(nx, ny, nz).endVertex();
-        emit(vc, m, cx + rx, cy + ry, cz + rz).color(r, g, b, a).normal(nx, ny, nz).endVertex();
-        emit(vc, m, cx - rx, cy - ry, cz - rz).color(r, g, b, a).normal(nx, ny, nz).endVertex();
+        emit(vc, m, ex - rx, ey - ry, ez - rz).color(r, g, b, 0).endVertex();
+        emit(vc, m, ex + rx, ey + ry, ez + rz).color(r, g, b, 0).endVertex();
+        emit(vc, m, cx + rx, cy + ry, cz + rz).color(r, g, b, a).endVertex();
+        emit(vc, m, cx - rx, cy - ry, cz - rz).color(r, g, b, a).endVertex();
     }
 
     /** One square billboard offset along the view axis (used by the 3D bloom orb). */
@@ -2225,12 +2218,10 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         float cz = 0.5F + ((z + 0.5F) - c0) * wz + FORWARD.z * (offF + DEPTH_PUSH);
         float rx = brx * half, ry = bry * half, rz = brz * half;
         float ux = bux * half, uy = buy * half, uz = buz * half;
-        quadNormal(rx, ry, rz, ux, uy, uz);
-        float nx = QN[0], ny = QN[1], nz = QN[2];
-        emit(vc, m, cx - rx - ux, cy - ry - uy, cz - rz - uz).color(r, g, b, a).normal(nx, ny, nz).endVertex();
-        emit(vc, m, cx + rx - ux, cy + ry - uy, cz + rz - uz).color(r, g, b, a).normal(nx, ny, nz).endVertex();
-        emit(vc, m, cx + rx + ux, cy + ry + uy, cz + rz + uz).color(r, g, b, a).normal(nx, ny, nz).endVertex();
-        emit(vc, m, cx - rx + ux, cy - ry + uy, cz - rz + uz).color(r, g, b, a).normal(nx, ny, nz).endVertex();
+        emit(vc, m, cx - rx - ux, cy - ry - uy, cz - rz - uz).color(r, g, b, a).endVertex();
+        emit(vc, m, cx + rx - ux, cy + ry - uy, cz + rz - uz).color(r, g, b, a).endVertex();
+        emit(vc, m, cx + rx + ux, cy + ry + uy, cz + rz + uz).color(r, g, b, a).endVertex();
+        emit(vc, m, cx - rx + ux, cy - ry + uy, cz - rz + uz).color(r, g, b, a).endVertex();
     }
 
     /**
