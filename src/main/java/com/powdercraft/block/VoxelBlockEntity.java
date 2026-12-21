@@ -783,7 +783,9 @@ public abstract class VoxelBlockEntity extends BlockEntity {
             }
             if (colorVersion != colorBefore) dirty = true;
             lastStepChanged = anyChanged || anyBusy;
-            if (anyBusy || deferStep) idle = 0;
+            if (anyBusy) idle = 0;
+            // A deferred field did no work, so it counts toward idling: a quiet field can still
+            // fall asleep while it waits, shrinking the queue that keeps others deferred.
             else if (++idle > 20) active = false;
             afterStep(level, pos, state);
         }
