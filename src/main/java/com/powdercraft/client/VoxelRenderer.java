@@ -228,8 +228,47 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         return capFrames == 0 ? 0.0F : 100.0F * capHitFrames / capFrames;
     }
 
+    private static boolean recordsVerified;
+
+    /**
+     * One-time automated self-check: for every registered element id the packed draw record must
+     * reproduce the original per-voxel expressions exactly (wall, creature, gas/energy, scale).
+     * Logs only on mismatch; runs once from {@link #beginFrame()} after the registry is ready.
+     */
+    private static void verifyDrawRecords() {
+        for (int id = 0; id < Voxels.count(); id++) {
+            byte rr = drawRecord(id);
+            boolean legacyCreature = id == Voxels.BIRD || id == Voxels.FISH
+                    || Voxels.isWormSegment(id) || Voxels.isAntSegment(id);
+            boolean legacyGasEnergy = Voxels.kind(id) == Voxels.K.GAS || Voxels.isEnergy(id);
+            boolean legacyWall = Voxels.isWall(id);
+            float legacyScale = 1.0F;
+            if (id == Voxels.DUSTY || id == Voxels.GLOW_MOTE) {
+                legacyScale *= (id == Voxels.DUSTY ? 0.35F : 0.45F);
+            } else if (id == Voxels.FISH) {
+                legacyScale *= 2.10F;
+            } else if (Voxels.isWormSegment(id)) {
+                legacyScale *= id == Voxels.WORM_TAIL ? 1.15F : 1.35F;
+            } else if (Voxels.isAntSegment(id)) {
+                legacyScale *= id == Voxels.ANT_TAIL ? 1.05F : 1.20F;
+            }
+            if (((rr & DR_CREATURE) != 0) != legacyCreature
+                    || ((rr & DR_GAS_OR_ENERGY) != 0) != legacyGasEnergy
+                    || ((rr & DR_WALL) != 0) != legacyWall
+                    || SCALE_CLASS[(rr >> 3) & 7] != legacyScale) {
+                org.slf4j.LoggerFactory.getLogger("powdercraft").error(
+                        "Draw-record mismatch for element id {} (record {}, legacy scale {})",
+                        id, rr, legacyScale);
+            }
+        }
+    }
+
     /** Called once at the start of each client render frame from ClientEvents. */
     public static void beginFrame() {
+        if (!recordsVerified) {
+            recordsVerified = true;
+            verifyDrawRecords();
+        }
         Tuning t = tuning();
         rawLastFrame = rawThisFrame;
         rawThisFrame = 0;
@@ -1734,6 +1773,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             s.dynamic = java.util.Arrays.copyOf(s.dynamic, slot);
             s.rainbows = java.util.Arrays.copyOf(s.rainbows, slot);
             s.tints = java.util.Arrays.copyOf(s.tints, slot);
+            s.rec = java.util.Arrays.copyOf(s.rec, slot);
         }
         return s;
     }
@@ -1919,7 +1959,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         byte[] smallRainbows = new byte[extra];
         byte[] smallDynamic = new byte[extra];
         int[] smallTints = new int[extra];
-        byte[] rec = new byte[n];
+        byte[] rec = new byte[primary];
         if (stable) {
             dynSlot = new boolean[n];
             boolean dynOffArrS = be.offX.length == be.simSize();
