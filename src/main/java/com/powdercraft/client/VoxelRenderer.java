@@ -411,9 +411,9 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
 
         // Per-frame invariants: every field shares the camera and the buffer source, and the
         // DebugQuads RenderType resolves to one BufferBuilder (one draw at flush, not one per
-        // field). Hoisting these out of the per-field loop removes 199x repeated setup.
-        Camera camera = Minecraft.getInstance().gameRenderer.getMainCamera();
-        if (frameCamera != camera) {
+        // field). The first field of the frame resolves the camera; later fields reuse it.
+        if (frameCamera == null) {
+            Camera camera = Minecraft.getInstance().gameRenderer.getMainCamera();
             frameCamera = camera;
             RIGHT.set(camera.getLeftVector()).negate();
             UP.set(camera.getUpVector());
@@ -453,7 +453,8 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         if (retainedEnabled && hadVbo && cache.vbo != null) {
             drawRetained(cache, m);
         }
-        Vec3 camPos = frameCamPos != null ? frameCamPos : camera.getPosition();
+        Vec3 camPos = frameCamPos != null ? frameCamPos
+                : Minecraft.getInstance().gameRenderer.getMainCamera().getPosition(); // fallback: no beginFrame
         double camX = camPos.x - be.getBlockPos().getX() - be.renderOffsetX();
         double camY = camPos.y - be.getBlockPos().getY() - be.renderOffsetY();
         double camZ = camPos.z - be.getBlockPos().getZ() - be.renderOffsetZ();
