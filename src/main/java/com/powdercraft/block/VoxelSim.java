@@ -11079,6 +11079,442 @@ public final class VoxelSim {
         return false;
     }
 
+    /** Tri-state result of an extracted reaction family. */
+    private static final int RX_NONE = 0, RX_TRUE = 1, RX_FALSE = 2;
+
+    /**
+     * The major-element reaction family (lava, water, steam, flame, mercury, radioactive),
+     * extracted verbatim from reactInner so the parent method stays under HotSpot's 8000-byte
+     * huge-method limit and can be JIT-compiled. Returns RX_TRUE/RX_FALSE to end reactInner
+     * exactly where the original returned true/false, or RX_NONE to continue down the chain.
+     * Every rule, random draw and its order are unchanged.
+     */
+    private int reactMajor(int id, int x, int y, int z, int at, long pre) {
+        if (id == Voxels.LAVA_ELEMENT) {
+            if (rxSample) { long now = System.nanoTime(); rxpNs[RXP_LAVA] += now - pre; rxpN[RXP_LAVA]++; }
+            long lvTp = rxSample ? System.nanoTime() : 0L;
+            // MC rule: lava poured *onto* water quenches into cobblestone (never the other way round)
+            if (get(x, y - 1, z) == Voxels.WATER_ELEMENT) {
+                morph(x, y, z, Voxels.STONE);
+                put(x, y - 1, z, Voxels.STEAM, 150.0F);
+                addPressure(x, y, z, 12.0F);
+                // cobblestone: rare, but common enough that you actually see it
+                quenchDrop(x, y, z);
+                addAirHeat(x, y, z, 60.0F);
+                return RX_TRUE;
+            }
+            int d = randomNeighbour(x, y, z, Voxels.WATER_ELEMENT);
+            if (rxSample) { long now = System.nanoTime(); lvNs[0] += now - lvTp; lvN[0]++; lvTp = now; }
+            if (d >= 0 && r.nextFloat() < Voxels.reactionChance(Voxels.LAVA_ELEMENT, Voxels.WATER_ELEMENT, 0.16F)) {
+                put(x + DX[d], y + DY[d], z + DZ[d], Voxels.STEAM, 120.0F);
+                morph(x, y, z, Voxels.STONE);
+                addPressure(x, y, z, 8.0F);
+                addAirHeat(x, y, z, 40.0F);
+                dropVanilla(self.getBlockPos(), new ItemStack(Items.STONE), 0.10F);
+                return RX_TRUE;
+            }
+            d = randomNeighbour(x, y, z, Voxels.SAND_ELEMENT);
+            if (rxSample) { long now = System.nanoTime(); lvNs[1] += now - lvTp; lvN[1]++; lvTp = now; }
+            if (d >= 0 && r.nextFloat() < Voxels.reactionChance(Voxels.LAVA_ELEMENT, Voxels.SAND_ELEMENT, 0.08F)) {
+                put(x + DX[d], y + DY[d], z + DZ[d], Voxels.GLASS, 900.0F);
+                dropVanilla(self.getBlockPos(), new ItemStack(Items.GLASS), 0.10F);
+                return RX_FALSE;
+            }
+            for (int i = 0; i < 6; i++) {
+                int t = get(x + DX[i], y + DY[i], z + DZ[i]);
+                if ((t == Voxels.OIL || t == Voxels.NAPALM || t == Voxels.WAX) && r.nextInt(8) == 0) {
+                    put(x + DX[i], y + DY[i], z + DZ[i], Voxels.FLAME);
+                }
+            }
+            if (rxSample) { long now = System.nanoTime(); lvNs[2] += now - lvTp; lvN[2]++; lvTp = now; }
+            worldReactions(id, x, y, z);
+            if (rxSample) { long now = System.nanoTime(); lvNs[3] += now - lvTp; lvN[3]++; lvTp = now; }
+            if (rxSample) { lvNs[4] += System.nanoTime() - lvTp; lvN[4]++; }
+            return RX_FALSE;
+        }
+        if (id == Voxels.SAND_ELEMENT) {
+            if (near(x, y, z, Voxels.LAVA_ELEMENT)
+                    && r.nextFloat() < Voxels.reactionChance(Voxels.SAND_ELEMENT, Voxels.LAVA_ELEMENT, 0.06F)) {
+                morph(x, y, z, Voxels.GLASS);
+                dropVanilla(self.getBlockPos(), new ItemStack(Items.GLASS), 0.10F);
+                return RX_TRUE;
+            }
+            return RX_FALSE;
+        }
+        if (id == Voxels.WATER_ELEMENT) {
+            if (rxSample) { long now = System.nanoTime(); rxpNs[RXP_WATER] += now - pre; rxpN[RXP_WATER]++; }
+            // MC rule: water flowing onto lava makes obsidian; the reverse (lava on water) is cobblestone
+            if (get(x, y - 1, z) == Voxels.LAVA_ELEMENT) {
+                put(x, y, z, Voxels.STEAM, 200.0F);
+                morph(x, y - 1, z, Voxels.STONE);
+                addPressure(x, y, z, 10.0F);
+                // cobblestone: rare, but common enough that you actually see it
+                quenchDrop(x, y, z);
+                return RX_TRUE;
+            }
+            // put out fire / boil
+            if (near(x, y, z, Voxels.FLAME) && r.nextInt(3) == 0) {
+                put(x, y, z, Voxels.STEAM, 120.0F);
+                int d = randomNeighbour(x, y, z, Voxels.FLAME);
+                if (d >= 0) put(x + DX[d], y + DY[d], z + DZ[d], Voxels.STEAM, 120.0F);
+                return RX_TRUE;
+            }
+            // water + lava handled on lava side; also cool adjacent lava slowly
+            int d = randomNeighbour(x, y, z, Voxels.LAVA_ELEMENT);
+            if (d >= 0 && r.nextInt(4) == 0) {
+                put(x, y, z, Voxels.STEAM, 200.0F);
+                put(x + DX[d], y + DY[d], z + DZ[d], Voxels.STONE, 400.0F);
+                return RX_TRUE;
+            }
+            return RX_FALSE;
+        }
+        if (id == Voxels.STEAM) {
+            // condense on ice / cold ceiling
+            int d = randomNeighbour(x, y, z, Voxels.ICE);
+            if (d >= 0 && r.nextInt(4) == 0) {
+                put(x, y, z, Voxels.WATER_ELEMENT, 20.0F);
+                return RX_TRUE;
+            }
+            // natural cool-down is phase(); an occasional drip only from genuinely cold steam
+            if (self.t[at] <= 60 && r.nextInt(600) == 0) {
+                put(x, y, z, Voxels.WATER_ELEMENT, 40.0F);
+                return RX_TRUE;
+            }
+            return RX_FALSE;
+        }
+        if (id == Voxels.FLAME) {
+            int d = randomNeighbour(x, y, z, Voxels.WATER_ELEMENT);
+            if (d >= 0 && r.nextInt(16) == 0) {
+                // Water extinguishes fire cleanly. Drowned powder must not turn into smoke.
+                put(x + DX[d], y + DY[d], z + DZ[d], Voxels.STEAM, 120.0F);
+                put(x, y, z, 0, AMBIENT);
+                return RX_TRUE;
+            }
+            // ignite flammables (PT fire spread), throttled by a per-tick fire budget
+            for (int i = 0; i < 6; i++) {
+                int nx = x + DX[i], ny = y + DY[i], nz = z + DZ[i];
+                int t = get(nx, ny, nz);
+                if ((t == Voxels.OIL || t == Voxels.NAPALM || t == Voxels.COAL_DUST
+                        || t == Voxels.GUNPOWDER || t == Voxels.WAX || t == Voxels.FUSE
+                        || t == Voxels.DIESEL || t == Voxels.SAWDUST || t == Voxels.LEAF
+                        || t == Voxels.VINE || t == Voxels.PLANT) && r.nextInt(5) == 0) {
+                    if (!allowIgnition()) break;
+                    put(nx, ny, nz, Voxels.FLAME, 700.0F);
+                    return RX_TRUE;
+                }
+            }
+            worldReactions(id, x, y, z);
+            // die into smoke (Powder Toy fire leaves SMKE)
+            if (r.nextInt(12) == 0) {
+                put(x, y, z, r.nextInt(3) == 0 ? 0 : Voxels.SMOKE, 100.0F);
+                return RX_TRUE;
+            }
+            return RX_FALSE;
+        }
+        if (id == Voxels.MERCURY) {
+            // sink through lighter liquids (extra push beyond fall())
+            int below = get(x, y - 1, z);
+            if (below == Voxels.WATER_ELEMENT || below == Voxels.OIL || below == Voxels.ACID || below == Voxels.GEL) {
+                swap(x, y, z, x, y - 1, z);
+                return RX_TRUE;
+            }
+            if (r.nextInt(400) == 0) {
+                compatDrop("gold_dust", 0.15F);
+                compatDrop("osmium", 0.05F);
+            }
+            worldReactions(id, x, y, z);
+            return RX_FALSE;
+        }
+        if (Voxels.radioactive(id)) {
+            // always charge: with blasts disabled the cap becomes a permanent meltdown instead
+            if (radioCharge(id, x, y, z)) return RX_TRUE;
+            if (id == Voxels.URANIUM && near(x, y, z, Voxels.WATER_ELEMENT) && r.nextInt(40) == 0) {
+                int d = randomNeighbour(x, y, z, Voxels.WATER_ELEMENT);
+                if (d >= 0) put(x + DX[d], y + DY[d], z + DZ[d], Voxels.STEAM, 160.0F);
+                compatDrop("uranium_dust", 0.35F);
+                compatDrop("yellow_cake", 0.12F);
+            }
+            if (id == Voxels.PLUTONIUM) {
+                int d = randomNeighbour(x, y, z, Voxels.WATER_ELEMENT);
+                if (d >= 0 && r.nextInt(8) == 0) {
+                    put(x + DX[d], y + DY[d], z + DZ[d], Voxels.STEAM, 160.0F);
+                }
+            }
+            return RX_FALSE;
+        }
+
+        return RX_NONE;
+    }
+
+    /**
+     * Extracted reaction family 2, verbatim from reactInner, so the parent method stays under
+     * HotSpot's 8000-byte huge-method limit and can be JIT-compiled. Returns RX_TRUE/RX_FALSE
+     * where the original returned true/false, RX_NONE to continue down the chain unchanged.
+     */
+    private int reactFamily2(int id, int x, int y, int z, int at, long pre, boolean burn) {
+        if (id == Voxels.SMOKE) {
+            // Smoke's own little chemistry set: scrubbing, neutralising, cooling and ash fallout.
+            int water = randomNeighbour(x, y, z, Voxels.WATER_ELEMENT);
+            if (water >= 0 && r.nextInt(20) == 0) {
+                morph(x, y, z, Voxels.FOG);          // wet soot becomes fog
+                return RX_TRUE;
+            }
+            int acid = randomNeighbour(x, y, z, Voxels.ACID);
+            if (acid >= 0 && r.nextInt(14) == 0) {
+                put(x, y, z, Voxels.CO2, 40.0F);     // alkaline ash neutralises acid
+                return RX_TRUE;
+            }
+            if (temp(x, y, z) < 0.0F && r.nextInt(30) == 0) {
+                morph(x, y, z, Voxels.FOG);          // cold haze
+                return RX_TRUE;
+            }
+            if (r.nextInt(60) == 0) { put(x, y, z, 0, AMBIENT); return RX_TRUE; }
+        }
+        if (id == Voxels.POISON_GAS) {
+            if ((count(x, y, z, Voxels.WATER_ELEMENT) > 0 && r.nextInt(8) == 0) || r.nextInt(200) == 0) {
+                put(x, y, z, 0, AMBIENT);
+                return RX_TRUE;
+            }
+            return RX_FALSE;
+        }
+
+    /* ---- life tab ----------------------------------------------------------------- */
+        if (id == Voxels.CLONE_STATIC) return (cloneVoxel(x, y, z)) ? RX_TRUE : RX_FALSE;
+        if (id == Voxels.SEED || id == Voxels.SEED_BIRCH || id == Voxels.SEED_SPRUCE) {
+            boolean dirt = near(x, y, z, Voxels.DIRT) || near(x, y, z, Voxels.MYCELIUM);
+            // Watered once = keeps growing: water charges stored moisture and each step spends it.
+            int seedAt = idxI(x, y, z);
+            int seedWet = self.wet[seedAt] & 0xFF;
+            if (near(x, y, z, Voxels.WATER_ELEMENT)) {
+                seedWet = Math.min(255, seedWet + 24);
+                self.wet[seedAt] = (byte) seedWet;
+            }
+            float growChance = PowderConfig.SEED_GROW_CHANCE.get().floatValue();
+            if (nearPlantAirBoost(x, y, z)) growChance = Math.min(1.0F, growChance * 3.0F);
+            if (dirt && seedWet > 0 && r.nextFloat() < growChance) {
+                if (id == Voxels.SEED_BIRCH) {
+                    growTreeStep(x, y, z, Voxels.TRUNK, Voxels.LEAF_BIRCH,
+                            PowderConfig.TREE_BIRCH_HEIGHT.get(), PowderConfig.TREE_BIRCH_RADIUS.get(),
+                            PowderConfig.TREE_CANOPY_LAYERS.get(), PowderConfig.TREE_CANOPY_ATTEMPTS.get());
+                } else if (id == Voxels.SEED_SPRUCE) {
+                    growTreeStep(x, y, z, Voxels.TRUNK, Voxels.LEAF_SPRUCE,
+                            PowderConfig.TREE_SPRUCE_HEIGHT.get(), PowderConfig.TREE_SPRUCE_RADIUS.get(),
+                            PowderConfig.TREE_CANOPY_LAYERS.get(), PowderConfig.TREE_CANOPY_ATTEMPTS.get());
+                } else {
+                    growTreeStep(x, y, z);
+                }
+                self.wet[seedAt] = (byte) Math.max(0, seedWet - 8);
+                return RX_TRUE;
+            }
+            if (burning(id, x, y, z)) { put(x, y, z, Voxels.FLAME, 500); return RX_TRUE; }
+        }
+        if (id == Voxels.ACORN) {
+            int acornAt = idxI(x, y, z);
+            int acornWet = self.wet[acornAt] & 0xFF;
+            if (near(x, y, z, Voxels.WATER_ELEMENT)) {
+                acornWet = Math.min(255, acornWet + 24);
+                self.wet[acornAt] = (byte) acornWet;
+            }
+            float growChance = PowderConfig.ACORN_GROW_CHANCE.get().floatValue();
+            if (nearPlantAirBoost(x, y, z)) growChance = Math.min(1.0F, growChance * 3.0F);
+            if ((near(x, y, z, Voxels.DIRT) || near(x, y, z, Voxels.MYCELIUM))
+                    && acornWet > 0
+                    && r.nextFloat() < growChance) {
+                put(x, y, z, Voxels.WOOD, AMBIENT);
+                growTreeStep(x, y, z, Voxels.WOOD, Voxels.LEAF,
+                        PowderConfig.TREE_TRUNK_HEIGHT.get(), PowderConfig.TREE_CANOPY_RADIUS.get(),
+                        PowderConfig.TREE_CANOPY_LAYERS.get(), PowderConfig.TREE_CANOPY_ATTEMPTS.get());
+                return RX_TRUE;
+            }
+        }
+        // A watered plant keeps climbing: each step spends stored moisture, so one splash is enough
+        // for a whole stalk instead of a single growth tick.
+        if (id == Voxels.PLANT) {
+            int plantAt = idxI(x, y, z);
+            int plantWet = self.wet[plantAt] & 0xFF;
+            if (near(x, y, z, Voxels.WATER_ELEMENT)) {
+                plantWet = Math.min(255, plantWet + 40);
+                self.wet[plantAt] = (byte) plantWet;
+            }
+            if (plantWet > 0 && r.nextInt(10) == 0) {
+                int up = get(x, y + 1, z);
+                if (up == 0) put(x, y + 1, z, Voxels.PLANT, AMBIENT);
+                else if (up == Voxels.PLANT && r.nextInt(5) == 0) put(x, y + 1, z, Voxels.WOOD, AMBIENT);
+                self.wet[plantAt] = (byte) Math.max(0, plantWet - 10);
+                busy = true;
+                return RX_TRUE;
+            }
+        }
+        if (id == Voxels.MYCELIUM) {
+            if (near(x, y, z, Voxels.DIRT)
+                    && r.nextFloat() < PowderConfig.MYCELIUM_SPREAD_CHANCE.get().floatValue()) {
+                int d = randomNeighbour(x, y, z, Voxels.DIRT);
+                if (d >= 0) put(x + DX[d], y + DY[d], z + DZ[d], Voxels.MYCELIUM, AMBIENT);
+            }
+            // Fruiting bodies need damp ground. Mycelium grows a small mushroom *voxel*; the item only
+            // ever comes from that mushroom dying, never straight out of the mycelium.
+            boolean damp = countNear(x, y, z, Voxels.WATER_ELEMENT, 2) > 0
+                    || countNear(x, y, z, Voxels.DISTILLED_WATER, 2) > 0;
+
+            if (damp && y + 1 < sn && get(x, y + 1, z) == 0
+                    && r.nextFloat() < Math.min(1.0F, PowderConfig.MUSHROOM_SPAWN_CHANCE.get().floatValue() * 3.0F)) {
+                put(x, y + 1, z, Voxels.MUSHROOM, AMBIENT);
+                busy = true;
+            }
+        }
+        if (id == Voxels.MUSHROOM) {
+            if (r.nextFloat() < PowderConfig.MUSHROOM_DIE_CHANCE.get().floatValue()) {
+                put(x, y, z, 0, AMBIENT);
+                // a picked mushroom, very rarely, on top of the usual recipe drop
+                dropVanilla(BlockPos.containing(self.voxelCenter(x, y, z)),
+                        new ItemStack(r.nextBoolean() ? Items.RED_MUSHROOM : Items.BROWN_MUSHROOM), 0.6F);
+                maybeRecipeDrop(x, y, z, Voxels.MUSHROOM, 0.12F);
+                return RX_TRUE;
+            }
+            growMushroomStep(x, y, z);
+            if (burning(id, x, y, z)) { put(x, y, z, Voxels.FLAME, 400); return RX_TRUE; }
+        }
+        if (Voxels.isWormSegment(id)) return (wormCreature(x, y, z, id)) ? RX_TRUE : RX_FALSE;
+        if (Voxels.isAntSegment(id)) return (antCreature(x, y, z, id)) ? RX_TRUE : RX_FALSE;
+        if (id == Voxels.BIRD) return (birdCreature(x, y, z)) ? RX_TRUE : RX_FALSE;
+        if (id == Voxels.FISH) return (fishCreature(x, y, z)) ? RX_TRUE : RX_FALSE;
+        if (id == Voxels.BLOOD) {
+            if (self.t[at] >= PowderConfig.BLOOD_CLOT_TEMP.get().floatValue()
+                    || near(x, y, z, Voxels.FLAME) || near(x, y, z, Voxels.LAVA_ELEMENT)) {
+                if (r.nextFloat() < PowderConfig.BLOOD_CLOT_CHANCE.get().floatValue()) {
+                    morph(x, y, z, Voxels.DIRT);
+                    return RX_TRUE;
+                }
+            }
+        }
+        if (id == Voxels.GOO_SLIME) {
+            int below = get(x, y - 1, z);
+            if (below == 0 && r.nextFloat() < PowderConfig.GOO_DRIP_CHANCE.get().floatValue()) {
+                swap(x, y, z, x, y - 1, z);
+                if (r.nextBoolean()) put(x, y, z, Voxels.GOO_SLIME, temp(x, y, z));
+                return RX_TRUE;
+            }
+        }
+        if (Voxels.isTreeWood(id)) {
+            if (burning(id, x, y, z)) { put(x, y, z, Voxels.FLAME, 450); return RX_TRUE; }
+        }
+        if (Voxels.isTreeLeaf(id)) {
+            if (burning(id, x, y, z)) { put(x, y, z, Voxels.FLAME, 450); return RX_TRUE; }
+            if (r.nextFloat() < PowderConfig.TREE_LEAF_DECAY_CHANCE.get().floatValue()) {
+                put(x, y, z, Voxels.DIRT, AMBIENT);
+                return RX_TRUE;
+            }
+        }
+        if (id == Voxels.SNOW) {
+            if (self.t[at] > 5 || near(x, y, z, Voxels.FLAME) || near(x, y, z, Voxels.LAVA_ELEMENT)) {
+                put(x, y, z, Voxels.WATER_ELEMENT, 10.0F);
+                return RX_TRUE;
+            }
+        }
+        if (id == Voxels.DIRT && near(x, y, z, Voxels.WATER_ELEMENT)
+                && r.nextFloat() < PowderConfig.DIRT_PLANT_CHANCE.get().floatValue()) {
+            if (y + 1 < sn && get(x, y + 1, z) == 0) put(x, y + 1, z, Voxels.PLANT, AMBIENT);
+        }
+
+        if (id == Voxels.VOID) {
+            setTemp(x, y, z, AMBIENT);
+            for (int d = 0; d < 6; d++) {
+                int t = get(x + DX[d], y + DY[d], z + DZ[d]);
+                if (t > 0 && t != Voxels.VOID) {
+                    put(x + DX[d], y + DY[d], z + DZ[d], 0, AMBIENT);
+                }
+            }
+            return RX_FALSE;
+        }
+
+        /* ---- expanded cross-reactions (Powder Toy / Sandboxels style) ---------------- */
+
+        // Water is non-destructive: it no longer spoils gunpowder into smoke.
+
+        // Oil + caustic, with the platinum/tin catalyst standing in for lye, renders soap.
+        if (id == Voxels.OIL) {
+            int d = randomNeighbour(x, y, z, Voxels.ACID);
+            if (d >= 0 && near(x, y, z, Voxels.PLATINUM)
+                    && r.nextFloat() < PowderConfig.PLATINUM_CATALYST_CHANCE.get().floatValue()) {
+                put(x, y, z, Voxels.SOAP, 30.0F);
+                put(x + DX[d], y + DY[d], z + DZ[d], Voxels.STEAM, 100.0F);
+                return RX_TRUE;
+            }
+            d = randomNeighbour(x, y, z, Voxels.LAVA_ELEMENT);
+            if (d >= 0 && r.nextInt(3) == 0) {
+                put(x, y, z, Voxels.FLAME, 900.0F);
+                return RX_TRUE;
+            }
+        }
+
+        // napalm resists water but still steams a little
+        if (id == Voxels.NAPALM) {
+            int d = randomNeighbour(x, y, z, Voxels.WATER_ELEMENT);
+            if (d >= 0 && r.nextInt(12) == 0) {
+                put(x + DX[d], y + DY[d], z + DZ[d], Voxels.STEAM, 130.0F);
+                return RX_TRUE;
+            }
+            d = randomNeighbour(x, y, z, Voxels.SAND_ELEMENT);
+            if (d >= 0 && r.nextInt(15) == 0) {
+                // sticky sand clump burns longer
+                put(x + DX[d], y + DY[d], z + DZ[d], Voxels.NAPALM, temp(x, y, z));
+                return RX_TRUE;
+            }
+        }
+
+        // gel + salt hardens; gel + acid thins to water
+        if (id == Voxels.GEL) {
+            int d = randomNeighbour(x, y, z, Voxels.SALT);
+            if (d >= 0 && r.nextInt(8) == 0) {
+                put(x, y, z, Voxels.STONE, 22.0F);
+                put(x + DX[d], y + DY[d], z + DZ[d], 0, AMBIENT);
+                return RX_TRUE;
+            }
+            d = randomNeighbour(x, y, z, Voxels.ACID);
+            if (d >= 0 && r.nextInt(6) == 0) {
+                put(x, y, z, Voxels.WATER_ELEMENT, 20.0F);
+                return RX_TRUE;
+            }
+            d = randomNeighbour(x, y, z, Voxels.FLAME);
+            if (d >= 0 && r.nextInt(10) == 0) {
+                put(x, y, z, Voxels.SMOKE, 100.0F);
+                return RX_TRUE;
+            }
+        }
+
+        // wax + water beads off; wax + acid softens to gel
+        if (id == Voxels.WAX) {
+            int d = randomNeighbour(x, y, z, Voxels.ACID);
+            if (d >= 0 && r.nextInt(9) == 0) {
+                put(x, y, z, Voxels.GEL, 25.0F);
+                return RX_TRUE;
+            }
+            d = randomNeighbour(x, y, z, Voxels.LAVA_ELEMENT);
+            if (d >= 0 && r.nextInt(4) == 0) {
+                put(x, y, z, Voxels.OIL, 80.0F);
+                return RX_TRUE;
+            }
+        }
+
+        // sand + acid etches; sand + oil ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¾ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¾ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¾ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¾ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¾ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ oily clump (no change id, just chance glass with thermite)
+        if (id == Voxels.SAND_ELEMENT) {
+            int d = randomNeighbour(x, y, z, Voxels.ACID);
+            if (d >= 0 && r.nextInt(14) == 0) {
+                put(x, y, z, 0, AMBIENT);
+                return RX_TRUE;
+            }
+            d = randomNeighbour(x, y, z, Voxels.THERMITE);
+            if (d >= 0 && (burn || near(x, y, z, Voxels.FLAME) || near(x, y, z, Voxels.LAVA_ELEMENT))
+                    && r.nextInt(6) == 0) {
+                put(x, y, z, Voxels.GLASS, 400.0F);
+                return RX_TRUE;
+            }
+        }
+
+        // thermite + ice/water still burns (classic)
+        return RX_NONE;
+    }
+
     private boolean reactInner(int id, int x, int y, int z) {
         long pre = rxSample ? System.nanoTime() : 0L;
         if (everydayReactions(id, x, y, z)) return true;
@@ -11382,419 +11818,12 @@ public final class VoxelSim {
         }
 
         /* ---- temperature / water interactions ----------------------------------------- */
-        if (id == Voxels.LAVA_ELEMENT) {
-            if (rxSample) { long now = System.nanoTime(); rxpNs[RXP_LAVA] += now - pre; rxpN[RXP_LAVA]++; }
-            long lvTp = rxSample ? System.nanoTime() : 0L;
-            // MC rule: lava poured *onto* water quenches into cobblestone (never the other way round)
-            if (get(x, y - 1, z) == Voxels.WATER_ELEMENT) {
-                morph(x, y, z, Voxels.STONE);
-                put(x, y - 1, z, Voxels.STEAM, 150.0F);
-                addPressure(x, y, z, 12.0F);
-                // cobblestone: rare, but common enough that you actually see it
-                quenchDrop(x, y, z);
-                addAirHeat(x, y, z, 60.0F);
-                return true;
-            }
-            int d = randomNeighbour(x, y, z, Voxels.WATER_ELEMENT);
-            if (rxSample) { long now = System.nanoTime(); lvNs[0] += now - lvTp; lvN[0]++; lvTp = now; }
-            if (d >= 0 && r.nextFloat() < Voxels.reactionChance(Voxels.LAVA_ELEMENT, Voxels.WATER_ELEMENT, 0.16F)) {
-                put(x + DX[d], y + DY[d], z + DZ[d], Voxels.STEAM, 120.0F);
-                morph(x, y, z, Voxels.STONE);
-                addPressure(x, y, z, 8.0F);
-                addAirHeat(x, y, z, 40.0F);
-                dropVanilla(self.getBlockPos(), new ItemStack(Items.STONE), 0.10F);
-                return true;
-            }
-            d = randomNeighbour(x, y, z, Voxels.SAND_ELEMENT);
-            if (rxSample) { long now = System.nanoTime(); lvNs[1] += now - lvTp; lvN[1]++; lvTp = now; }
-            if (d >= 0 && r.nextFloat() < Voxels.reactionChance(Voxels.LAVA_ELEMENT, Voxels.SAND_ELEMENT, 0.08F)) {
-                put(x + DX[d], y + DY[d], z + DZ[d], Voxels.GLASS, 900.0F);
-                dropVanilla(self.getBlockPos(), new ItemStack(Items.GLASS), 0.10F);
-                return false;
-            }
-            for (int i = 0; i < 6; i++) {
-                int t = get(x + DX[i], y + DY[i], z + DZ[i]);
-                if ((t == Voxels.OIL || t == Voxels.NAPALM || t == Voxels.WAX) && r.nextInt(8) == 0) {
-                    put(x + DX[i], y + DY[i], z + DZ[i], Voxels.FLAME);
-                }
-            }
-            if (rxSample) { long now = System.nanoTime(); lvNs[2] += now - lvTp; lvN[2]++; lvTp = now; }
-            worldReactions(id, x, y, z);
-            if (rxSample) { long now = System.nanoTime(); lvNs[3] += now - lvTp; lvN[3]++; lvTp = now; }
-            if (rxSample) { lvNs[4] += System.nanoTime() - lvTp; lvN[4]++; }
-            return false;
-        }
-        if (id == Voxels.SAND_ELEMENT) {
-            if (near(x, y, z, Voxels.LAVA_ELEMENT)
-                    && r.nextFloat() < Voxels.reactionChance(Voxels.SAND_ELEMENT, Voxels.LAVA_ELEMENT, 0.06F)) {
-                morph(x, y, z, Voxels.GLASS);
-                dropVanilla(self.getBlockPos(), new ItemStack(Items.GLASS), 0.10F);
-                return true;
-            }
-            return false;
-        }
-        if (id == Voxels.WATER_ELEMENT) {
-            if (rxSample) { long now = System.nanoTime(); rxpNs[RXP_WATER] += now - pre; rxpN[RXP_WATER]++; }
-            // MC rule: water flowing onto lava makes obsidian; the reverse (lava on water) is cobblestone
-            if (get(x, y - 1, z) == Voxels.LAVA_ELEMENT) {
-                put(x, y, z, Voxels.STEAM, 200.0F);
-                morph(x, y - 1, z, Voxels.STONE);
-                addPressure(x, y, z, 10.0F);
-                // cobblestone: rare, but common enough that you actually see it
-                quenchDrop(x, y, z);
-                return true;
-            }
-            // put out fire / boil
-            if (near(x, y, z, Voxels.FLAME) && r.nextInt(3) == 0) {
-                put(x, y, z, Voxels.STEAM, 120.0F);
-                int d = randomNeighbour(x, y, z, Voxels.FLAME);
-                if (d >= 0) put(x + DX[d], y + DY[d], z + DZ[d], Voxels.STEAM, 120.0F);
-                return true;
-            }
-            // water + lava handled on lava side; also cool adjacent lava slowly
-            int d = randomNeighbour(x, y, z, Voxels.LAVA_ELEMENT);
-            if (d >= 0 && r.nextInt(4) == 0) {
-                put(x, y, z, Voxels.STEAM, 200.0F);
-                put(x + DX[d], y + DY[d], z + DZ[d], Voxels.STONE, 400.0F);
-                return true;
-            }
-            return false;
-        }
-        if (id == Voxels.STEAM) {
-            // condense on ice / cold ceiling
-            int d = randomNeighbour(x, y, z, Voxels.ICE);
-            if (d >= 0 && r.nextInt(4) == 0) {
-                put(x, y, z, Voxels.WATER_ELEMENT, 20.0F);
-                return true;
-            }
-            // natural cool-down is phase(); an occasional drip only from genuinely cold steam
-            if (self.t[at] <= 60 && r.nextInt(600) == 0) {
-                put(x, y, z, Voxels.WATER_ELEMENT, 40.0F);
-                return true;
-            }
-            return false;
-        }
-        if (id == Voxels.FLAME) {
-            int d = randomNeighbour(x, y, z, Voxels.WATER_ELEMENT);
-            if (d >= 0 && r.nextInt(16) == 0) {
-                // Water extinguishes fire cleanly. Drowned powder must not turn into smoke.
-                put(x + DX[d], y + DY[d], z + DZ[d], Voxels.STEAM, 120.0F);
-                put(x, y, z, 0, AMBIENT);
-                return true;
-            }
-            // ignite flammables (PT fire spread), throttled by a per-tick fire budget
-            for (int i = 0; i < 6; i++) {
-                int nx = x + DX[i], ny = y + DY[i], nz = z + DZ[i];
-                int t = get(nx, ny, nz);
-                if ((t == Voxels.OIL || t == Voxels.NAPALM || t == Voxels.COAL_DUST
-                        || t == Voxels.GUNPOWDER || t == Voxels.WAX || t == Voxels.FUSE
-                        || t == Voxels.DIESEL || t == Voxels.SAWDUST || t == Voxels.LEAF
-                        || t == Voxels.VINE || t == Voxels.PLANT) && r.nextInt(5) == 0) {
-                    if (!allowIgnition()) break;
-                    put(nx, ny, nz, Voxels.FLAME, 700.0F);
-                    return true;
-                }
-            }
-            worldReactions(id, x, y, z);
-            // die into smoke (Powder Toy fire leaves SMKE)
-            if (r.nextInt(12) == 0) {
-                put(x, y, z, r.nextInt(3) == 0 ? 0 : Voxels.SMOKE, 100.0F);
-                return true;
-            }
-            return false;
-        }
-        if (id == Voxels.MERCURY) {
-            // sink through lighter liquids (extra push beyond fall())
-            int below = get(x, y - 1, z);
-            if (below == Voxels.WATER_ELEMENT || below == Voxels.OIL || below == Voxels.ACID || below == Voxels.GEL) {
-                swap(x, y, z, x, y - 1, z);
-                return true;
-            }
-            if (r.nextInt(400) == 0) {
-                compatDrop("gold_dust", 0.15F);
-                compatDrop("osmium", 0.05F);
-            }
-            worldReactions(id, x, y, z);
-            return false;
-        }
-        if (Voxels.radioactive(id)) {
-            // always charge: with blasts disabled the cap becomes a permanent meltdown instead
-            if (radioCharge(id, x, y, z)) return true;
-            if (id == Voxels.URANIUM && near(x, y, z, Voxels.WATER_ELEMENT) && r.nextInt(40) == 0) {
-                int d = randomNeighbour(x, y, z, Voxels.WATER_ELEMENT);
-                if (d >= 0) put(x + DX[d], y + DY[d], z + DZ[d], Voxels.STEAM, 160.0F);
-                compatDrop("uranium_dust", 0.35F);
-                compatDrop("yellow_cake", 0.12F);
-            }
-            if (id == Voxels.PLUTONIUM) {
-                int d = randomNeighbour(x, y, z, Voxels.WATER_ELEMENT);
-                if (d >= 0 && r.nextInt(8) == 0) {
-                    put(x + DX[d], y + DY[d], z + DZ[d], Voxels.STEAM, 160.0F);
-                }
-            }
-            return false;
-        }
-
-        if (id == Voxels.SMOKE) {
-            // Smoke's own little chemistry set: scrubbing, neutralising, cooling and ash fallout.
-            int water = randomNeighbour(x, y, z, Voxels.WATER_ELEMENT);
-            if (water >= 0 && r.nextInt(20) == 0) {
-                morph(x, y, z, Voxels.FOG);          // wet soot becomes fog
-                return true;
-            }
-            int acid = randomNeighbour(x, y, z, Voxels.ACID);
-            if (acid >= 0 && r.nextInt(14) == 0) {
-                put(x, y, z, Voxels.CO2, 40.0F);     // alkaline ash neutralises acid
-                return true;
-            }
-            if (temp(x, y, z) < 0.0F && r.nextInt(30) == 0) {
-                morph(x, y, z, Voxels.FOG);          // cold haze
-                return true;
-            }
-            if (r.nextInt(60) == 0) { put(x, y, z, 0, AMBIENT); return true; }
-        }
-        if (id == Voxels.POISON_GAS) {
-            if ((count(x, y, z, Voxels.WATER_ELEMENT) > 0 && r.nextInt(8) == 0) || r.nextInt(200) == 0) {
-                put(x, y, z, 0, AMBIENT);
-                return true;
-            }
-            return false;
-        }
-
-    /* ---- life tab ----------------------------------------------------------------- */
-        if (id == Voxels.CLONE_STATIC) return cloneVoxel(x, y, z);
-        if (id == Voxels.SEED || id == Voxels.SEED_BIRCH || id == Voxels.SEED_SPRUCE) {
-            boolean dirt = near(x, y, z, Voxels.DIRT) || near(x, y, z, Voxels.MYCELIUM);
-            // Watered once = keeps growing: water charges stored moisture and each step spends it.
-            int seedAt = idxI(x, y, z);
-            int seedWet = self.wet[seedAt] & 0xFF;
-            if (near(x, y, z, Voxels.WATER_ELEMENT)) {
-                seedWet = Math.min(255, seedWet + 24);
-                self.wet[seedAt] = (byte) seedWet;
-            }
-            float growChance = PowderConfig.SEED_GROW_CHANCE.get().floatValue();
-            if (nearPlantAirBoost(x, y, z)) growChance = Math.min(1.0F, growChance * 3.0F);
-            if (dirt && seedWet > 0 && r.nextFloat() < growChance) {
-                if (id == Voxels.SEED_BIRCH) {
-                    growTreeStep(x, y, z, Voxels.TRUNK, Voxels.LEAF_BIRCH,
-                            PowderConfig.TREE_BIRCH_HEIGHT.get(), PowderConfig.TREE_BIRCH_RADIUS.get(),
-                            PowderConfig.TREE_CANOPY_LAYERS.get(), PowderConfig.TREE_CANOPY_ATTEMPTS.get());
-                } else if (id == Voxels.SEED_SPRUCE) {
-                    growTreeStep(x, y, z, Voxels.TRUNK, Voxels.LEAF_SPRUCE,
-                            PowderConfig.TREE_SPRUCE_HEIGHT.get(), PowderConfig.TREE_SPRUCE_RADIUS.get(),
-                            PowderConfig.TREE_CANOPY_LAYERS.get(), PowderConfig.TREE_CANOPY_ATTEMPTS.get());
-                } else {
-                    growTreeStep(x, y, z);
-                }
-                self.wet[seedAt] = (byte) Math.max(0, seedWet - 8);
-                return true;
-            }
-            if (burning(id, x, y, z)) { put(x, y, z, Voxels.FLAME, 500); return true; }
-        }
-        if (id == Voxels.ACORN) {
-            int acornAt = idxI(x, y, z);
-            int acornWet = self.wet[acornAt] & 0xFF;
-            if (near(x, y, z, Voxels.WATER_ELEMENT)) {
-                acornWet = Math.min(255, acornWet + 24);
-                self.wet[acornAt] = (byte) acornWet;
-            }
-            float growChance = PowderConfig.ACORN_GROW_CHANCE.get().floatValue();
-            if (nearPlantAirBoost(x, y, z)) growChance = Math.min(1.0F, growChance * 3.0F);
-            if ((near(x, y, z, Voxels.DIRT) || near(x, y, z, Voxels.MYCELIUM))
-                    && acornWet > 0
-                    && r.nextFloat() < growChance) {
-                put(x, y, z, Voxels.WOOD, AMBIENT);
-                growTreeStep(x, y, z, Voxels.WOOD, Voxels.LEAF,
-                        PowderConfig.TREE_TRUNK_HEIGHT.get(), PowderConfig.TREE_CANOPY_RADIUS.get(),
-                        PowderConfig.TREE_CANOPY_LAYERS.get(), PowderConfig.TREE_CANOPY_ATTEMPTS.get());
-                return true;
-            }
-        }
-        // A watered plant keeps climbing: each step spends stored moisture, so one splash is enough
-        // for a whole stalk instead of a single growth tick.
-        if (id == Voxels.PLANT) {
-            int plantAt = idxI(x, y, z);
-            int plantWet = self.wet[plantAt] & 0xFF;
-            if (near(x, y, z, Voxels.WATER_ELEMENT)) {
-                plantWet = Math.min(255, plantWet + 40);
-                self.wet[plantAt] = (byte) plantWet;
-            }
-            if (plantWet > 0 && r.nextInt(10) == 0) {
-                int up = get(x, y + 1, z);
-                if (up == 0) put(x, y + 1, z, Voxels.PLANT, AMBIENT);
-                else if (up == Voxels.PLANT && r.nextInt(5) == 0) put(x, y + 1, z, Voxels.WOOD, AMBIENT);
-                self.wet[plantAt] = (byte) Math.max(0, plantWet - 10);
-                busy = true;
-                return true;
-            }
-        }
-        if (id == Voxels.MYCELIUM) {
-            if (near(x, y, z, Voxels.DIRT)
-                    && r.nextFloat() < PowderConfig.MYCELIUM_SPREAD_CHANCE.get().floatValue()) {
-                int d = randomNeighbour(x, y, z, Voxels.DIRT);
-                if (d >= 0) put(x + DX[d], y + DY[d], z + DZ[d], Voxels.MYCELIUM, AMBIENT);
-            }
-            // Fruiting bodies need damp ground. Mycelium grows a small mushroom *voxel*; the item only
-            // ever comes from that mushroom dying, never straight out of the mycelium.
-            boolean damp = countNear(x, y, z, Voxels.WATER_ELEMENT, 2) > 0
-                    || countNear(x, y, z, Voxels.DISTILLED_WATER, 2) > 0;
-
-            if (damp && y + 1 < sn && get(x, y + 1, z) == 0
-                    && r.nextFloat() < Math.min(1.0F, PowderConfig.MUSHROOM_SPAWN_CHANCE.get().floatValue() * 3.0F)) {
-                put(x, y + 1, z, Voxels.MUSHROOM, AMBIENT);
-                busy = true;
-            }
-        }
-        if (id == Voxels.MUSHROOM) {
-            if (r.nextFloat() < PowderConfig.MUSHROOM_DIE_CHANCE.get().floatValue()) {
-                put(x, y, z, 0, AMBIENT);
-                // a picked mushroom, very rarely, on top of the usual recipe drop
-                dropVanilla(BlockPos.containing(self.voxelCenter(x, y, z)),
-                        new ItemStack(r.nextBoolean() ? Items.RED_MUSHROOM : Items.BROWN_MUSHROOM), 0.6F);
-                maybeRecipeDrop(x, y, z, Voxels.MUSHROOM, 0.12F);
-                return true;
-            }
-            growMushroomStep(x, y, z);
-            if (burning(id, x, y, z)) { put(x, y, z, Voxels.FLAME, 400); return true; }
-        }
-        if (Voxels.isWormSegment(id)) return wormCreature(x, y, z, id);
-        if (Voxels.isAntSegment(id)) return antCreature(x, y, z, id);
-        if (id == Voxels.BIRD) return birdCreature(x, y, z);
-        if (id == Voxels.FISH) return fishCreature(x, y, z);
-        if (id == Voxels.BLOOD) {
-            if (self.t[at] >= PowderConfig.BLOOD_CLOT_TEMP.get().floatValue()
-                    || near(x, y, z, Voxels.FLAME) || near(x, y, z, Voxels.LAVA_ELEMENT)) {
-                if (r.nextFloat() < PowderConfig.BLOOD_CLOT_CHANCE.get().floatValue()) {
-                    morph(x, y, z, Voxels.DIRT);
-                    return true;
-                }
-            }
-        }
-        if (id == Voxels.GOO_SLIME) {
-            int below = get(x, y - 1, z);
-            if (below == 0 && r.nextFloat() < PowderConfig.GOO_DRIP_CHANCE.get().floatValue()) {
-                swap(x, y, z, x, y - 1, z);
-                if (r.nextBoolean()) put(x, y, z, Voxels.GOO_SLIME, temp(x, y, z));
-                return true;
-            }
-        }
-        if (Voxels.isTreeWood(id)) {
-            if (burning(id, x, y, z)) { put(x, y, z, Voxels.FLAME, 450); return true; }
-        }
-        if (Voxels.isTreeLeaf(id)) {
-            if (burning(id, x, y, z)) { put(x, y, z, Voxels.FLAME, 450); return true; }
-            if (r.nextFloat() < PowderConfig.TREE_LEAF_DECAY_CHANCE.get().floatValue()) {
-                put(x, y, z, Voxels.DIRT, AMBIENT);
-                return true;
-            }
-        }
-        if (id == Voxels.SNOW) {
-            if (self.t[at] > 5 || near(x, y, z, Voxels.FLAME) || near(x, y, z, Voxels.LAVA_ELEMENT)) {
-                put(x, y, z, Voxels.WATER_ELEMENT, 10.0F);
-                return true;
-            }
-        }
-        if (id == Voxels.DIRT && near(x, y, z, Voxels.WATER_ELEMENT)
-                && r.nextFloat() < PowderConfig.DIRT_PLANT_CHANCE.get().floatValue()) {
-            if (y + 1 < sn && get(x, y + 1, z) == 0) put(x, y + 1, z, Voxels.PLANT, AMBIENT);
-        }
-
-        if (id == Voxels.VOID) {
-            setTemp(x, y, z, AMBIENT);
-            for (int d = 0; d < 6; d++) {
-                int t = get(x + DX[d], y + DY[d], z + DZ[d]);
-                if (t > 0 && t != Voxels.VOID) {
-                    put(x + DX[d], y + DY[d], z + DZ[d], 0, AMBIENT);
-                }
-            }
-            return false;
-        }
-
-        /* ---- expanded cross-reactions (Powder Toy / Sandboxels style) ---------------- */
-
-        // Water is non-destructive: it no longer spoils gunpowder into smoke.
-
-        // Oil + caustic, with the platinum/tin catalyst standing in for lye, renders soap.
-        if (id == Voxels.OIL) {
-            int d = randomNeighbour(x, y, z, Voxels.ACID);
-            if (d >= 0 && near(x, y, z, Voxels.PLATINUM)
-                    && r.nextFloat() < PowderConfig.PLATINUM_CATALYST_CHANCE.get().floatValue()) {
-                put(x, y, z, Voxels.SOAP, 30.0F);
-                put(x + DX[d], y + DY[d], z + DZ[d], Voxels.STEAM, 100.0F);
-                return true;
-            }
-            d = randomNeighbour(x, y, z, Voxels.LAVA_ELEMENT);
-            if (d >= 0 && r.nextInt(3) == 0) {
-                put(x, y, z, Voxels.FLAME, 900.0F);
-                return true;
-            }
-        }
-
-        // napalm resists water but still steams a little
-        if (id == Voxels.NAPALM) {
-            int d = randomNeighbour(x, y, z, Voxels.WATER_ELEMENT);
-            if (d >= 0 && r.nextInt(12) == 0) {
-                put(x + DX[d], y + DY[d], z + DZ[d], Voxels.STEAM, 130.0F);
-                return true;
-            }
-            d = randomNeighbour(x, y, z, Voxels.SAND_ELEMENT);
-            if (d >= 0 && r.nextInt(15) == 0) {
-                // sticky sand clump burns longer
-                put(x + DX[d], y + DY[d], z + DZ[d], Voxels.NAPALM, temp(x, y, z));
-                return true;
-            }
-        }
-
-        // gel + salt hardens; gel + acid thins to water
-        if (id == Voxels.GEL) {
-            int d = randomNeighbour(x, y, z, Voxels.SALT);
-            if (d >= 0 && r.nextInt(8) == 0) {
-                put(x, y, z, Voxels.STONE, 22.0F);
-                put(x + DX[d], y + DY[d], z + DZ[d], 0, AMBIENT);
-                return true;
-            }
-            d = randomNeighbour(x, y, z, Voxels.ACID);
-            if (d >= 0 && r.nextInt(6) == 0) {
-                put(x, y, z, Voxels.WATER_ELEMENT, 20.0F);
-                return true;
-            }
-            d = randomNeighbour(x, y, z, Voxels.FLAME);
-            if (d >= 0 && r.nextInt(10) == 0) {
-                put(x, y, z, Voxels.SMOKE, 100.0F);
-                return true;
-            }
-        }
-
-        // wax + water beads off; wax + acid softens to gel
-        if (id == Voxels.WAX) {
-            int d = randomNeighbour(x, y, z, Voxels.ACID);
-            if (d >= 0 && r.nextInt(9) == 0) {
-                put(x, y, z, Voxels.GEL, 25.0F);
-                return true;
-            }
-            d = randomNeighbour(x, y, z, Voxels.LAVA_ELEMENT);
-            if (d >= 0 && r.nextInt(4) == 0) {
-                put(x, y, z, Voxels.OIL, 80.0F);
-                return true;
-            }
-        }
-
-        // sand + acid etches; sand + oil ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¾ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¾ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¾ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¾ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¾ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ oily clump (no change id, just chance glass with thermite)
-        if (id == Voxels.SAND_ELEMENT) {
-            int d = randomNeighbour(x, y, z, Voxels.ACID);
-            if (d >= 0 && r.nextInt(14) == 0) {
-                put(x, y, z, 0, AMBIENT);
-                return true;
-            }
-            d = randomNeighbour(x, y, z, Voxels.THERMITE);
-            if (d >= 0 && (burn || near(x, y, z, Voxels.FLAME) || near(x, y, z, Voxels.LAVA_ELEMENT))
-                    && r.nextInt(6) == 0) {
-                put(x, y, z, Voxels.GLASS, 400.0F);
-                return true;
-            }
-        }
-
-        // thermite + ice/water still burns (classic)
+        int major = reactMajor(id, x, y, z, at, pre);
+        if (major == RX_TRUE) return true;
+        if (major == RX_FALSE) return false;
+        int fam2 = reactFamily2(id, x, y, z, at, pre, burn);
+        if (fam2 == RX_TRUE) return true;
+        if (fam2 == RX_FALSE) return false;
         if (id == Voxels.THERMITE && burn) {
             int d = randomNeighbour(x, y, z, Voxels.ICE);
             if (d >= 0) {
