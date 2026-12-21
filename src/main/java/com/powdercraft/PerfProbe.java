@@ -171,6 +171,18 @@ public final class PerfProbe {
                         .append('=').append(com.powdercraft.block.VoxelSim.predCategoryHits(i));
             }
         }
+        // Reaction-chain sample: per-element cost with attempt/success counts.
+        sb.append(" | react: sampled=").append(com.powdercraft.block.VoxelSim.rxSamples())
+                .append(" inner=").append(com.powdercraft.block.VoxelSim.rxInnerAvgNs()).append("ns")
+                .append(" begin=").append(com.powdercraft.block.VoxelSim.rxBeginAvgNs()).append("ns");
+        for (int id : com.powdercraft.block.VoxelSim.rxTopIds(5)) {
+            if (id < 0) continue;
+            sb.append(" id").append(id).append('=')
+                    .append(com.powdercraft.block.VoxelSim.rxAttemptsOf(id)).append('/')
+                    .append(com.powdercraft.block.VoxelSim.rxSuccessOf(id)).append('/')
+                    .append(com.powdercraft.block.VoxelSim.rxNsOf(id) / 1000L).append("us");
+        }
+        com.powdercraft.block.VoxelSim.resetRx();
         com.powdercraft.block.VoxelSim.resetSl();
         org.slf4j.LoggerFactory.getLogger("powdercraft").info(sb.toString());
         // Server tick cost next to the subsystem split so the overlay and the log agree.

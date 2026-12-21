@@ -351,6 +351,53 @@ public final class VoxelSim {
     private static final long[] predCatHits = new long[PC_CATEGORIES];
     private static long predExamined, predSampled, predCandidateHits, predNsTotal;
 
+    // ---- Reaction-chain sample (instrumentation only; shared RNG order untouched) ----
+    private static final int RX_MASK = 511; // 1 in 512 react() calls is timed
+    private static int rxCounter;
+    private static boolean rxSample;
+    private static long rxInnerNs, rxBeginNs;
+    private static int rxSamples;
+    private static final int[] rxAttempts = new int[Voxels.count()];
+    private static final int[] rxSuccess = new int[Voxels.count()];
+    private static final long[] rxNsPerId = new long[Voxels.count()];
+    private static final int[] rxSamplesPerId = new int[Voxels.count()];
+
+    public static int rxSamples() { return rxSamples; }
+    public static long rxInnerAvgNs() { return rxSamples == 0 ? 0L : rxInnerNs / rxSamples; }
+    public static long rxBeginAvgNs() { return rxSamples == 0 ? 0L : rxBeginNs / rxSamples; }
+    public static int rxAttemptsOf(int id) { return id >= 0 && id < rxAttempts.length ? rxAttempts[id] : 0; }
+    public static int rxSuccessOf(int id) { return id >= 0 && id < rxSuccess.length ? rxSuccess[id] : 0; }
+    public static long rxNsOf(int id) { return id >= 0 && id < rxNsPerId.length ? rxNsPerId[id] : 0L; }
+
+    /** Up to k element ids with the most sampled reaction time, heaviest first. */
+    public static int[] rxTopIds(int k) {
+        int n = 0;
+        for (int id = 0; id < rxNsPerId.length; id++) if (rxNsPerId[id] > 0L) n++;
+        int[] ids = new int[Math.min(k, n)];
+        for (int s = 0; s < ids.length; s++) {
+            int best = -1;
+            long bestNs = -1L;
+            for (int id = 0; id < rxNsPerId.length; id++) {
+                if (rxNsPerId[id] <= bestNs) continue;
+                boolean used = false;
+                for (int q = 0; q < s && !used; q++) used = ids[q] == id;
+                if (!used) { best = id; bestNs = rxNsPerId[id]; }
+            }
+            ids[s] = best;
+        }
+        return ids;
+    }
+
+    public static void resetRx() {
+        rxInnerNs = 0L;
+        rxBeginNs = 0L;
+        rxSamples = 0;
+        java.util.Arrays.fill(rxAttempts, 0);
+        java.util.Arrays.fill(rxSuccess, 0);
+        java.util.Arrays.fill(rxNsPerId, 0L);
+        java.util.Arrays.fill(rxSamplesPerId, 0);
+    }
+
     public static long predExamined() { return predExamined; }
     public static long predSampled() { return predSampled; }
     public static long predCandidateHits() { return predCandidateHits; }
@@ -644,11 +691,13 @@ public final class VoxelSim {
 
     /** Sample the six neighbours once; every near()/count()/hot() in this reaction reuses them. */
     private void beginReaction(int x, int y, int z) {
+        long t0 = rxSample ? System.nanoTime() : 0L;
         curX = x; curY = y; curZ = z;
         for (int d = 0; d < 6; d++) {
             reactionNeighbours[d] = get(x + DX[d], y + DY[d], z + DZ[d]);
         }
         reactionNeighboursReady = true;
+        if (rxSample) rxBeginNs += System.nanoTime() - t0;
     }
 
     private void endReaction() {
@@ -9548,6 +9597,7 @@ public final class VoxelSim {
         // reactInner again re-rolls its internal random gates). Tron exempt: its lane-driving
         // must stay deterministic per step.
         int calls = 1;
+        rxAttempts[id]++;
         if (id != Voxels.TRON) {
             float m = arrheniusMult(temp(x, y, z));
             if (m < 1.0F) {
@@ -9560,11 +9610,25 @@ public final class VoxelSim {
             }
         }
         for (int i = 0; i < calls; i++) {
-            beginReaction(x, y, z);
+            boolean sampled = (++rxCounter & RX_MASK) == 0;
+            long t0 = sampled ? System.nanoTime() : 0L;
+            if (sampled) rxSample = true;
             try {
-                if (reactInner(id, x, y, z)) return true;
+                beginReaction(x, y, z);
+                try {
+                    if (reactInner(id, x, y, z)) { rxSuccess[id]++; return true; }
+                } finally {
+                    endReaction();
+                }
             } finally {
-                endReaction();
+                if (sampled) {
+                    long dt = System.nanoTime() - t0;
+                    rxInnerNs += dt;
+                    rxNsPerId[id] += dt;
+                    rxSamplesPerId[id]++;
+                    rxSamples++;
+                    rxSample = false;
+                }
             }
         }
         return false;
