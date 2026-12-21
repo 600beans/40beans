@@ -2,9 +2,7 @@
 
 A falling-sand sandbox inside Minecraft, built around a 16×16×16 voxel simulation in every block.
 Powders pile up, liquids flow, gases rise, temperatures conduct, and elements react with each other
-*and* with the real world. This version leans much harder into The Powder Toy: every element has a
-unique weight and reactivity, particles slowly dissipate, energy particles are tiny, and supported
-reactions can condense into their crafting item.
+*and* with the real world. 
 
 ## Build / run
 
