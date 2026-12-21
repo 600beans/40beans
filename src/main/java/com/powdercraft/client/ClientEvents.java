@@ -225,26 +225,27 @@ public final class ClientEvents {
                 + "/" + com.powdercraft.client.VoxelRenderer.frameDynSlots
                 + "  quads S/D " + com.powdercraft.client.VoxelRenderer.frameStaticQuads
                 + "/" + com.powdercraft.client.VoxelRenderer.frameDynQuads, x, y, green); y += line;
-        int pn = com.powdercraft.client.VoxelRenderer.profSamples;
-        if (pn > 0) {
-            g.drawString(mc.font, String.format(java.util.Locale.ROOT,
-                    "sample ns/vox: prep %d color %d cond %d geom %d cull %d submit %d (n=%d)",
-                    com.powdercraft.client.VoxelRenderer.profPrepNs / pn,
-                    com.powdercraft.client.VoxelRenderer.profColorNs / pn,
-                    com.powdercraft.client.VoxelRenderer.profCondNs / pn,
-                    com.powdercraft.client.VoxelRenderer.profGeomNs / pn,
-                    com.powdercraft.client.VoxelRenderer.profCullNs / pn,
-                    com.powdercraft.client.VoxelRenderer.profSubmitNs / pn, pn), x, y, green);
-            y += line;
-            g.drawString(mc.font, String.format(java.util.Locale.ROOT,
-                    "sample ms: prep %.2f color %.2f cond %.2f geom %.2f cull %.2f submit %.2f",
-                    com.powdercraft.client.VoxelRenderer.profPrepNs / 1.0E6,
-                    com.powdercraft.client.VoxelRenderer.profColorNs / 1.0E6,
-                    com.powdercraft.client.VoxelRenderer.profCondNs / 1.0E6,
-                    com.powdercraft.client.VoxelRenderer.profGeomNs / 1.0E6,
-                    com.powdercraft.client.VoxelRenderer.profCullNs / 1.0E6,
-                    com.powdercraft.client.VoxelRenderer.profSubmitNs / 1.0E6), x, y, green);
-            y += line;
+        int sel = com.powdercraft.client.VoxelRenderer.profSelected;
+        if (sel > 0) {
+            StringBuilder pp = new StringBuilder("sample sel " + sel + " paths");
+            for (int k = 0; k < com.powdercraft.client.VoxelRenderer.PP_COUNT; k++) {
+                pp.append(' ').append(com.powdercraft.client.VoxelRenderer.profPathName(k))
+                        .append('=').append(com.powdercraft.client.VoxelRenderer.profPathN[k]);
+            }
+            g.drawString(mc.font, pp.toString(), x, y, green); y += line;
+            StringBuilder pc = new StringBuilder("ns/vox (n):");
+            long sampledNs = 0L;
+            for (int k = 0; k < com.powdercraft.client.VoxelRenderer.PC_COUNT; k++) {
+                int n = com.powdercraft.client.VoxelRenderer.profCatN[k];
+                if (n == 0) continue;
+                long ns = com.powdercraft.client.VoxelRenderer.profCatNs[k];
+                sampledNs += ns;
+                pc.append(' ').append(com.powdercraft.client.VoxelRenderer.profCatName(k))
+                        .append('=').append(ns / n).append('(').append(n).append(')');
+            }
+            pc.append(String.format(java.util.Locale.ROOT, "  sum %.2f ms  emit %.2f ms",
+                    sampledNs / 1.0E6, com.powdercraft.client.VoxelRenderer.frameEmitNs / 1.0E6));
+            g.drawString(mc.font, pc.toString(), x, y, green); y += line;
         }
         g.drawString(mc.font, "quads billboard " + com.powdercraft.client.VoxelRenderer.frameQuadsBillboard
                 + " creature " + com.powdercraft.client.VoxelRenderer.frameQuadsCreature
