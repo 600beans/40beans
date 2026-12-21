@@ -24,3 +24,7 @@ startup TPS slider resolves to exactly delay 3 instead of overwriting S1.
 | blockSyncIntervalTicks (toml) / syncInterval (prefs) | 1 | unchanged | 1 |
 | simTickBudgetMs (toml) | 25 | unchanged | 25 |
 | simMaxDeferTicks (toml) | 3 | unchanged | 3 |
+
+Post-S1 adjustment after a feel test: `speedScale` raised 50 -> 100 (both files). With S1's
+fallStepCap of 8 that gives the same effective fall distance as the earlier "perfect" set
+(cap 16 at 50%). Revert to 50 if the old crawl is wanted back.
