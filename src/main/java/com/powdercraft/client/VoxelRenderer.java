@@ -629,12 +629,11 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             }
             // Creature models recompute their centre from cell coords inside birdQuad; hand them the
             // same interpolation offset loose voxels get above so bodies glide instead of snapping.
-            // Only creatures read CREATURE_OFF - skip the per-voxel division for ordinary matter.
-            if (creature) {
-                CREATURE_OFF[0] = (float) (cx - (0.5D + (((vx + 0.5D) / (double) sn2) - 0.5D) * sx));
-                CREATURE_OFF[1] = (float) (cy - (0.5D + (((vy + 0.5D) / (double) sn2) - 0.5D) * sy));
-                CREATURE_OFF[2] = (float) (cz - (0.5D + (((vz + 0.5D) / (double) sn2) - 0.5D) * sz));
-            }
+            // NOTE: despite the name, birdQuad (the generic billboard path) also reads this - it is
+            // the per-voxel draw offset, so it must be computed for every voxel.
+            CREATURE_OFF[0] = (float) (cx - (0.5D + (((vx + 0.5D) / (double) sn2) - 0.5D) * sx));
+            CREATURE_OFF[1] = (float) (cy - (0.5D + (((vy + 0.5D) / (double) sn2) - 0.5D) * sy));
+            CREATURE_OFF[2] = (float) (cz - (0.5D + (((vz + 0.5D) / (double) sn2) - 0.5D) * sz));
             if (id == Voxels.BIRD) {
                 // Birds are composed from body/head/beak/tail/wing quads instead of one square.
                 bird(vc, m, vx, vy, vz, sn2, brx, bry, brz, bux, buy, buz,
