@@ -1031,10 +1031,10 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             float h = 0.012F;
             float rx = right.x * h, ry = right.y * h, rz = right.z * h;
             float ux = up.x * h, uy = up.y * h, uz = up.z * h;
-            vc.vertex(m, px - rx - ux, py - ry - uy, pz - rz - uz).color(r, g, b, 220).endVertex();
-            vc.vertex(m, px + rx - ux, py + ry - uy, pz + rz - uz).color(r, g, b, 220).endVertex();
-            vc.vertex(m, px + rx + ux, py + ry + uy, pz + rz + uz).color(r, g, b, 220).endVertex();
-            vc.vertex(m, px - rx + ux, py - ry + uy, pz - rz + uz).color(r, g, b, 220).endVertex();
+            emit(vc, m, px - rx - ux, py - ry - uy, pz - rz - uz).color(r, g, b, 220).endVertex();
+            emit(vc, m, px + rx - ux, py + ry - uy, pz + rz - uz).color(r, g, b, 220).endVertex();
+            emit(vc, m, px + rx + ux, py + ry + uy, pz + rz + uz).color(r, g, b, 220).endVertex();
+            emit(vc, m, px - rx + ux, py - ry + uy, pz - rz + uz).color(r, g, b, 220).endVertex();
         }
     }
 
@@ -1269,14 +1269,14 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         float nz = (float) ((x1 - x0) * (y3 - y0) - (y1 - y0) * (x3 - x0));
         float len = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
         if (len > 1.0E-6F) { nx /= len; ny /= len; nz /= len; } else { nx = 0; ny = 1; nz = 0; }
-        vc.vertex(m, (float) x0, (float) y0, (float) z0).color(r, g, b, a).normal(nx, ny, nz).endVertex();
-        vc.vertex(m, (float) x1, (float) y1, (float) z1).color(r, g, b, a).normal(nx, ny, nz).endVertex();
-        vc.vertex(m, (float) x2, (float) y2, (float) z2).color(r, g, b, a).normal(nx, ny, nz).endVertex();
-        vc.vertex(m, (float) x3, (float) y3, (float) z3).color(r, g, b, a).normal(nx, ny, nz).endVertex();
+        emit(vc, m, (float) x0, (float) y0, (float) z0).color(r, g, b, a).normal(nx, ny, nz).endVertex();
+        emit(vc, m, (float) x1, (float) y1, (float) z1).color(r, g, b, a).normal(nx, ny, nz).endVertex();
+        emit(vc, m, (float) x2, (float) y2, (float) z2).color(r, g, b, a).normal(nx, ny, nz).endVertex();
+        emit(vc, m, (float) x3, (float) y3, (float) z3).color(r, g, b, a).normal(nx, ny, nz).endVertex();
     }
 
     /**
-     * Faint wireframe on every 16Ãƒâ€šÃ‚Â³ simulation boundary. Spans the whole field (multi-block Tiny
+     * Faint wireframe on every 16ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â³ simulation boundary. Spans the whole field (multi-block Tiny
      * Worlds included) and is inset slightly so the lines do not z-fight with block faces.
      */
     private static void drawFieldGrid(MultiBufferSource buffers, PoseStack pose, VoxelBlockEntity be) {
@@ -1300,8 +1300,8 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                              double x0, double y0, double z0, double x1, double y1, double z1, int argb) {
         float nx = (float) (x1 - x0), ny = (float) (y1 - y0), nz = (float) (z1 - z0);
         int r = (argb >> 16) & 255, g = (argb >> 8) & 255, b = argb & 255, a = (argb >>> 24) & 255;
-        vc.vertex(m, (float) x0, (float) y0, (float) z0).color(r, g, b, a).normal(nx, ny, nz).endVertex();
-        vc.vertex(m, (float) x1, (float) y1, (float) z1).color(r, g, b, a).normal(nx, ny, nz).endVertex();
+        emit(vc, m, (float) x0, (float) y0, (float) z0).color(r, g, b, a).normal(nx, ny, nz).endVertex();
+        emit(vc, m, (float) x1, (float) y1, (float) z1).color(r, g, b, a).normal(nx, ny, nz).endVertex();
     }
 
     /**
@@ -1539,7 +1539,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         return cache;
     }
 
-    /** Scan the 16ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â³ grid once and remember only pixels that cannot be seen. */
+    /** Scan the 16ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â³ grid once and remember only pixels that cannot be seen. */
     /** One slab's slot segment for partial rebuilds (loose 16^3 fields only). */
     private static final class Slab {
         int[] visible;
@@ -1921,7 +1921,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             // the whole subset every rebuild (mesh throttle is 0 now) = crazy-fast flicker in
             // any field denser than the pixel cap.
             // Hysteresis: reuse the previous build's effective count while the live count stays
-            // within Ãƒâ€šÃ‚Â±5%, so the keep-threshold (and thus marginal-cell membership) is stable
+            // within ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â±5%, so the keep-threshold (and thus marginal-cell membership) is stable
             // across rebuilds under small churn instead of flipping a few dozen cells each time.
             if (prevSampleCount > 0 && Math.abs(n - prevSampleCount) <= prevSampleCount / 20) {
                 effectiveN = prevSampleCount;
@@ -2068,10 +2068,10 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
 
         quadNormal(rx, ry, rz, ux, uy, uz);
         float nx = QN[0], ny = QN[1], nz = QN[2];
-        vc.vertex(m, cx - rx - ux, cy - ry - uy, cz - rz - uz).color(r, g, b, a).normal(nx, ny, nz).endVertex();
-        vc.vertex(m, cx + rx - ux, cy + ry - uy, cz + rz - uz).color(r, g, b, a).normal(nx, ny, nz).endVertex();
-        vc.vertex(m, cx + rx + ux, cy + ry + uy, cz + rz + uz).color(r, g, b, a).normal(nx, ny, nz).endVertex();
-        vc.vertex(m, cx - rx + ux, cy - ry + uy, cz - rz + uz).color(r, g, b, a).normal(nx, ny, nz).endVertex();
+        emit(vc, m, cx - rx - ux, cy - ry - uy, cz - rz - uz).color(r, g, b, a).normal(nx, ny, nz).endVertex();
+        emit(vc, m, cx + rx - ux, cy + ry - uy, cz + rz - uz).color(r, g, b, a).normal(nx, ny, nz).endVertex();
+        emit(vc, m, cx + rx + ux, cy + ry + uy, cz + rz + uz).color(r, g, b, a).normal(nx, ny, nz).endVertex();
+        emit(vc, m, cx - rx + ux, cy - ry + uy, cz - rz + uz).color(r, g, b, a).normal(nx, ny, nz).endVertex();
     }
 
     /** Scratch for {@link #quadNormal} - render thread only, no per-quad allocation. */
@@ -2145,10 +2145,10 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         int rb = (int) (r * 0.80F), gb = (int) (g * 0.80F), bb = (int) (b * 0.80F);
         quadNormal(rx, ry, rz, ux, uy, uz);
         float nx = QN[0], ny = QN[1], nz = QN[2];
-        vc.vertex(m, cx - rx - ux, cy - ry - uy, cz - rz - uz).color(rb, gb, bb, a).normal(nx, ny, nz).endVertex();
-        vc.vertex(m, cx + rx - ux, cy + ry - uy, cz + rz - uz).color(rb, gb, bb, a).normal(nx, ny, nz).endVertex();
-        vc.vertex(m, cx + rx + ux, cy + ry + uy, cz + rz + uz).color(rt, gt, bt, a).normal(nx, ny, nz).endVertex();
-        vc.vertex(m, cx - rx + ux, cy - ry + uy, cz - rz + uz).color(rt, gt, bt, a).normal(nx, ny, nz).endVertex();
+        emit(vc, m, cx - rx - ux, cy - ry - uy, cz - rz - uz).color(rb, gb, bb, a).normal(nx, ny, nz).endVertex();
+        emit(vc, m, cx + rx - ux, cy + ry - uy, cz + rz - uz).color(rb, gb, bb, a).normal(nx, ny, nz).endVertex();
+        emit(vc, m, cx + rx + ux, cy + ry + uy, cz + rz + uz).color(rt, gt, bt, a).normal(nx, ny, nz).endVertex();
+        emit(vc, m, cx - rx + ux, cy - ry + uy, cz - rz + uz).color(rt, gt, bt, a).normal(nx, ny, nz).endVertex();
     }
 
     /** Fish assembled from body, tail, dorsal fin, side fin and an eye. */
@@ -2234,6 +2234,14 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         }
     }
 
+    /** vc.vertex(m, x, y, z) without vanilla's per-vertex {@code new Vector4f} allocation. */
+    private static VertexConsumer emit(VertexConsumer vc, Matrix4f m, float x, float y, float z) {
+        return vc.vertex(
+                m.m00() * x + m.m10() * y + m.m20() * z + m.m30(),
+                m.m01() * x + m.m11() * y + m.m21() * z + m.m31(),
+                m.m02() * x + m.m12() * y + m.m22() * z + m.m32());
+    }
+
     /** A fading ribbon behind a moving voxel, stretched along its velocity. */
     private static void trail(VertexConsumer vc, Matrix4f m, int x, int y, int z, int sn,
                               float brx, float bry, float brz, float bux, float buy, float buz,
@@ -2253,15 +2261,15 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         float rx = brx * w, ry = bry * w, rz = brz * w;
         quadNormal(rx, ry, rz, dx * len * wx, dy * len * wy, dz * len * wz);
         float nx = QN[0], ny = QN[1], nz = QN[2];
-        vc.vertex(m, cx - rx, cy - ry, cz - rz).color(r, g, b, a).normal(nx, ny, nz).endVertex();
-        vc.vertex(m, cx + rx, cy + ry, cz + rz).color(r, g, b, a).normal(nx, ny, nz).endVertex();
-        vc.vertex(m, ex + rx, ey + ry, ez + rz).color(r, g, b, 0).normal(nx, ny, nz).endVertex();
-        vc.vertex(m, ex - rx, ey - ry, ez - rz).color(r, g, b, 0).normal(nx, ny, nz).endVertex();
+        emit(vc, m, cx - rx, cy - ry, cz - rz).color(r, g, b, a).normal(nx, ny, nz).endVertex();
+        emit(vc, m, cx + rx, cy + ry, cz + rz).color(r, g, b, a).normal(nx, ny, nz).endVertex();
+        emit(vc, m, ex + rx, ey + ry, ez + rz).color(r, g, b, 0).normal(nx, ny, nz).endVertex();
+        emit(vc, m, ex - rx, ey - ry, ez - rz).color(r, g, b, 0).normal(nx, ny, nz).endVertex();
         // Reverse winding too: the quad is drawn with culling on, so one orientation is always visible.
-        vc.vertex(m, ex - rx, ey - ry, ez - rz).color(r, g, b, 0).normal(nx, ny, nz).endVertex();
-        vc.vertex(m, ex + rx, ey + ry, ez + rz).color(r, g, b, 0).normal(nx, ny, nz).endVertex();
-        vc.vertex(m, cx + rx, cy + ry, cz + rz).color(r, g, b, a).normal(nx, ny, nz).endVertex();
-        vc.vertex(m, cx - rx, cy - ry, cz - rz).color(r, g, b, a).normal(nx, ny, nz).endVertex();
+        emit(vc, m, ex - rx, ey - ry, ez - rz).color(r, g, b, 0).normal(nx, ny, nz).endVertex();
+        emit(vc, m, ex + rx, ey + ry, ez + rz).color(r, g, b, 0).normal(nx, ny, nz).endVertex();
+        emit(vc, m, cx + rx, cy + ry, cz + rz).color(r, g, b, a).normal(nx, ny, nz).endVertex();
+        emit(vc, m, cx - rx, cy - ry, cz - rz).color(r, g, b, a).normal(nx, ny, nz).endVertex();
     }
 
     /** One square billboard offset along the view axis (used by the 3D bloom orb). */
@@ -2278,10 +2286,10 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         float ux = bux * half, uy = buy * half, uz = buz * half;
         quadNormal(rx, ry, rz, ux, uy, uz);
         float nx = QN[0], ny = QN[1], nz = QN[2];
-        vc.vertex(m, cx - rx - ux, cy - ry - uy, cz - rz - uz).color(r, g, b, a).normal(nx, ny, nz).endVertex();
-        vc.vertex(m, cx + rx - ux, cy + ry - uy, cz + rz - uz).color(r, g, b, a).normal(nx, ny, nz).endVertex();
-        vc.vertex(m, cx + rx + ux, cy + ry + uy, cz + rz + uz).color(r, g, b, a).normal(nx, ny, nz).endVertex();
-        vc.vertex(m, cx - rx + ux, cy - ry + uy, cz - rz + uz).color(r, g, b, a).normal(nx, ny, nz).endVertex();
+        emit(vc, m, cx - rx - ux, cy - ry - uy, cz - rz - uz).color(r, g, b, a).normal(nx, ny, nz).endVertex();
+        emit(vc, m, cx + rx - ux, cy + ry - uy, cz + rz - uz).color(r, g, b, a).normal(nx, ny, nz).endVertex();
+        emit(vc, m, cx + rx + ux, cy + ry + uy, cz + rz + uz).color(r, g, b, a).normal(nx, ny, nz).endVertex();
+        emit(vc, m, cx - rx + ux, cy - ry + uy, cz - rz + uz).color(r, g, b, a).normal(nx, ny, nz).endVertex();
     }
 
     /**
@@ -2368,7 +2376,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
     }
 
     /**
-     * Quantized colour-input key for one slot: temperature in sync buckets (16°C),
+     * Quantized colour-input key for one slot: temperature in sync buckets (16Â°C),
      * pressure in 5-unit steps (matching VoxelColors' own quantization), life in
      * 8-unit age buckets, speed in 0.5 steps, plus the slot tint. OR-ed with 1 so the
      * zero-initialized array never reads as a hit. Identical inputs => identical
