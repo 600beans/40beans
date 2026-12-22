@@ -6166,8 +6166,8 @@ public final class VoxelSim {
                     if (y == 0 && get(x, -1, z) == id) continue; // lower field decides
                     int cap = Math.max(1, (int) (Voxels.fallSteps(id) * Voxels.speedScale()
                             * Voxels.verticalFall()) + 1);
-                    int run = groupRunBelow(id, x, y, z, cap);
                     int root = groupFind(i);
+                    int run = groupRunBelow(id, x, y, z, cap, root);
                     if (run < groupLimit[root]) groupLimit[root] = run;
                 }
             }
@@ -6264,7 +6264,7 @@ public final class VoxelSim {
      * empty cells in any field (crossing boundaries in verified empty space) plus same-material
      * cells, which vacate as the group moves. The first foreign occupied cell stops the run.
      */
-    private int groupRunBelow(int id, int x, int y, int z, int max) {
+    private int groupRunBelow(int id, int x, int y, int z, int max, int root) {
         int run = 0, yy = y - 1;
         while (run < max) {
             VoxelBlockEntity owner = self;
@@ -6277,7 +6277,17 @@ public final class VoxelSim {
             int i = owner.idx(Math.floorMod(x, sn), Math.floorMod(yy, sn), Math.floorMod(z, sn));
             if ((owner.occupancy[i >> 6] & (1L << (i & 63))) == 0L) { run++; yy--; continue; }
             int oid = owner.c[i];
-            if (oid == id) { run++; yy--; continue; } // same body: vacates as it moves
+            if (oid == id) {
+                // Same material counts as traversable only when it is guaranteed to move in
+                // the same transaction: same field, same connected component. A lower group
+                // (another field, or a detached segment) is support, never a shortcut - an
+                // upper group must not move through a lower one just because it is the same
+                // element.
+                if (owner != self || groupFind(i) != root) break;
+                run++;
+                yy--;
+                continue;
+            }
             if (Voxels.kind(oid) == Voxels.K.GAS) { run++; yy--; continue; } // falls through gas
             if (can(id, x, yy, z)) run++; // one displaceable swap, then drag decides
             break;
