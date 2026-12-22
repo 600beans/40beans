@@ -489,6 +489,25 @@ public abstract class VoxelBlockEntity extends BlockEntity {
         }
     }
 
+    /** Runtime simulation-eligibility counters (overlay diagnostics). */
+    public static int dynFieldsCreated, staggerWaitTicks, boundaryPauses;
+
+    /**
+     * A field created by voxel movement (not loaded from disk) inherits the source field's
+     * runtime eligibility instead of the 0-39 tick load stagger, so matter crossing a field
+     * boundary does not pause for up to two seconds. Never steps twice in one tick: the
+     * global cadence and per-pass move stamps still apply.
+     */
+    public void inheritRuntimeEligibility(VoxelBlockEntity source) {
+        if (getLevel() == null) return;
+        long gt = getLevel().getGameTime();
+        long from = source != null && source.firstStepTick >= 0L ? source.firstStepTick : gt;
+        firstStepTick = Math.max(from, gt); // never earlier than now
+        dynFieldsCreated++;
+        if (!active) boundaryPauses++;
+        wake();
+    }
+
     /** Ticks between simulation steps for this field. A field holding a GRAV well runs flat out. */
     protected int particleDelay() {
         return tuning().particleDelay;
@@ -640,8 +659,9 @@ public abstract class VoxelBlockEntity extends BlockEntity {
                 diagForcedNs / 1_000_000.0D, diagExtraNs / 1_000_000.0D,
                 deferredThisTick,
                 diagDeferMin == Integer.MAX_VALUE ? -1 : diagDeferMin, diagDeferMax);
-        line += String.format(java.util.Locale.ROOT, " sleeping=%d wakeUps=%d notify=%d move=%d/%d",
-                sleepingFieldCount, neighbourWakeUps, neighbourNotifications, moveDone, moveReq);
+        line += String.format(java.util.Locale.ROOT, " sleeping=%d wakeUps=%d notify=%d move=%d/%d dynFields=%d stagger=%d bPause=%d",
+                sleepingFieldCount, neighbourWakeUps, neighbourNotifications, moveDone, moveReq,
+                dynFieldsCreated, staggerWaitTicks, boundaryPauses);
         moveReq = 0;
         moveDone = 0;
         neighbourWakeUps = 0;
@@ -733,6 +753,7 @@ public abstract class VoxelBlockEntity extends BlockEntity {
                 staggerCount = 0;
             }
             firstStepTick = gt0 + (staggerCount++ % 40);
+            staggerWaitTicks += (int) (firstStepTick - gt0);
         }
         if (active && level.getGameTime() >= firstStepTick && level.getGameTime() % stepEvery == 0) {
             // Shared per-tick budget: N busy fields must not spend N x 6 ms of a 50 ms tick.

@@ -867,6 +867,9 @@ public final class VoxelSim {
         if (be instanceof DustBlockEntity d) {
             // A particle crossing into this cell carries the original spray's range with it.
             d.inheritOrigin(self);
+            // ...and the source field's runtime eligibility: no load stagger for fields that
+            // are created by movement rather than loaded from disk.
+            d.inheritRuntimeEligibility(self);
             cells[s] = d;
             state[s] = 3;
             return d;
