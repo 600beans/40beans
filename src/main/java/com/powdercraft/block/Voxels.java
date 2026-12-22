@@ -131,7 +131,9 @@ public final class Voxels {
         float ratio = Math.min(1.0F, fallStepCap / 16.0F);
         int steps = Math.max(1, Math.min(base * 3, Math.round(base * Math.max(0.0F, ratio))));
         // Scale after the base count, floored at one: slowing the world should not freeze gases.
-        return Math.max(1, Math.round(steps * speedScale));
+        // The dedicated movement multiplier also scales flow-based kinematics (gas drift,
+        // liquid spread steps), keeping every kinematic system on the same time scale.
+        return Math.max(1, Math.round(steps * speedScale * verticalFall));
     }
 
     /** True when the slider is high enough to allow any motion at all this tick. */

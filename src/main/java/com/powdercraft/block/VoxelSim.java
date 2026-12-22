@@ -511,7 +511,7 @@ public final class VoxelSim {
     /** Cheap per-step counters (flushed to PerfProbe at the end of the step). Diagnostic. */
     public int layerVisits, fallPowder, fallLiquid, spreadAttempts, reactionAttempts, swapCalls, capHits;
     /** Cells actually crossed by falling powder / liquid this step (displacement counters). */
-    public int fallCellsPowder, fallCellsLiquid;
+    public int fallCellsPowder, fallCellsLiquid, gasCells;
 
     public VoxelSim(VoxelBlockEntity self) {
         this(self, DEFAULT_N);
@@ -1404,6 +1404,7 @@ public final class VoxelSim {
         capHits = 0;
         fallCellsPowder = 0;
         fallCellsLiquid = 0;
+        gasCells = 0;
     }
 
     /** Pushes this step's counters into PerfProbe (averaged per step over the 30 s window). */
@@ -1417,6 +1418,7 @@ public final class VoxelSim {
         com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_CAP, capHits);
         com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_CELLS_POWDER, fallCellsPowder);
         com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_CELLS_LIQUID, fallCellsLiquid);
+        com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_CELLS_GAS, gasCells);
         com.powdercraft.PerfProbe.countStep();
     }
 
@@ -2981,6 +2983,7 @@ public final class VoxelSim {
             heading = d;
         }
         setHeading(cx, cy, cz, heading);
+        gasCells += Math.abs(cx - x) + Math.abs(cy - y) + Math.abs(cz - z);
         recordMotion(cx, cy, cz, cx - x, cy - y, cz - z);
         // Stagnant gas dissolves. A voxel that could not move at all - boxed in, wedged at a
         // field edge, or held back by the field cap - used to sit there forever and form a
