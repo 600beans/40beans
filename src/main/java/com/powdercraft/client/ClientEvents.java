@@ -269,6 +269,10 @@ public final class ClientEvents {
                         - com.powdercraft.client.VoxelRenderer.frameRebuilds
                         - com.powdercraft.client.VoxelRenderer.frameDeferredRebuilds),
                 x, y, green); y += line;
+        g.drawString(mc.font, String.format(java.util.Locale.ROOT, "instanced %d fields (%.2f ms)  legacy %d fields",
+                com.powdercraft.client.VoxelRenderer.frameInstancedFields,
+                com.powdercraft.client.VoxelRenderer.frameInstancedNs / 1.0E6,
+                com.powdercraft.client.VoxelRenderer.frameLegacyFields), x, y, green); y += line;
         g.drawString(mc.font, String.format(java.util.Locale.ROOT,
                 "lifecycle ms: edit->sync %.1f(%d)  sync->client %.1f(%d)  client->rebuilt %.1f(%d)  rebuilt->visible %.1f(%d)",
                 com.powdercraft.block.VoxelBlockEntity.editToSyncNs / 1.0E6 / Math.max(1, com.powdercraft.block.VoxelBlockEntity.editToSyncN),

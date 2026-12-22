@@ -250,6 +250,8 @@ public class SettingsScreen extends Screen {
                     PowderConfig.MAX_DRAWN_QUADS_PER_FRAME); y += ROW_GAP;
             dbgCfg(px, py, y, "Fast billboard (0/1)", "Specialised emitter for ordinary billboards (A/B toggle).", 0, 1, false,
                     PowderConfig.RENDER_FAST_EMIT); y += ROW_GAP;
+            dbgCfg(px, py, y, "Instanced billboards (0/1)", "Experimental GPU-instanced static billboards (off by default).", 0, 1, false,
+                    PowderConfig.RENDER_INSTANCED); y += ROW_GAP;
             dbgCfg(px, py, y, "Max pixels/block", "Visible voxel pixels drawn per block.", 256, 65536, true,
                     PowderConfig.MAX_RENDER_PIXELS_PER_BLOCK); y += ROW_GAP;
             dbg(px, py, y, "Secondary pixels (%)", "Extra small offset pixels drawn per voxel.", 0, 50, false,

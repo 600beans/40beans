@@ -68,7 +68,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
      * RAM-side mesh description. The arrays stay resident so a still pile is never rescanned; only the
      * visible subset is emitted into the normal render buffer each frame.
      */
-    private static final class Cached {
+    static final class Cached {
         int wellStep = -1;
         int dynStep = -1;
         final int shape;
@@ -106,6 +106,10 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         /** Retained GPU vertex buffer of static slots, captured on the first frame after rebuild. */
         com.mojang.blaze3d.vertex.VertexBuffer vbo;
         boolean vboFailed;
+        /** Experimental instanced path: per-field instance VBO and the versions it holds. */
+        int instVbo = -1;
+        int instShape = -1;
+        int instColor = -1;
         /** Effective count this cache's sampling threshold was computed from (hysteresis chain). */
         final int sampleCount;
         /** Per-slot colour-input key (loose path dyn refresh): unchanged key = reuse rgba
@@ -183,10 +187,13 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
     public static int frameStaticQuads, frameDynQuads, frameCulled;
     /** Voxels that took the ordinary-billboard fast path vs the general path. */
     public static int frameFastVoxels, frameSpecialVoxels;
+    /** Experimental instanced path: fields drawn instanced / legacy this frame, and instanced CPU time. */
+    public static int frameInstancedFields, frameLegacyFields;
+    public static long frameInstancedNs;
     private static int capHitFrames, capFrames;
     // ---- Frame-level snapshot of render flags (MirrorPass state is deliberately never cached) ----
     private static int fsBloomLevel;
-    private static boolean fsDither, fsSheen, fsTrails, fsShimmer, fsFullBits, fsFastEmit;
+    private static boolean fsDither, fsSheen, fsTrails, fsShimmer, fsFullBits, fsFastEmit, fsInstanced;
     private static long frameNowMs;
     private static long frameGameTime = -1L;
     public static long frameSetupNs;
@@ -292,6 +299,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         fsShimmer = ClientSimState.heatShimmer;
         fsFullBits = ClientSimState.fullBits;
         fsFastEmit = PowderConfig.RENDER_FAST_EMIT.get() == 1;
+        fsInstanced = PowderConfig.RENDER_INSTANCED.get() == 1;
         frameNowMs = System.nanoTime() / 1_000_000L;
         frameGameTime = -1L; // resolved lazily: needs a Level
         frameSetupNs = 0L;
@@ -323,6 +331,9 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         frameCulled = 0;
         frameFastVoxels = 0;
         frameSpecialVoxels = 0;
+        frameInstancedFields = 0;
+        frameLegacyFields = 0;
+        frameInstancedNs = 0L;
         frameCamera = null;
         frameCamPos = null;
         frameBuffers = null;
@@ -337,12 +348,36 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         frameQuadsSmall = 0;
     }
 
+    /**
+     * True when every visible slot is an ordinary billboard with static position and colour:
+     * no special flags or scale classes, no dynamic colour, no interpolation offsets, and no
+     * frame effect (bloom/sheen/shimmer/dissolve/trails/full-bits) that would rewrite colours.
+     */
+    private static boolean instancedEligible(VoxelBlockEntity be, Cached cache) {
+        if (fsBloomLevel != 0 || fsSheen || fsShimmer || fsDither || fsTrails || fsFullBits) return false;
+        if (be.offActive) return false;
+        short[] ids = cache.ids;
+        for (int j = 0; j < ids.length; j++) {
+            int id = ids[j];
+            if (drawRecord(id) != 0) return false;      // wall/creature/gas-energy or scaled
+            if (id == Voxels.GRAVITY || id == Voxels.REFLECTION_GEL) return false;
+            if (be.fracY[cache.visible[j]] != 0.0F) return false; // sub-cell offset changes per frame
+        }
+        byte[] dyn = cache.dynamic;
+        for (int j = 0; j < dyn.length; j++) if (dyn[j] != 0) return false;
+        return true;
+    }
+
     /** Drops every cached mesh; call when a render-style toggle changes what rebuild() produces. */
     public static void invalidateAll() {
         for (Cached c : CACHE.values()) {
             if (c.vbo != null) {
                 try { c.vbo.close(); } catch (Throwable ignored) {}
                 c.vbo = null;
+            }
+            if (c.instVbo >= 0) {
+                InstancedBillboards.free(c.instVbo);
+                c.instVbo = -1;
             }
         }
         CACHE.clear();
@@ -652,6 +687,18 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         final int sn2 = be.simN(); // hoisted: one value for the whole field
         final float fsx = be.voxelScaleX(), fsy = be.voxelScaleY(), fsz = be.voxelScaleZ();
         frameScanNs += System.nanoTime() - scanStart;
+        // Experimental GPU-instanced path (renderInstanced, default off): fully static ordinary
+        // billboards only. Any GL failure permanently falls back to the legacy path.
+        if (fsInstanced && instancedEligible(be, cache)) {
+            long inst0 = System.nanoTime();
+            if (InstancedBillboards.drawField(cache, m, brx, bry, brz, bux, buy, buz)) {
+                frameInstancedNs += System.nanoTime() - inst0;
+                frameInstancedFields++;
+                pose.popPose();
+                return;
+            }
+        }
+        frameLegacyFields++;
         long emitStart = System.nanoTime();
         for (int sm = 0; sm < samples; sm++) {
             frameVisited++;
@@ -2293,9 +2340,8 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
 
     /** One offset billboard part of a creature, measured in base half-pixels. */
     /** Precomputed top-edge lift (x1.18) and bottom-edge dim (x0.80) per channel - identical values, no float math per quad. */
-    private static final int[] LIFT = new int[256];
-    private static final int[] DIM = new int[256];
-    static {
+    static final int[] LIFT = new int[256];
+    static final int[] DIM = new int[256];    static {
         for (int v = 0; v < 256; v++) {
             LIFT[v] = Math.min(255, (int) (v * 1.18F));
             DIM[v] = (int) (v * 0.80F);
