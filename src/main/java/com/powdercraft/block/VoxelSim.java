@@ -514,6 +514,8 @@ public final class VoxelSim {
     public int fallCellsPowder, fallCellsLiquid;
     /** Displacement funnel: requested steps, steps left after column cohesion, cells actually moved. */
     public int moveRequested, moveAfterColumn, moveAccepted;
+    /** Loss attribution: fall attempts that ended blocked, and voxels cut by columnBudget. */
+    public int moveBlocked, moveColumnLimited;
 
     public VoxelSim(VoxelBlockEntity self) {
         this(self, DEFAULT_N);
@@ -1412,6 +1414,8 @@ public final class VoxelSim {
         moveRequested = 0;
         moveAfterColumn = 0;
         moveAccepted = 0;
+        moveBlocked = 0;
+        moveColumnLimited = 0;
     }
 
     /** Pushes this step's counters into PerfProbe (averaged per step over the 30 s window). */
@@ -1428,6 +1432,8 @@ public final class VoxelSim {
         com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_REQ_CELLS, moveRequested);
         com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_COL_CELLS, moveAfterColumn);
         com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_ACC_CELLS, moveAccepted);
+        com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_BLOCKED, moveBlocked);
+        com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_COL_LIMIT, moveColumnLimited);
         com.powdercraft.PerfProbe.countStep();
     }
 
@@ -1704,22 +1710,38 @@ public final class VoxelSim {
                 int steps = term > 0 ? acceleratedSteps(at, term, false) : 0;
                 moveRequested += steps;
                 // Column cohesion: never outrun the same-element voxel below (blob stays a blob).
-                if (steps > 0) steps = Math.min(steps, columnBudget(x, y, z, id));
+                if (steps > 0) {
+                    int capped = Math.min(steps, columnBudget(x, y, z, id));
+                    if (capped < steps) moveColumnLimited++;
+                    steps = capped;
+                }
                 moveAfterColumn += steps;
                 if (steps >= Voxels.looseStepCap()) capHits++;
                 if (slSample) mvMark(MV_PROPS);
                 int cx = x, cy = y, cz = z;
                 boolean blocked = false;
-                for (int s = 0; s < steps; s++) {
+                int s = 0;
+                while (s < steps) {
                     fallPowder++;
-                    if (!fall(id, cx, cy, cz)) { blocked = true; break; }
+                    // Verified-empty space is crossed in one swap: occupancy proves every cell
+                    // in the run empty, so no collision test or swap happens per cell.
+                    int run = emptyRunBelow(cx, cy, cz, steps - s);
+                    if (run > 0) {
+                        jumpDown(id, cx, cy, cz, run);
+                        cy -= run;
+                        s += run;
+                        continue;
+                    }
+                    if (!fall(id, cx, cy, cz) || mvY != cy - 1) { blocked = true; break; }
                     // Liquid drag: if the grain swapped places with liquid, it sinks no further this tick.
                     int displaced = get(cx, cy, cz);
                     if (displaced > 0 && Voxels.kind(displaced) == Voxels.K.LIQUID) break;
                     cx = mvX;
                     cy = mvY;
                     cz = mvZ;
+                    s++;
                 }
+                if (blocked) moveBlocked++;
                 if (blocked) {
                     // Keep velocity when the blocker is part of the same falling body: only a
                     // real landing should reset it, or a body re-ramps every pass forever.
@@ -1788,26 +1810,41 @@ public final class VoxelSim {
                 if (lterm > 0) equalizeFallVel(at, x, y, z, id);
                 int lsteps = lterm > 0 ? acceleratedSteps(at, lterm, true) : 0;
                 moveRequested += lsteps;
-                if (lsteps > 0) lsteps = Math.min(lsteps, columnBudget(x, y, z, id));
+                if (lsteps > 0) {
+                    int capped = Math.min(lsteps, columnBudget(x, y, z, id));
+                    if (capped < lsteps) moveColumnLimited++;
+                    lsteps = capped;
+                }
                 moveAfterColumn += lsteps;
                 if (lsteps >= Voxels.looseStepCap()) capHits++;
                 if (slSample) mvMark(MV_PROPS);
                 boolean fell = false;
                 boolean lblocked = false;
                 int cx = x, cy = y, cz = z;
-                for (int s = 0; s < lsteps; s++) {
+                int ls = 0;
+                while (ls < lsteps) {
                     fallLiquid++;
-                    if (!fall(id, cx, cy, cz)) { lblocked = true; break; }
+                    int run = emptyRunBelow(cx, cy, cz, lsteps - ls);
+                    if (run > 0) {
+                        jumpDown(id, cx, cy, cz, run);
+                        cy -= run;
+                        ls += run;
+                        fell = true;
+                        continue;
+                    }
+                    if (!fall(id, cx, cy, cz) || mvY != cy - 1) { lblocked = true; break; }
                     fell = true;
                     cx = mvX;
                     cy = mvY;
                     cz = mvZ;
+                    ls++;
                     // Liquid drag (same rule powders already had): once we've displaced another
                     // liquid we're inside a viscous body - one swap per step, not a multi-cell
                     // plunge through it. In air the full accelerated fall still applies.
                     int displaced = get(cx, cy, cz);
                     if (displaced > 0 && Voxels.kind(displaced) == Voxels.K.LIQUID) break;
                 }
+                if (lblocked) moveBlocked++;
                 if (lblocked) {
                     // Same cohesion rule as powders: a blocker of the same element is part of
                     // the falling body, not a landing.
@@ -1934,7 +1971,15 @@ public final class VoxelSim {
         }
         int cy = y;
         boolean blocked = false;
-        for (int s = 0; s < steps; s++) {
+        int s = 0;
+        while (s < steps) {
+            int run = emptyRunBelow(x, cy, z, steps - s);
+            if (run > 0) {
+                jumpDown(id, x, cy, z, run);
+                cy -= run;
+                s += run;
+                continue;
+            }
             if (!can(id, x, cy - 1, z)) { blocked = true; break; }
             int oldY = cy;
             // Local column fast path: swapLocal skips the cross-field ensure/wake machinery.
@@ -1943,6 +1988,7 @@ public final class VoxelSim {
             int displaced = get(x, oldY, z);
             if (displaced > 0 && Voxels.kind(displaced) == Voxels.K.LIQUID) break;
             cy = oldY - 1;
+            s++;
         }
         if (blocked && landedOnStatic(x, cy, z)) setFallVel(x, cy, z, 0.0F);
         if (blocked) setFallFrac(x, cy, z, 0.0F);
@@ -5865,6 +5911,66 @@ public final class VoxelSim {
         return passMoved[below] & 0xFF;
     }
 
+    /**
+     * Verified-empty run straight down from (x,y,z): the occupancy bitmap of the field that owns
+     * the starting cell proves every crossed cell empty, up to {@code max} cells and the field's
+     * bottom edge. The fall loops use it to cross such a run with one swap instead of one swap per
+     * cell, while every occupied cell and every field boundary is still resolved by the normal
+     * collision path.
+     */
+    private int emptyRunBelow(int x, int y, int z, int max) {
+        if (max <= 0) return 0;
+        VoxelBlockEntity owner = self;
+        if (!local(x, y, z)) {
+            if (look(x, y, z) != 3) return 0;
+            owner = cells[lastSlot];
+        }
+        int base = Math.floorDiv(y, sn) * sn; // bottom world y of the owning field
+        int lx = Math.floorMod(x, sn), lz = Math.floorMod(z, sn);
+        int run = 0, yy = y - 1;
+        while (run < max && yy >= base) {
+            int i = owner.idx(lx, Math.floorMod(yy, sn), lz);
+            if ((owner.occupancy[i >> 6] & (1L << (i & 63))) != 0L) break;
+            run++;
+            yy--;
+        }
+        return run;
+    }
+
+    /**
+     * Moves the voxel at (x,y,z) {@code run} cells straight down through verified-empty space with
+     * a single swap. Equivalent to the per-cell loop for empty targets - nothing is displaced and
+     * no collision can occur inside the run - but one array shuffle instead of {@code run}. The
+     * per-cell source-distance advance liquids used to accumulate is preserved so pool edges
+     * render exactly as before.
+     */
+    private void jumpDown(int id, int x, int y, int z, int run) {
+        int ty = y - run;
+        if (local(x, y, z) && ty >= 0) {
+            swapLocal(x, y, z, x, ty, z);
+            if (run > 1 && Voxels.kind(id) == Voxels.K.LIQUID) {
+                int j = idxI(x, ty, z);
+                self.src[j] = (byte) Math.min(255, (self.src[j] & 0xFF) + (run - 1));
+                self.srcVersion++;
+            }
+        } else {
+            swap(x, y, z, x, ty, z);
+            if (run > 1 && Voxels.kind(id) == Voxels.K.LIQUID) addSourceDistance(x, ty, z, run - 1);
+        }
+    }
+
+    /** Adds travel distance to the liquid/energy at (x,y,z), in whichever field now owns it. */
+    private void addSourceDistance(int x, int y, int z, int extra) {
+        VoxelBlockEntity owner = self;
+        if (!local(x, y, z)) {
+            if (look(x, y, z) != 3) return;
+            owner = cells[lastSlot];
+        }
+        int i = owner.idx(Math.floorMod(x, sn), Math.floorMod(y, sn), Math.floorMod(z, sn));
+        owner.src[i] = (byte) Math.min(255, (owner.src[i] & 0xFF) + extra);
+        owner.srcVersion++;
+    }
+
     private int acceleratedSteps(int at, int term, boolean liquid) {        float v = self.fallVel[at];
         // Exponential ramp scaling: rate multiplier 2^(1-s) (1.0 at 100%, 0.5 at 200%, 2 at 0%),
         // so the top of the slider ramps roughly twice as slowly as shipped - clearly visible.
@@ -5874,9 +5980,10 @@ public final class VoxelSim {
             accelRateMul = (float) Math.pow(0.5D, smooth - 1.0F);
         }
         float rateMul = accelRateMul;
-        // Speeding up is near-instant: the exponential ramp is for settling and landing, not
-        // for hiding a higher terminal speed behind seconds of acceleration.
-        float rate = term > v ? 0.85F
+        // Speeding up is instant: a voxel that can fall reaches its element's terminal
+        // per-pass budget in the same decision, so a short fall is never slow because it
+        // spent its passes ramping. The exponential ramp is only for settling and landing.
+        float rate = term > v ? 1.0F
                 : Math.min(0.95F, (liquid ? 0.30F : 0.45F) * rateMul);
         v += (term - v) * rate;
         if (v < 0.0F || Float.isNaN(v)) v = 0.0F;

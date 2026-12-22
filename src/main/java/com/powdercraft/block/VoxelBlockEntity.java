@@ -503,6 +503,7 @@ public abstract class VoxelBlockEntity extends BlockEntity {
         long gt = getLevel().getGameTime();
         long from = source != null && source.firstStepTick >= 0L ? source.firstStepTick : gt;
         firstStepTick = Math.max(from, gt); // never earlier than now
+        runtimeCreated = true;
         dynFieldsCreated++;
         if (!active) boundaryPauses++;
         wake();
@@ -512,6 +513,9 @@ public abstract class VoxelBlockEntity extends BlockEntity {
     protected int particleDelay() {
         return tuning().particleDelay;
     }
+
+    /** True for fields created during gameplay (movement), not loaded from disk. */
+    public boolean runtimeCreated;
 
     /** Ticks between network syncs. GRAV fields push every change immediately so pulls look instant. */
     protected int syncEvery() {
@@ -731,9 +735,9 @@ public abstract class VoxelBlockEntity extends BlockEntity {
         // directly; the anchored-globe check remains the only polling wake. Aging pauses while
         // asleep (finite-life particles resume on wake; settled fields have aged out already).
         if (!active) {
-            // A settled field may have had a boundary opened by a neighbour's internal move,
-            // which does not notify us - re-check periodically like the anchored-globe poll.
-            if (age % 40 == 0 && (hasAnchoredVoxels() || sleptSettled)) wake();
+            // Anchored globes are the only polling wake: settled fields are woken by neighbours
+            // and edits, so re-checking every 40 ticks just churned sleeping fields awake.
+            if (age % 40 == 0 && hasAnchoredVoxels()) wake();
             return;
         }
         Tuning tune = tuning();
@@ -752,7 +756,9 @@ public abstract class VoxelBlockEntity extends BlockEntity {
                 staggerTick = gt0;
                 staggerCount = 0;
             }
-            firstStepTick = gt0 + (staggerCount++ % 40);
+            // Load-herd stagger applies only to fields loaded from disk: fields created during
+            // gameplay (movement crossing a boundary, brush placement) must be eligible at once.
+            firstStepTick = runtimeCreated ? gt0 : gt0 + (staggerCount++ % 40);
             staggerWaitTicks += (int) (firstStepTick - gt0);
         }
         if (active && level.getGameTime() >= firstStepTick && level.getGameTime() % stepEvery == 0) {
