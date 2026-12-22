@@ -6206,7 +6206,12 @@ public final class VoxelSim {
                     // to the ordinary movement phase.
                     int root = groupFind(i);
                     if (groupLimit[root] > 2) continue;
-                    if (!interiorOfGroup(x, y, z, id)) continue;
+                    // Interior test with direct array reads (local only - redistribution is
+                    // local): all six face neighbours must be the same element.
+                    if (x == 0 || x == sn - 1 || y == 0 || y == sn - 1 || z == 0 || z == sn - 1) continue;
+                    int plane = sn * sn;
+                    if (self.c[i - 1] != id || self.c[i + 1] != id || self.c[i - sn] != id
+                            || self.c[i + sn] != id || self.c[i - plane] != id || self.c[i + plane] != id) continue;
                     if (get(x, y - 1, z) != id) continue;
                     attempts--; // from here the layer-centre scan is the cost
                     // Exact centre of this Y layer (bounded: at most 16 candidates per pass).
