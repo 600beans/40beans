@@ -426,11 +426,11 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                 if (cache != null) {
                     long age = nowMs - cache.meshTime;
                     staleAgeMax = Math.max(staleAgeMax, age);
-                    // Serve the oldest stale meshes first: defer while this one is young relative
-                    // to last frame's oldest, or once both the count and time budgets are spent.
-                    // New fields (cache == null) are never deferred.
-                    deferRebuild = age * 2L < staleAgeMaxPrev
-                            || (rebuildCount >= 6 && frameRebuildNs >= 6_000_000L);
+                    // The first 6 stale fields of a frame always build. Beyond that, defer while
+                    // the frame's rebuild time is over budget or this mesh is young compared to
+                    // last frame's oldest stale mesh. New fields (cache == null) always build.
+                    deferRebuild = rebuildCount >= 6
+                            && (frameRebuildNs >= 6_000_000L || age * 2L < staleAgeMaxPrev);
                 }
                 if (!deferRebuild) rebuildCount++;
             }
