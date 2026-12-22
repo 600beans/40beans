@@ -19,6 +19,17 @@ public class DebugStickItem extends Item {
     @Override
     public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
         ItemStack stack = player.getItemInHand(hand);
+        if (player.isShiftKeyDown()) {
+            // Guaranteed toggle path (the debug-menu slider has been unreliable): sneak-use flips
+            // the experimental instanced renderer. Client-side setting, applied next frame.
+            if (level.isClientSide) {
+                int v = com.powdercraft.PowderConfig.RENDER_INSTANCED.get() == 1 ? 0 : 1;
+                com.powdercraft.PowderConfig.RENDER_INSTANCED.set(v);
+                player.displayClientMessage(net.minecraft.network.chat.Component.literal(
+                        "Instanced billboards: " + (v == 1 ? "ON" : "OFF")), true);
+            }
+            return InteractionResultHolder.success(stack);
+        }
         if (level.isClientSide) {
             net.minecraftforge.fml.DistExecutor.unsafeRunWhenOn(
                     net.minecraftforge.api.distmarker.Dist.CLIENT,
