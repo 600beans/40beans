@@ -106,8 +106,6 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         /** Retained GPU vertex buffer of static slots, captured on the first frame after rebuild. */
         com.mojang.blaze3d.vertex.VertexBuffer vbo;
         boolean vboFailed;
-        /** Consecutive frames this stale mesh was deferred by the rebuild budget (starvation guard). */
-        int deferredFrames;
         /** Effective count this cache's sampling threshold was computed from (hysteresis chain). */
         final int sampleCount;
         /** Per-slot colour-input key (loose path dyn refresh): unchanged key = reuse rgba
@@ -192,6 +190,8 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
     private static long frameNowMs;
     private static long frameGameTime = -1L;
     public static long frameSetupNs;
+    /** Oldest stale-mesh age this frame / previous frame (age-prioritized rebuild fairness). */
+    private static long staleAgeMax, staleAgeMaxPrev;
     // ---- Sampled emission profiling: 1 in 512 voxels, every category timed on a sample ----
     private static final int PROF_MASK = 4095;
     public static final int PC_PREP = 0, PC_COLOR = 1, PC_COND = 2, PC_GEOM = 3, PC_CULL = 4,
@@ -289,6 +289,8 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         frameNowMs = System.nanoTime() / 1_000_000L;
         frameGameTime = -1L; // resolved lazily: needs a Level
         frameSetupNs = 0L;
+        staleAgeMaxPrev = staleAgeMax;
+        staleAgeMax = 0L;
         Tuning t = tuning();
         rawLastFrame = rawThisFrame;
         rawThisFrame = 0;
@@ -420,28 +422,21 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                     rebuildFrameMs = nowMs;
                     rebuildCount = 0;
                 }
-                boolean firstMesh = cache == null;                 // Priority 0: must never be deferred
-                boolean starved = cache != null && cache.deferredFrames >= 20; // fairness bound
-                if (firstMesh || starved) {
-                    // Bypass the budget: a field with no mesh renders nothing, and a mesh deferred
-                    // for 20 frames must not wait forever under constant churn.
-                    rebuildCount++;
-                } else if (rebuildCount >= 6) {
-                    // Base budget spent: a freshly bulk-edited field (wand/brush/undo) may take
-                    // extras up to a hard 12 while this frame's rebuild time stays under 3 ms.
-                    boolean urgent = be.bulkEditTick > 0 && frameGameTime - be.bulkEditTick <= 40L;
-                    if (!urgent || rebuildCount >= 12 || frameRebuildNs >= 3_000_000L) deferRebuild = true;
-                    else rebuildCount++;
-                } else {
-                    rebuildCount++;
+                if (cache != null) {
+                    long age = nowMs - cache.meshTime;
+                    staleAgeMax = Math.max(staleAgeMax, age);
+                    // Serve the oldest stale meshes first: defer while this one is young relative
+                    // to last frame's oldest, or once both the count and time budgets are spent.
+                    // New fields (cache == null) are never deferred.
+                    deferRebuild = age * 2L < staleAgeMaxPrev
+                            || (rebuildCount >= 6 && frameRebuildNs >= 6_000_000L);
                 }
-                if (deferRebuild && cache != null) cache.deferredFrames++;
+                if (!deferRebuild) rebuildCount++;
             }
             if (!deferRebuild) {
             long rbStart = System.nanoTime();
             Cached prevCache = cache;
             cache = replace ? rebuild(be, nowMs, time, cache) : recolor(be, cache, nowMs, time);
-            cache.deferredFrames = 0;
             if (replace && be.clientSyncNano != 0L) {
                 // Lifecycle: snapshot received -> mesh rebuilt.
                 long nowN = System.nanoTime();
