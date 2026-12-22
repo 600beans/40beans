@@ -353,18 +353,24 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
      * no special flags or scale classes, no dynamic colour, no interpolation offsets, and no
      * frame effect (bloom/sheen/shimmer/dissolve/trails/full-bits) that would rewrite colours.
      */
+    /** Instanced path status for the overlay: why it drew or did not draw this frame. */
+    public static int instStatus;
+    public static final String[] INST_STATUS = {
+            "off", "unsupported", "empty", "glfail", "drawn",
+            "no:offActive", "no:fracY", "no:dynamic", "no:record", "no:effect"};
+
     private static boolean instancedEligible(VoxelBlockEntity be, Cached cache) {
-        if (fsBloomLevel != 0 || fsSheen || fsShimmer || fsDither || fsTrails || fsFullBits) return false;
-        if (be.offActive) return false;
+        if (fsBloomLevel != 0 || fsSheen || fsShimmer || fsDither || fsTrails || fsFullBits) { instStatus = 9; return false; }
+        if (be.offActive) { instStatus = 5; return false; }
         short[] ids = cache.ids;
         for (int j = 0; j < ids.length; j++) {
             int id = ids[j];
-            if (drawRecord(id) != 0) return false;      // wall/creature/gas-energy or scaled
-            if (id == Voxels.GRAVITY || id == Voxels.REFLECTION_GEL) return false;
-            if (be.fracY[cache.visible[j]] != 0.0F) return false; // sub-cell offset changes per frame
+            if (drawRecord(id) != 0) { instStatus = 8; return false; }      // wall/creature/gas-energy or scaled
+            if (id == Voxels.GRAVITY || id == Voxels.REFLECTION_GEL) { instStatus = 8; return false; }
+            if (be.fracY[cache.visible[j]] != 0.0F) { instStatus = 6; return false; }
         }
         byte[] dyn = cache.dynamic;
-        for (int j = 0; j < dyn.length; j++) if (dyn[j] != 0) return false;
+        for (int j = 0; j < dyn.length; j++) if (dyn[j] != 0) { instStatus = 7; return false; }
         return true;
     }
 
@@ -694,10 +700,12 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             if (InstancedBillboards.drawField(cache, m, brx, bry, brz, bux, buy, buz)) {
                 frameInstancedNs += System.nanoTime() - inst0;
                 frameInstancedFields++;
+                instStatus = 4;
                 pose.popPose();
                 return;
             }
         }
+        if (!fsInstanced) instStatus = 0;
         frameLegacyFields++;
         long emitStart = System.nanoTime();
         for (int sm = 0; sm < samples; sm++) {

@@ -129,9 +129,10 @@ final class InstancedBillboards {
      */
     static boolean drawField(VoxelRenderer.Cached cache, Matrix4f pose,
                              float brx, float bry, float brz, float bux, float buy, float buz) {
-        if (!usable() || !ensureInit()) return false;
+        if (!usable()) { VoxelRenderer.instStatus = 0; return false; }
+        if (!ensureInit()) { VoxelRenderer.instStatus = 1; return false; }
         int count = cache.visible.length;
-        if (count == 0) return false;
+        if (count == 0) { VoxelRenderer.instStatus = 2; return false; }
         if (cache.instVbo < 0) {
             cache.instVbo = GL15.glGenBuffers();
             cache.instShape = -1;
@@ -151,7 +152,7 @@ final class InstancedBillboards {
             GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, cache.instVbo);
             // Upload only when this field's mesh actually changed.
             if (cache.instShape != cache.shape || cache.instColor != cache.color) {
-                if (!upload(cache, count)) return false;
+                if (!upload(cache, count)) { VoxelRenderer.instStatus = 3; return false; }
                 cache.instShape = cache.shape;
                 cache.instColor = cache.color;
             }
