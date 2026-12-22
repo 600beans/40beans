@@ -113,8 +113,17 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         /** Experimental instanced path: per-field instance VBO and the versions it holds. */
         int instVbo = -1;
         int instDynVbo = -1;
+        int instColorVbo = -1;
         int instShape = -1;
         int instColor = -1;
+        /** Colour generation uploaded to the colour VBO (-1 = none yet). */
+        int instColorStamp = -1;
+        /** Bumped whenever a dynamic slot's colour is rewritten. */
+        int instColorGen;
+        /** Slot indices in upload order (shell first, then interior, then leak pixels). */
+        int[] instOrder;
+        /** Slot indices whose colour is dynamic. */
+        int[] dynSlots;
         /** Effective count this cache's sampling threshold was computed from (hysteresis chain). */
         final int sampleCount;
         /** Per-slot colour-input key (loose path dyn refresh): unchanged key = reuse rgba
@@ -367,7 +376,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
     public static int instStatus;
     public static final String[] INST_STATUS = {
             "off", "unsupported", "empty", "glfail", "drawn",
-            "no:offActive", "no:fracY", "no:dynamic", "no:record", "no:effect", "no:alpha"};
+            "no:offActive", "no:fracY", "no:smallDyn", "no:special", "no:effect", "no:alpha"};
 
     /**
      * True when every visible slot is an ordinary billboard with static position and colour.
@@ -376,25 +385,83 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
      */
     private static boolean instancedEligible(VoxelBlockEntity be, Cached cache) {
         if (fsBloomLevel != 0 || fsSheen || fsShimmer || fsDither || fsTrails || fsFullBits) { instStatus = 9; return false; }
-        if (cache.instReject != 0) { instStatus = 8; return false; }
+        if (cache.instReject != 0) {
+            instStatus = cache.instReject == 2 ? 10 : cache.instReject == 3 ? 7 : 8;
+            return false;
+        }
         // Position offsets and sub-cell fractions are handled by the dynamic offset buffer.
         return true;
     }
 
-    /** Stable instancing reject (0 = may instance): special materials, dynamic colour, alpha. */
+    /**
+     * The exact dynamic-colour update for one slot (GRAVITY well shimmer / animated colours),
+     * shared by the legacy loop and the instanced colour stream. Returns the packed colour.
+     */
+    static int updateSlotColor(VoxelBlockEntity be, Cached cache, int j, int sn2, float time,
+                                       boolean dynTick, boolean wellTick, float wellTime) {
+        int packed = cache.rgba[j];
+        int id = cache.ids[j];
+        int i = cache.visible[j];
+        if (id == Voxels.GRAVITY) {
+            if (wellTick) {
+                packed = (packed & 0xFF000000) | VoxelColors.fastColor(id, be.t[i], be.press[i], 0.0F,
+                        i % sn2, (i / sn2) % sn2, i / (sn2 * sn2), wellTime, cache.rainbow[j], cache.tints[j], be.life[i] & 0xFF);
+                cache.rgba[j] = packed;
+                cache.instColorGen++;
+            }
+        } else if (cache.hasDynamic && cache.dynamic[j] != 0 && dynTick) {
+            int x = i % sn2, y = (i / sn2) % sn2, z = i / (sn2 * sn2);
+            float sp2 = be.vx[i] * be.vx[i] + be.vy[i] * be.vy[i] + be.vz[i] * be.vz[i];
+            float speed = sp2 > 0.0001F ? (float) Math.sqrt(sp2) : 0.0F;
+            // Colour cache: fastColor is a pure function of quantized inputs for
+            // non-time-animated voxels, so an unchanged key reuses the last shade
+            // instead of recomputing (and re-blending toward) the same colour 30x/s.
+            boolean animated = VoxelColors.timeAnimated(id, cache.rainbow[j], cache.tints[j])
+                    || (speed > 0.01F && Voxels.isEnergy(id)); // velocity hue cycles with time
+            boolean reuse = false;
+            int ckey = 0;
+            if (!animated) {
+                if (cache.colorKey == null) cache.colorKey = new int[cache.rgba.length];
+                ckey = colorKeyOf(be, i, speed, cache.tints[j]);
+                reuse = cache.colorKey[j] == ckey;
+            }
+            if (!reuse) {
+                int fresh = VoxelColors.fastColor(id, be.t[i], be.press[i], speed, x, y, z, time,
+                        cache.rainbow[j], cache.tints[j], be.life[i] & 0xFF);
+                // Temporal colour: ease toward the fresh shade so palette changes do not snap.
+                packed = (packed & 0xFF000000) | blendRgb(cache.rgba[j], fresh, 0.30F);
+                cache.rgba[j] = packed;
+                if (cache.colorKey != null) cache.colorKey[j] = colorKeyOf(be, i, speed, cache.tints[j]);
+                cache.instColorGen++;
+            }
+        }
+        return packed;
+    }
+
+    /** Stable instancing reject (0 = may instance): 1 special, 2 transparency, 3 secondary pixels. */
     private static int instRejectScan(short[] ids, byte[] dynamic, short[] smallIds, byte[] smallDynamic, int[] rgba) {
         for (int j = 0; j < ids.length; j++) {
             int id = ids[j];
             if (drawRecord(id) != 0 || id == Voxels.GRAVITY || id == Voxels.REFLECTION_GEL) return 1;
         }
-        for (int j = 0; j < dynamic.length; j++) if (dynamic[j] != 0) return 1;
-        for (int j = 0; j < rgba.length; j++) if ((rgba[j] >>> 24) != 255) return 1;
+        for (int j = 0; j < rgba.length; j++) if ((rgba[j] >>> 24) != 255) return 2;
         for (int j = 0; j < smallIds.length; j++) {
             int id = smallIds[j];
-            if (id == Voxels.GRAVITY || Voxels.isEnergy(id) || Voxels.kind(id) == Voxels.K.GAS) return 1;
+            if (id == Voxels.GRAVITY || Voxels.isEnergy(id) || Voxels.kind(id) == Voxels.K.GAS) return 3;
         }
-        for (int j = 0; j < smallDynamic.length; j++) if (smallDynamic[j] != 0) return 1;
+        for (int j = 0; j < smallDynamic.length; j++) if (smallDynamic[j] != 0) return 3;
+        // Primary dynamic colours are supported through the separate colour stream.
         return 0;
+    }
+
+    /** Slot indices whose colour is dynamic (cached once per rebuild). */
+    private static int[] dynamicSlots(byte[] dynamic) {
+        int n = 0;
+        for (byte b : dynamic) if (b != 0) n++;
+        int[] out = new int[n];
+        int w = 0;
+        for (int j = 0; j < dynamic.length; j++) if (dynamic[j] != 0) out[w++] = j;
+        return out;
     }
 
     /** Drops every cached mesh; call when a render-style toggle changes what rebuild() produces. */
@@ -411,6 +478,10 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             if (c.instDynVbo >= 0) {
                 InstancedBillboards.free(c.instDynVbo);
                 c.instDynVbo = -1;
+            }
+            if (c.instColorVbo >= 0) {
+                InstancedBillboards.free(c.instColorVbo);
+                c.instColorVbo = -1;
             }
         }
         CACHE.clear();
@@ -732,7 +803,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                         t.secondaryScale, t.secondaryDrop,
                         be.offActive && interpTau >= 8.0F,
                         (float) (sx / sn2), (float) (sy / sn2), (float) (sz / sn2),
-                        (float) (hy * 2.0D))) {
+                        (float) (hy * 2.0D), sn2, time, dynTick, wellTick, wellTime)) {
                     frameInstancedNs += System.nanoTime() - inst0;
                     frameInstancedFields++;
                     instStatus = 4;
@@ -763,37 +834,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             if (slotDyn) frameDynSlots++; else frameStaticSlots++;
             if (tee != null) tee.capturing = !slotDyn;
             profMark(PC_PREP);
-            if (id == Voxels.GRAVITY) {
-                if (wellTick) {
-                    packed = (packed & 0xFF000000) | VoxelColors.fastColor(id, be.t[i], be.press[i], 0.0F,
-                            i % sn2, (i / sn2) % sn2, i / (sn2 * sn2), wellTime, cache.rainbow[j], cache.tints[j], be.life[i] & 0xFF);
-                    cache.rgba[j] = packed;
-                }
-            } else if (cache.hasDynamic && cache.dynamic[j] != 0 && dynTick) {
-                int x = i % sn2, y = (i / sn2) % sn2, z = i / (sn2 * sn2);
-                float sp2 = be.vx[i] * be.vx[i] + be.vy[i] * be.vy[i] + be.vz[i] * be.vz[i];
-                float speed = sp2 > 0.0001F ? (float) Math.sqrt(sp2) : 0.0F;
-                // Colour cache: fastColor is a pure function of quantized inputs for
-                // non-time-animated voxels, so an unchanged key reuses the last shade
-                // instead of recomputing (and re-blending toward) the same colour 30x/s.
-                boolean animated = VoxelColors.timeAnimated(id, cache.rainbow[j], cache.tints[j])
-                        || (speed > 0.01F && Voxels.isEnergy(id)); // velocity hue cycles with time
-                boolean reuse = false;
-                int ckey = 0;
-                if (!animated) {
-                    if (cache.colorKey == null) cache.colorKey = new int[cache.rgba.length];
-                    ckey = colorKeyOf(be, i, speed, cache.tints[j]);
-                    reuse = cache.colorKey[j] == ckey;
-                }
-                if (!reuse) {
-                    int fresh = VoxelColors.fastColor(id, be.t[i], be.press[i], speed, x, y, z, time,
-                            cache.rainbow[j], cache.tints[j], be.life[i] & 0xFF);
-                    // Temporal colour: ease toward the fresh shade so palette changes do not snap.
-                    packed = (packed & 0xFF000000) | blendRgb(cache.rgba[j], fresh, 0.30F);
-                    cache.rgba[j] = packed;
-                    if (cache.colorKey != null) cache.colorKey[j] = colorKeyOf(be, i, speed, cache.tints[j]);
-                }
-            }
+            packed = updateSlotColor(be, cache, j, sn2, time, dynTick, wellTick, wellTime);
             int r = (packed >>> 16) & 255, g = (packed >>> 8) & 255, b = packed & 255, a = packed >>> 24;
             profMark(PC_COLOR);
             double cx = cache.centers[j * 3];
@@ -2034,6 +2075,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                 instRejectScan(ids, dynamic, new short[0], new byte[0], rgba));
         nc.slabs = slabs;
         nc.slabRanges = ranges;
+        nc.dynSlots = dynamicSlots(nc.dynamic);
         return nc;
     }
 
@@ -2254,10 +2296,12 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                 smallTints = java.util.Arrays.copyOf(smallTints, ss);
             }
         }
-        return new Cached(be.shapeVersion, be.colorVersion, cap, fsFullBits, nowMs, visible, ids, rgba, rainbows,
+        Cached nc = new Cached(be.shapeVersion, be.colorVersion, cap, fsFullBits, nowMs, visible, ids, rgba, rainbows,
                 dynamic, liquid, faces, tints, small, smallIds, smallRgba, smallRainbows, smallDynamic,
                 smallTints, hasDynamic, centers, scramblePerm(visible.length), effectiveN, dynSlot, rec,
                 instRejectScan(ids, dynamic, smallIds, smallDynamic, rgba));
+        nc.dynSlots = dynamicSlots(dynamic);
+        return nc;
     }
 
     /** Exposed faces of a voxel; a missing neighbour is a wall we still want to see from inside. */
