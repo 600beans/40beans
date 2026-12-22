@@ -516,6 +516,8 @@ public final class VoxelSim {
     public int moveRequested, moveAfterColumn, moveAccepted;
     /** Loss attribution: fall attempts that ended blocked, and voxels cut by columnBudget. */
     public int moveBlocked, moveColumnLimited;
+    /** Liquid funnel: steps requested, cells crossed through verified-empty space, stops. */
+    public int liquidRequested, liquidEmptySteps, liquidDispStops, liquidCollisionStops;
 
     public VoxelSim(VoxelBlockEntity self) {
         this(self, DEFAULT_N);
@@ -1416,6 +1418,10 @@ public final class VoxelSim {
         moveAccepted = 0;
         moveBlocked = 0;
         moveColumnLimited = 0;
+        liquidRequested = 0;
+        liquidEmptySteps = 0;
+        liquidDispStops = 0;
+        liquidCollisionStops = 0;
     }
 
     /** Pushes this step's counters into PerfProbe (averaged per step over the 30 s window). */
@@ -1434,6 +1440,10 @@ public final class VoxelSim {
         com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_ACC_CELLS, moveAccepted);
         com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_BLOCKED, moveBlocked);
         com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_COL_LIMIT, moveColumnLimited);
+        com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_LIQ_REQ, liquidRequested);
+        com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_LIQ_EMPTY, liquidEmptySteps);
+        com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_LIQ_DISP, liquidDispStops);
+        com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_LIQ_BLOCK, liquidCollisionStops);
         com.powdercraft.PerfProbe.countStep();
     }
 
@@ -1726,8 +1736,7 @@ public final class VoxelSim {
                     // Verified-empty space is crossed in one swap: occupancy proves every cell
                     // in the run empty, so no collision test or swap happens per cell.
                     int run = emptyRunBelow(cx, cy, cz, steps - s);
-                    if (run > 0) {
-                        jumpDown(id, cx, cy, cz, run);
+                    if (run > 0 && jumpDown(id, cx, cy, cz, run)) {
                         cy -= run;
                         s += run;
                         continue;
@@ -1810,6 +1819,7 @@ public final class VoxelSim {
                 if (lterm > 0) equalizeFallVel(at, x, y, z, id);
                 int lsteps = lterm > 0 ? acceleratedSteps(at, lterm, true) : 0;
                 moveRequested += lsteps;
+                liquidRequested += lsteps;
                 if (lsteps > 0) {
                     int capped = Math.min(lsteps, columnBudget(x, y, z, id));
                     if (capped < lsteps) moveColumnLimited++;
@@ -1825,13 +1835,17 @@ public final class VoxelSim {
                 while (ls < lsteps) {
                     fallLiquid++;
                     int run = emptyRunBelow(cx, cy, cz, lsteps - ls);
-                    if (run > 0) {
-                        jumpDown(id, cx, cy, cz, run);
+                    if (run > 0 && jumpDown(id, cx, cy, cz, run)) {
                         cy -= run;
                         ls += run;
                         fell = true;
+                        liquidEmptySteps += run;
                         continue;
                     }
+                    // Keep the source cell: after the swap the destination holds the moving
+                    // liquid itself, so testing it always saw "liquid" and stopped every plunge
+                    // after one cell. The displaced material sits in the source cell.
+                    int sx = cx, sy = cy, sz = cz;
                     if (!fall(id, cx, cy, cz) || mvY != cy - 1) { lblocked = true; break; }
                     fell = true;
                     cx = mvX;
@@ -1841,10 +1855,10 @@ public final class VoxelSim {
                     // Liquid drag (same rule powders already had): once we've displaced another
                     // liquid we're inside a viscous body - one swap per step, not a multi-cell
                     // plunge through it. In air the full accelerated fall still applies.
-                    int displaced = get(cx, cy, cz);
-                    if (displaced > 0 && Voxels.kind(displaced) == Voxels.K.LIQUID) break;
+                    int displaced = get(sx, sy, sz);
+                    if (displaced > 0 && Voxels.kind(displaced) == Voxels.K.LIQUID) { liquidDispStops++; break; }
                 }
-                if (lblocked) moveBlocked++;
+                if (lblocked) { liquidCollisionStops++; moveBlocked++; }
                 if (lblocked) {
                     // Same cohesion rule as powders: a blocker of the same element is part of
                     // the falling body, not a landing.
@@ -1974,8 +1988,7 @@ public final class VoxelSim {
         int s = 0;
         while (s < steps) {
             int run = emptyRunBelow(x, cy, z, steps - s);
-            if (run > 0) {
-                jumpDown(id, x, cy, z, run);
+            if (run > 0 && jumpDown(id, x, cy, z, run)) {
                 cy -= run;
                 s += run;
                 continue;
@@ -5944,19 +5957,26 @@ public final class VoxelSim {
      * per-cell source-distance advance liquids used to accumulate is preserved so pool edges
      * render exactly as before.
      */
-    private void jumpDown(int id, int x, int y, int z, int run) {
+    private boolean jumpDown(int id, int x, int y, int z, int run) {
+        // Single cells take the normal path: oobleck impact, bounce refusal and liquid drag
+        // all live there, and a one-cell jump saves nothing.
+        if (run <= 1) return false;
         int ty = y - run;
-        if (local(x, y, z) && ty >= 0) {
-            swapLocal(x, y, z, x, ty, z);
-            if (run > 1 && Voxels.kind(id) == Voxels.K.LIQUID) {
+        if (local(x, y, z) && ty >= 0) swapLocal(x, y, z, x, ty, z);
+        else swap(x, y, z, x, ty, z);
+        // A refused swap (field-creation cap) leaves the voxel at the origin: never let the
+        // caller advance its coordinates on an unverified move.
+        if (get(x, ty, z) != id) return false;
+        if (Voxels.kind(id) == Voxels.K.LIQUID) {
+            if (local(x, ty, z)) {
                 int j = idxI(x, ty, z);
                 self.src[j] = (byte) Math.min(255, (self.src[j] & 0xFF) + (run - 1));
                 self.srcVersion++;
+            } else {
+                addSourceDistance(x, ty, z, run - 1);
             }
-        } else {
-            swap(x, y, z, x, ty, z);
-            if (run > 1 && Voxels.kind(id) == Voxels.K.LIQUID) addSourceDistance(x, ty, z, run - 1);
         }
+        return true;
     }
 
     /** Adds travel distance to the liquid/energy at (x,y,z), in whichever field now owns it. */

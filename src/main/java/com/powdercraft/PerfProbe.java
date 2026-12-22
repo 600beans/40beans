@@ -20,11 +20,12 @@ public final class PerfProbe {
     public static final int CNT_LAYER = 0, CNT_FALL_POWDER = 1, CNT_FALL_LIQUID = 2, CNT_SPREAD = 3,
             CNT_REACT = 4, CNT_SWAP = 5, CNT_CAP = 6, CNT_CELLS_POWDER = 7, CNT_CELLS_LIQUID = 8,
             CNT_REQ_CELLS = 9, CNT_COL_CELLS = 10, CNT_ACC_CELLS = 11, CNT_BLOCKED = 12,
-            CNT_COL_LIMIT = 13, CNT_SLOTS = 14;
+            CNT_COL_LIMIT = 13, CNT_LIQ_REQ = 14, CNT_LIQ_EMPTY = 15, CNT_LIQ_DISP = 16,
+            CNT_LIQ_BLOCK = 17, CNT_SLOTS = 18;
     private static final String[] CNT_NAMES =
             {"visited", "fall powder", "fall liquid", "spreads", "reactions", "swaps", "cap hits",
                     "cells powder", "cells liquid", "req cells", "col cells", "acc cells",
-                    "blocked", "col limit"};
+                    "blocked", "col limit", "liq req", "liq empty", "liq disp", "liq block"};
     private static final long[] counter = new long[CNT_SLOTS];
     private static int counterSteps;
     private static final long[] total = new long[SLOTS];
