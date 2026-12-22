@@ -1424,6 +1424,10 @@ public final class VoxelSim {
         liquidEmptySteps = 0;
         liquidDispStops = 0;
         liquidCollisionStops = 0;
+        redistributedCells = 0;
+        radialGained = 0;
+        downwardGained = 0;
+        redistFailed = 0;
     }
 
     /** Pushes this step's counters into PerfProbe (averaged per step over the 30 s window). */
@@ -1448,6 +1452,10 @@ public final class VoxelSim {
         com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_LIQ_BLOCK, liquidCollisionStops);
         com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_GROUPS, groupCounted);
         com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_GRP_ALLOW, groupAllowedCells);
+        com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_REDIST, redistributedCells);
+        com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_RADIAL, radialGained);
+        com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_DOWN_GAIN, downwardGained);
+        com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_REDIST_FAIL, redistFailed);
         com.powdercraft.PerfProbe.countStep();
     }
 
@@ -6153,6 +6161,79 @@ public final class VoxelSim {
             groupCounted++;
             if (groupLimit[i] != Integer.MAX_VALUE) groupAllowedCells += groupLimit[i];
         }
+        redistributeRadially();
+    }
+
+    /**
+     * Radial blob redistribution, before the movement phase: interior voxels of a stuck dense
+     * blob are moved a bounded number of cells toward the outside of their Y layer, preferring
+     * empty destinations that also have empty space below, so gravity finds a path instead of
+     * the blob flattening into pancakes. Deterministic direction (away from the layer centre),
+     * one swap per voxel - no extra passes and no extra random decisions.
+     */
+    private void redistributeRadially() {
+        int budget = 16; // bounded per field pass
+        int attempts = 32; // bounds the expensive layer-centre scans too
+        for (int z = 0; z < sn && budget > 0 && attempts > 0; z++) {
+            for (int y = 0; y < sn && budget > 0 && attempts > 0; y++) {
+                int row = z * sn * sn + y * sn;
+                for (int x = 0; x < sn && budget > 0 && attempts > 0; x++) {
+                    int i = row + x;
+                    int id = self.c[i];
+                    if (id == 0) continue;
+                    Voxels.K k = Voxels.kind(id);
+                    if (k != Voxels.K.POWDER && k != Voxels.K.LIQUID) continue;
+                    // Only stuck, dense interiors: every face neighbour is the same element and
+                    // the group could not fall this pass. Sparse or free-falling matter is left
+                    // to the ordinary movement phase.
+                    int root = groupFind(i);
+                    if (groupLimit[root] > 2) continue;
+                    if (!interiorOfGroup(x, y, z, id)) continue;
+                    if (get(x, y - 1, z) != id) continue;
+                    attempts--; // from here the layer-centre scan is the cost
+                    // Exact centre of this Y layer (bounded: at most 16 candidates per pass).
+                    int cx2 = 0, cz2 = 0, cnt = 0;
+                    for (int zz = 0; zz < sn; zz++) {
+                        int base = zz * sn * sn + y * sn;
+                        for (int xx = 0; xx < sn; xx++) {
+                            if (self.c[base + xx] == id) { cx2 += xx; cz2 += zz; cnt++; }
+                        }
+                    }
+                    if (cnt < 8) continue; // sparse layer: no redistribution
+                    float mx = cx2 / (float) cnt, mz = cz2 / (float) cnt;
+                    int dx = x > mx ? 1 : x < mx ? -1 : (((x + y + z) & 1) == 0 ? 1 : -1);
+                    int dz = z > mz ? 1 : z < mz ? -1 : (((x + y + z) & 2) == 0 ? 1 : -1);
+                    int bestX = -1, bestZ = -1, bestR = 0, fallbackX = -1, fallbackZ = -1, fallbackR = 0;
+                    for (int rr = 1; rr <= 4; rr++) {
+                        int ax = x + dx * rr, az = z + dz * rr;
+                        if (ax < 0 || ax >= sn || az < 0 || az >= sn) break;
+                        if (self.c[idxI(ax, y, az)] != 0) continue;      // never overwrite
+                        if (sameFaceNeighbours(ax, y, az, id) == 0) continue; // stay connected
+                        if (get(ax, y - 1, az) == 0) { bestX = ax; bestZ = az; bestR = rr; break; }
+                        if (fallbackX < 0) { fallbackX = ax; fallbackZ = az; fallbackR = rr; }
+                    }
+                    if (bestX < 0) { bestX = fallbackX; bestZ = fallbackZ; bestR = fallbackR; }
+                    if (bestX < 0) { redistFailed++; continue; }
+                    boolean opensDown = get(bestX, y - 1, bestZ) == 0;
+                    // swapLocal carries fallVel/fallFrac with the voxel: velocity is preserved.
+                    swapLocal(x, y, z, bestX, y, bestZ);
+                    if (self.c[idxI(bestX, y, bestZ)] != id) { redistFailed++; continue; } // refused
+                    redistributedCells++;
+                    radialGained += bestR;
+                    if (opensDown) downwardGained++;
+                    budget--;
+                }
+            }
+        }
+    }
+
+    /** Same-element face neighbours of a cell (connectivity check for redistribution). */
+    private int sameFaceNeighbours(int x, int y, int z, int id) {
+        int n = 0;
+        for (int d = 0; d < 6; d++) {
+            if (get(x + DX[d], y + DY[d], z + DZ[d]) == id) n++;
+        }
+        return n;
     }
 
     /**
@@ -6180,6 +6261,9 @@ public final class VoxelSim {
         }
         return run;
     }
+
+    /** Redistribution funnel: cells moved outward, radial cells gained, opened downward paths, failures. */
+    public int redistributedCells, radialGained, downwardGained, redistFailed;
 
     /** Caps a voxel's displacement by its movement group's resolved safe travel. */
     private int groupCap(int at, int steps) {
