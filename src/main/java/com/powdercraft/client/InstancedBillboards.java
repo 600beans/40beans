@@ -165,6 +165,9 @@ final class InstancedBillboards {
         int srcA = GL11.glGetInteger(GL14.GL_BLEND_SRC_ALPHA);
         int dstA = GL11.glGetInteger(GL14.GL_BLEND_DST_ALPHA);
         try {
+            // Bind our own VAO FIRST: attribute pointers are VAO state, so configuring them
+            // before this point would write the layout into whatever VAO was previously bound.
+            GlStateManager._glBindVertexArray(vao);
             GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, cache.instVbo);
             int tex = com.powdercraft.PowderConfig.INSTANCED_TEXTURE.get();
             if (cache.instShape != cache.shape || cache.instColor != cache.color || cache.instTex != tex) {
@@ -179,8 +182,10 @@ final class InstancedBillboards {
             }
             GL20.glVertexAttribPointer(1, 3, GL11.GL_FLOAT, false, 16, 0L);
             GL20.glVertexAttribPointer(4, 1, GL11.GL_FLOAT, false, 16, 12L);
+            // Colour stream: bind its VBO even when no upload is needed, because the attribute
+            // pointers below are captured against the buffer bound right now.
+            GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, cache.instColorVbo);
             if (cache.instColorStamp != cache.instColorGen) {
-                GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, cache.instColorVbo);
                 if (!uploadColors(cache, be)) { VoxelRenderer.instStatus = 3; return false; }
                 cache.instColorStamp = cache.instColorGen;
             }
@@ -200,11 +205,6 @@ final class InstancedBillboards {
                 GL20.glUniform3f(uRight, brx, bry, brz);
                 GL20.glUniform3f(uUp, bux, buy, buz);
             }
-            GlStateManager._glBindVertexArray(vao);
-            GL20.glVertexAttribPointer(1, 3, GL11.GL_FLOAT, false, 24, 0L);
-            GL20.glVertexAttribPointer(2, 4, GL11.GL_UNSIGNED_BYTE, true, 24, 12L);
-            GL20.glVertexAttribPointer(3, 4, GL11.GL_UNSIGNED_BYTE, true, 24, 16L);
-            GL20.glVertexAttribPointer(4, 1, GL11.GL_FLOAT, false, 24, 20L);
             GL31.glDrawArraysInstanced(GL11.GL_TRIANGLE_STRIP, 0, 4, total);
             if (GL11.glGetError() != 0) { failed = true; return false; }
             return true;

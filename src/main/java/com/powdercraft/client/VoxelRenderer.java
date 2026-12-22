@@ -1810,6 +1810,8 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         }
         cache.color = be.colorVersion;
         cache.meshTime = nowMs;
+        // Recoloured slots must re-upload the instanced colour stream.
+        cache.instColorStamp = -1;
         return cache;
     }
 
