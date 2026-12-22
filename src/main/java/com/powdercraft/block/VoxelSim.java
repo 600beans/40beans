@@ -510,6 +510,8 @@ public final class VoxelSim {
     public static int mvCount(int cat) { return mvN[cat]; }
     /** Cheap per-step counters (flushed to PerfProbe at the end of the step). Diagnostic. */
     public int layerVisits, fallPowder, fallLiquid, spreadAttempts, reactionAttempts, swapCalls, capHits;
+    /** Cells actually crossed by falling powder / liquid this step (displacement counters). */
+    public int fallCellsPowder, fallCellsLiquid;
 
     public VoxelSim(VoxelBlockEntity self) {
         this(self, DEFAULT_N);
@@ -1400,6 +1402,8 @@ public final class VoxelSim {
         reactionAttempts = 0;
         swapCalls = 0;
         capHits = 0;
+        fallCellsPowder = 0;
+        fallCellsLiquid = 0;
     }
 
     /** Pushes this step's counters into PerfProbe (averaged per step over the 30 s window). */
@@ -1411,6 +1415,8 @@ public final class VoxelSim {
         com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_REACT, reactionAttempts);
         com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_SWAP, swapCalls);
         com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_CAP, capHits);
+        com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_CELLS_POWDER, fallCellsPowder);
+        com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_CELLS_LIQUID, fallCellsLiquid);
         com.powdercraft.PerfProbe.countStep();
     }
 
@@ -1710,6 +1716,7 @@ public final class VoxelSim {
                     }
                 }
                 if (cy != y) passMoved[at] = (byte) Math.min(127, y - cy);
+                fallCellsPowder += y - cy;
                 recordMotion(cx, cy, cz, cx - x, cy - y, cz - z);
                 if (slSample) mvMark(MV_FALL);
             } else if (kind == Voxels.K.LIQUID) {
@@ -1797,6 +1804,7 @@ public final class VoxelSim {
                     }
                 }
                 if (cy != y) passMoved[at] = (byte) Math.min(127, y - cy);
+                fallCellsLiquid += y - cy;
                 recordMotion(cx, cy, cz, cx - x, cy - y, cz - z);
                 if (slSample) mvMark(MV_FALL);
                 if (!movementOnly && !fell) {

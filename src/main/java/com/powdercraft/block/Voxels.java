@@ -2043,7 +2043,11 @@ public final class Voxels {
         // The Fall speed slider scales the cap too (otherwise the cap binds and the slider does
         // nothing), but never past 4x the Fall cap slider: an unbounded scale let 2.0E9 attempt
         // millions of cell swaps per voxel per pass.
-        int scaledCap = Math.max(1, (int) Math.round(looseStepCap() * fallSpeed / PowderConfig.FALL_SPEED_REFERENCE));
+        // The effective cap must also scale with the vertical-fall setting: at the old
+        // two-step terminal cap every element fell at the same rate, flattening the
+        // weight-derived differences that computeFallSteps encodes.
+        int scaledCap = Math.max(1, (int) Math.round(looseStepCap() * fallSpeed
+                * Voxels.verticalFall() / PowderConfig.FALL_SPEED_REFERENCE));
         int cap = Math.max(1, Math.min(fallCapLoose, scaledCap));
         float kindScale = kind(id) == K.LIQUID ? liquidSpeed : 1.0F;
         return Math.min(cap, spendFraction(steps * fallSpeed * jitter * kindScale / 1024.0F));

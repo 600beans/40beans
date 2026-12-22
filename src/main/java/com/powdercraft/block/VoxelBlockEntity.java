@@ -572,8 +572,7 @@ public abstract class VoxelBlockEntity extends BlockEntity {
     public static int lastTickForced() { return lastForced; }
     public static int lastTickDeferred() { return lastDeferred; }
     /** Per-game-tick budget diagnostics: reset and logged when the tick rolls over. */
-    private static int diagOrder;
-    private static int diagRan;
+    private static int diagOrder;    private static int diagRan;
     private static int diagForced;
     private static long diagForcedNs;
     private static long diagExtraNs;
@@ -582,6 +581,8 @@ public abstract class VoxelBlockEntity extends BlockEntity {
     /** Of the fields that ran this tick: full (>= 3500 occupied cells) vs not. */
     private static int diagFullRan;
     private static int diagNotFullRan;
+    /** Movement-only passes requested / completed this tick (budget may skip the rest). */
+    private static int moveReq, moveDone;
     /** Wake calls since this field's last step (diagnostic, reset after logging). */
     public int externalWakes;
     /** Consecutive active steps, gating the full-field diagnostic log. */
@@ -639,7 +640,10 @@ public abstract class VoxelBlockEntity extends BlockEntity {
                 diagForcedNs / 1_000_000.0D, diagExtraNs / 1_000_000.0D,
                 deferredThisTick,
                 diagDeferMin == Integer.MAX_VALUE ? -1 : diagDeferMin, diagDeferMax);
-        line += String.format(java.util.Locale.ROOT, " sleeping=%d wakeUps=%d notify=%d", sleepingFieldCount, neighbourWakeUps, neighbourNotifications);
+        line += String.format(java.util.Locale.ROOT, " sleeping=%d wakeUps=%d notify=%d move=%d/%d",
+                sleepingFieldCount, neighbourWakeUps, neighbourNotifications, moveDone, moveReq);
+        moveReq = 0;
+        moveDone = 0;
         neighbourWakeUps = 0;
         neighbourNotifications = 0;
         // Visible during a profiling session (perfLog on); quiet otherwise.
@@ -799,6 +803,7 @@ public abstract class VoxelBlockEntity extends BlockEntity {
             // left): many busy fields degrade to fewer passes instead of melting the tick.
             long stepStart = System.nanoTime();
             for (int pass = 0; pass < totalPasses && !deferStep && !settled; pass++) {
+                if (pass >= fullPasses) moveReq++;
                 long remaining = budgetNs - (System.nanoTime() - budgetStartNano);
                 if (pass > 0 && (System.nanoTime() - stepStart > 6_000_000L || remaining <= 0L)) break;
                 // Shared across every field: a voxel crossing a block border stays "moved" for
@@ -818,6 +823,7 @@ public abstract class VoxelBlockEntity extends BlockEntity {
                     diagExtraNs += passNs;
                 }
                 com.powdercraft.PerfProbe.end(com.powdercraft.PerfProbe.SIM);
+                if (pass >= fullPasses) moveDone++;
                 stepWrites += sim.writesThisStep;
                 stepChanged |= sim.changed;
                 anyChanged |= sim.changed;

@@ -66,7 +66,7 @@ public final class PowderConfig {
     public static final ForgeConfigSpec.IntValue LIQUID_SPREAD_SPEED;
     public static final ForgeConfigSpec.IntValue STREAM_SPEED;
     public static final ForgeConfigSpec.IntValue SPEED_SCALE;
-    public static final int VERTICAL_FALL_DEFAULT = 400;
+    public static final int VERTICAL_FALL_DEFAULT = 600;
     /** Dedicated vertical-fall multiplier percent: speeds falling without touching spread or drift. */
     public static final ForgeConfigSpec.IntValue VERTICAL_FALL_PERCENT;
     /** Liquid-only speed multiplier in percent (water, lava, mercury...); 100 = shipped. */
@@ -93,7 +93,7 @@ public final class PowderConfig {
     public static final int PARTICLE_DELAY_DEFAULT = 2;
     public static final int SIM_PASSES_DEFAULT = 1;
     public static final int SIM_STRIDE_DEFAULT = 1;
-    public static final int MOTION_PASSES_DEFAULT = 1;
+    public static final int MOTION_PASSES_DEFAULT = 2;
     public static final int CHEMISTRY_PASSES_DEFAULT = 1;
     public static final int BLOCK_SYNC_INTERVAL_DEFAULT = 1;
     public static final int SYNCS_PER_TICK_DEFAULT = 1;
@@ -104,7 +104,8 @@ public final class PowderConfig {
     public static final int AIR_STEP_INTERVAL_DEFAULT = 1;
     public static final int PRESSURE_STEP_INTERVAL_DEFAULT = 1;
     public static final int MAX_REACTIONS_DEFAULT = 100;
-    /** Cells a loose voxel may cross in one pass; the "Fall cap" slider sets this. */
+    /** Cells a loose voxel may cross in one pass; the "Fall cap" slider sets this.
+     *  The effective cap also scales with the fall-speed and vertical-fall settings. */
     public static final int FALL_STEP_CAP_DEFAULT = 3;
     /** Global motion multiplier in percent; the "Speed scale" slider sets this. */
     public static final int SPEED_SCALE_DEFAULT = 50;
@@ -637,7 +638,7 @@ public final class PowderConfig {
                         "Higher moves matter faster while the emitted stream stays filled instead of gapping.")
                 .defineInRange("streamSpeed", STREAM_SPEED_DEFAULT, 1, 8);
         SPEED_SCALE = b.comment("Global speed multiplier for all voxel motion, in percent.",
-                        "100 is the shipped speed; lower slows every voxel down.")
+                        "100 = full speed; the shipped default is 50%. Use verticalFallPercent for falling only.")
                 .defineInRange("speedScale", SPEED_SCALE_DEFAULT, 1, 100);
         VERTICAL_FALL_PERCENT = b.comment("Vertical fall speed multiplier, in percent (100 = shipped speed).",
                         "Speeds up falling only - horizontal spreading, gas drift, reactions and heat are",
