@@ -218,6 +218,11 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         return i >= 0 && i < PP_NAMES.length ? PP_NAMES[i] : "?";
     }
 
+    /** Which voxel renderer is active (shown on the overlay). */
+    public static String activeRendererName() {
+        return PowderConfig.RENDER_INSTANCED.get() == 1 ? "instanced(experimental)" : "billboard(legacy)";
+    }
+
     /** Quads emitted per visual path this frame. */
     public static int frameQuadsBillboard, frameQuadsCreature, frameQuadsBloom, frameQuadsSmall;
 

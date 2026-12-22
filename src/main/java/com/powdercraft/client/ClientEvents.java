@@ -207,7 +207,9 @@ public final class ClientEvents {
         net.minecraft.client.gui.GuiGraphics g = event.getGuiGraphics();
         int x = 4, y = 4, line = 11, green = 0x7CFF9A;
         g.drawString(mc.font, "Powdercraft debug", x, y, 0xFFFFFF); y += line;
-        g.drawString(mc.font, "FPS " + mc.getFps(), x, y, green); y += line;
+        g.drawString(mc.font, "FPS " + mc.getFps() + String.format(java.util.Locale.ROOT, "  frame %.1f ms  renderer: %s",
+                mc.getFps() > 0 ? 1000.0F / mc.getFps() : 0.0F,
+                com.powdercraft.client.VoxelRenderer.activeRendererName()), x, y, green); y += line;
         // ---- Client render block (per frame) ----
         g.drawString(mc.font, String.format(java.util.Locale.ROOT, "render %.2f ms  setup %.2f ms  rebuild %.2f ms (%d, %d deferred)",
                 com.powdercraft.client.VoxelRenderer.frameRenderNs / 1_000_000.0,
