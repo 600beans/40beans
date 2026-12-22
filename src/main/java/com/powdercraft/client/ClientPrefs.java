@@ -100,6 +100,14 @@ public final class ClientPrefs {
         } catch (RuntimeException ignored) {
             // A corrupt line just falls back to the config defaults.
         }
+        // Migrate entries still at an OLD default to the new defaults; anything else counts as a
+        // deliberate customization and is preserved.
+        if (PowderConfig.SPEED_SCALE.get() == 50) PowderConfig.SPEED_SCALE.set(PowderConfig.SPEED_SCALE_DEFAULT);
+        if (PowderConfig.MOTION_PASSES.get() == 1) PowderConfig.MOTION_PASSES.set(PowderConfig.MOTION_PASSES_DEFAULT);
+        org.slf4j.LoggerFactory.getLogger("powdercraft").info(
+                "Runtime motion settings: speedScale={}% motionPasses={} verticalFall={}%",
+                PowderConfig.SPEED_SCALE.get(), PowderConfig.MOTION_PASSES.get(),
+                PowderConfig.VERTICAL_FALL_PERCENT.get());
         Voxels.refreshFallSpeed();
         try { VoxelBlockEntity.refreshTuning(); } catch (Throwable ignored) {}
         try { VoxelRenderer.refreshTuning(); } catch (Throwable ignored) {}

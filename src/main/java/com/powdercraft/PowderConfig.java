@@ -66,7 +66,7 @@ public final class PowderConfig {
     public static final ForgeConfigSpec.IntValue LIQUID_SPREAD_SPEED;
     public static final ForgeConfigSpec.IntValue STREAM_SPEED;
     public static final ForgeConfigSpec.IntValue SPEED_SCALE;
-    public static final int VERTICAL_FALL_DEFAULT = 600;
+    public static final int VERTICAL_FALL_DEFAULT = 400;
     /** Dedicated vertical-fall multiplier percent: speeds falling without touching spread or drift. */
     public static final ForgeConfigSpec.IntValue VERTICAL_FALL_PERCENT;
     /** Liquid-only speed multiplier in percent (water, lava, mercury...); 100 = shipped. */
@@ -108,7 +108,7 @@ public final class PowderConfig {
      *  The effective cap also scales with the fall-speed and vertical-fall settings. */
     public static final int FALL_STEP_CAP_DEFAULT = 3;
     /** Global motion multiplier in percent; the "Speed scale" slider sets this. */
-    public static final int SPEED_SCALE_DEFAULT = 50;
+    public static final int SPEED_SCALE_DEFAULT = 100;
     /** Liquid-only speed multiplier default, in percent. */
     public static final int LIQUID_SPEED_DEFAULT = 100;
     /** Sim-side motion smoothness percent (Motion smoothness slider); 100 = shipped feel. */

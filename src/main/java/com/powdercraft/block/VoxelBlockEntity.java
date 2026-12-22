@@ -792,9 +792,10 @@ public abstract class VoxelBlockEntity extends BlockEntity {
             // Chemistry runs once per block step. TPS only adds movement-only passes, so raising
             // it makes the motion finer instead of multiplying reactions, heat, spreading and
             // anchor decay - the extra chemistry was what made higher TPS look worse.
-            int fullPasses = Math.max(1, tune.chemistryPasses);
-            int totalPasses = Math.max(fullPasses, Math.max(1, tune.simPasses)
-                    * Math.max(1, tune.motionPasses) * Math.max(1, tune.streamSpeed));
+            int fullPasses = Math.max(1, tune.chemistryPasses) * Math.max(1, tune.simPasses);
+            // MOTION_PASSES is the number of ADDITIONAL movement-only passes after the full
+            // pass(es) - it no longer multiplies the full pass count.
+            int totalPasses = fullPasses + Math.max(0, tune.motionPasses);
             // syncsPerTick is documented per GAME tick; a block step spans stepEvery ticks,
             // so scale the per-step budget by the delay before splitting the passes.
             int syncsPerStep = Math.max(1, tune.syncsPerTick * Math.max(1, stepEvery));

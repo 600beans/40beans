@@ -1670,7 +1670,7 @@ public final class VoxelSim {
                 // a span touching a post, rope or solid; a lone plank still falls.
                 if (id == Voxels.ROPE) continue;
                 if (id == Voxels.BRIDGE_PLANK && plankHeld(x, y, z)) continue;
-                if (!movementOnly && Voxels.motionAllowed() && tuning.airSimulation && !gravHeld(at) && push(id, x, y, z)) { if (slSample) mvMark(MV_PUSH); continue; }
+                if (Voxels.motionAllowed() && tuning.airSimulation && !gravHeld(at) && push(id, x, y, z)) { if (slSample) mvMark(MV_PUSH); continue; }
                 if (slSample) mvMark(MV_PUSH);
                 if (movementOnly) {
                     if (anchor(x, y, z) > 8) { if (slSample) mvMark(MV_ANCHOR); continue; }
@@ -1751,7 +1751,7 @@ public final class VoxelSim {
                     }
                 }
                 if (stuckToAdhesive(x, y, z)) continue;
-                if (!movementOnly && Voxels.motionAllowed() && tuning.airSimulation && !gravHeld(at) && push(id, x, y, z)) { if (slSample) mvMark(MV_PUSH); continue; }
+                if (Voxels.motionAllowed() && tuning.airSimulation && !gravHeld(at) && push(id, x, y, z)) { if (slSample) mvMark(MV_PUSH); continue; }
                 if (slSample) mvMark(MV_PUSH);
                 if (movementOnly) {
                     if (anchor(x, y, z) > 8) { if (slSample) mvMark(MV_ANCHOR); continue; }
@@ -1807,7 +1807,7 @@ public final class VoxelSim {
                 fallCellsLiquid += y - cy;
                 recordMotion(cx, cy, cz, cx - x, cy - y, cz - z);
                 if (slSample) mvMark(MV_FALL);
-                if (!movementOnly && !fell) {
+                if (!fell) {
                     // Liquid spread speed slider: 0 = no sideways spreading. Above 100% the voxel
                     // chains extra spread attempts, each continuing from where it actually landed
                     // (the old repeated calls at the origin cell mostly no-opped once it moved).
@@ -1827,7 +1827,7 @@ public final class VoxelSim {
                     }
                 }
                 if (slSample) mvMark(MV_SPREAD);
-                if (!movementOnly && Voxels.motionAllowed() && Voxels.isMagnetic(id)) magnetNudge(id, cx, cy, cz);
+                if (Voxels.motionAllowed() && Voxels.isMagnetic(id)) magnetNudge(id, cx, cy, cz);
             } else if (kind == Voxels.K.GAS) {
                 // NOTE: no unconditional busy=true here - settled gas fields must be allowed to
                 // sleep (idle counter). Actual movement sets `changed` via swap(), and step()
@@ -1846,7 +1846,7 @@ public final class VoxelSim {
                 // Grav-source particles float in place; world gravity must not drag the well itself down.
                 if (isGravSource(id)) continue;
                 if (!gravHeld(at)) {
-                    if (!movementOnly && Voxels.motionAllowed() && tuning.airSimulation && push(id, x, y, z)) continue;
+                    if (Voxels.motionAllowed() && tuning.airSimulation && push(id, x, y, z)) continue;
                     // PT: fire/steam rise quickly; smoke slower; heavy gas sinks
                     drift(id, x, y, z);
                 }
