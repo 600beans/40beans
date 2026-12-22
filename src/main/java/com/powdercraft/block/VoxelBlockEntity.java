@@ -32,6 +32,15 @@ public abstract class VoxelBlockEntity extends BlockEntity {
     public static int neighbourNotifications;
     /** Actual wake-ups of sleeping fields caused by neighbours this tick. */
     public static int neighbourWakeUps;
+    /** Approximate bytes of block-entity sync payloads sent (diagnostic). */
+    public static long syncBytesOut;
+    /** Lifecycle delay accumulators in ns: edit -> sync -> client -> rebuilt -> visible. */
+    public static long editToSyncNs, syncToClientNs, clientToRebuildNs, rebuildToVisibleNs;
+    public static int editToSyncN, syncToClientN, clientToRebuildN, rebuildToVisibleN;
+    /** Server-side nanos of the last external edit on this field (0 = none pending). */
+    public long editNano;
+    /** Client-side marks for the lifecycle breakdown. */
+    public long clientSyncNano, rebuiltNano;
     private boolean fieldCounted = true;
 
     @Override
@@ -1242,6 +1251,14 @@ public abstract class VoxelBlockEntity extends BlockEntity {
             shapeVersion = tag.getInt("shapeVersion");
             colorVersion = tag.getInt("colorVersion");
         }
+        // Lifecycle instrumentation: sync -> client receipt (same clock in singleplayer only).
+        long syncNs = tag.getLong("syncNs");
+        if (syncNs != 0L) {
+            long nowNano = System.nanoTime();
+            clientSyncNano = nowNano;
+            syncToClientNs += nowNano - syncNs;
+            syncToClientN++;
+        }
         rebuildOccupancy();
         active = true;
         lightDirty = true;
@@ -1393,6 +1410,31 @@ public abstract class VoxelBlockEntity extends BlockEntity {
             java.util.Arrays.fill(cellDirty, (byte) 0);
             dirtyCellCount = 0;
         }
+        // Lifecycle instrumentation: stamp the snapshot and close edit -> sync. The nanoTime
+        // origin is shared only in singleplayer (integrated server), which is where we read it.
+        long syncNow = System.nanoTime();
+        tag.putLong("syncNs", syncNow);
+        if (editNano != 0L) {
+            editToSyncNs += syncNow - editNano;
+            editToSyncN++;
+            editNano = 0L;
+        }
+        // Rough payload size: the data arrays that dominate the packet.
+        syncBytesOut += 128L
+                + tag.getByteArray("cells16").length
+                + tag.getByteArray("tq2").length
+                + tag.getByteArray("press").length
+                + tag.getByteArray("src").length
+                + tag.getByteArray("rainbow").length
+                + (long) tag.getIntArray("tint").length * 4L
+                + tag.getByteArray("anchor16").length
+                + tag.getByteArray("life").length
+                + tag.getByteArray("exposure").length
+                + tag.getByteArray("wet").length
+                + tag.getByteArray("charge").length
+                + tag.getByteArray("ffrac").length
+                + (long) tag.getIntArray("dCells").length * 4L
+                + tag.getByteArray("dIds").length;
         return tag;
     }
 

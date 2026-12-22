@@ -267,6 +267,16 @@ public final class ClientEvents {
                         - com.powdercraft.client.VoxelRenderer.frameRebuilds
                         - com.powdercraft.client.VoxelRenderer.frameDeferredRebuilds),
                 x, y, green); y += line;
+        g.drawString(mc.font, String.format(java.util.Locale.ROOT,
+                "lifecycle ms: edit->sync %.1f(%d)  sync->client %.1f(%d)  client->rebuilt %.1f(%d)  rebuilt->visible %.1f(%d)",
+                com.powdercraft.block.VoxelBlockEntity.editToSyncNs / 1.0E6 / Math.max(1, com.powdercraft.block.VoxelBlockEntity.editToSyncN),
+                com.powdercraft.block.VoxelBlockEntity.editToSyncN,
+                com.powdercraft.block.VoxelBlockEntity.syncToClientNs / 1.0E6 / Math.max(1, com.powdercraft.block.VoxelBlockEntity.syncToClientN),
+                com.powdercraft.block.VoxelBlockEntity.syncToClientN,
+                com.powdercraft.block.VoxelBlockEntity.clientToRebuildNs / 1.0E6 / Math.max(1, com.powdercraft.block.VoxelBlockEntity.clientToRebuildN),
+                com.powdercraft.block.VoxelBlockEntity.clientToRebuildN,
+                com.powdercraft.block.VoxelBlockEntity.rebuildToVisibleNs / 1.0E6 / Math.max(1, com.powdercraft.block.VoxelBlockEntity.rebuildToVisibleN),
+                com.powdercraft.block.VoxelBlockEntity.rebuildToVisibleN), x, y, green); y += line;
         // ---- Server block (singleplayer: same JVM, read directly) ----
         net.minecraft.server.MinecraftServer srv = mc.getSingleplayerServer();
         if (srv != null) {

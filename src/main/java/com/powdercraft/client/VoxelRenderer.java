@@ -193,9 +193,9 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
     // ---- Sampled emission profiling: 1 in 512 voxels, every category timed on a sample ----
     private static final int PROF_MASK = 4095;
     public static final int PC_PREP = 0, PC_COLOR = 1, PC_COND = 2, PC_GEOM = 3, PC_CULL = 4,
-            PC_BIRD_GEOM = 5, PC_SUBMIT = 6, PC_COUNT = 7;
+            PC_BIRD_GEOM = 5, PC_SUBMIT = 6, PC_VBO_DRAW = 7, PC_COUNT = 8;
     public static final int PP_BB = 0, PP_CREATURE = 1, PP_WALL = 2, PP_CULL = 3, PP_OTHER = 4, PP_COUNT = 5;
-    private static final String[] PC_NAMES = {"prep", "color", "cond", "geom", "cull", "bgeom", "submit"};
+    private static final String[] PC_NAMES = {"prep", "color", "cond", "geom", "cull", "bgeom", "submit", "vbodraw"};
     private static final String[] PP_NAMES = {"bb", "creat", "wall", "cull", "other"};
     public static final long[] profCatNs = new long[PC_COUNT];
     public static final int[] profCatN = new int[PC_COUNT];
@@ -432,6 +432,14 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             long rbStart = System.nanoTime();
             Cached prevCache = cache;
             cache = replace ? rebuild(be, nowMs, time, cache) : recolor(be, cache, nowMs, time);
+            if (replace && be.clientSyncNano != 0L) {
+                // Lifecycle: snapshot received -> mesh rebuilt.
+                long nowN = System.nanoTime();
+                VoxelBlockEntity.clientToRebuildNs += nowN - be.clientSyncNano;
+                VoxelBlockEntity.clientToRebuildN++;
+                be.rebuiltNano = nowN;
+                be.clientSyncNano = 0L;
+            }
             if (prevCache != null && prevCache != cache && prevCache.vbo != null) {
                 try { prevCache.vbo.close(); } catch (Throwable ignored) {}
             }
@@ -451,6 +459,13 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             }
         }
         if (cache == null) return;
+        if (be.rebuiltNano != 0L) {
+            // Lifecycle: mesh rebuilt -> first frame drawn with it.
+            long nowN = System.nanoTime();
+            VoxelBlockEntity.rebuildToVisibleNs += nowN - be.rebuiltNano;
+            VoxelBlockEntity.rebuildToVisibleN++;
+            be.rebuiltNano = 0L;
+        }
         long scanStart = System.nanoTime();
         frameFields++;
         if (ClientSimState.fieldGrid) drawFieldGrid(buffers, pose, be);
@@ -527,7 +542,10 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         // Draw retained geometry BEFORE the vanilla batch opens its first vertex (no live
         // BufferBuilder state to disturb), using this frame's pose matrix.
         if (retainedEnabled && hadVbo && cache.vbo != null) {
+            long vboT0 = System.nanoTime();
             drawRetained(cache, m);
+            profCatNs[PC_VBO_DRAW] += System.nanoTime() - vboT0;
+            profCatN[PC_VBO_DRAW]++;
         }
         Vec3 camPos = frameCamPos != null ? frameCamPos
                 : Minecraft.getInstance().gameRenderer.getMainCamera().getPosition(); // fallback: no beginFrame
@@ -1224,7 +1242,10 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         }
         boolean allFaces = tee != null;
         if (hadVbo) {
+            long vboT0 = System.nanoTime();
             drawRetained(cache, m);
+            profCatNs[PC_VBO_DRAW] += System.nanoTime() - vboT0;
+            profCatN[PC_VBO_DRAW]++;
         }
 
         Camera camera = Minecraft.getInstance().gameRenderer.getMainCamera();

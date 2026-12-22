@@ -120,6 +120,7 @@ public final class DustWorld {
         vb.wet[i] = (byte) (Voxels.kind(id) == Voxels.K.LIQUID && (id == Voxels.WATER_ELEMENT || id == Voxels.DISTILLED_WATER || id == Voxels.SALTWATER || id == Voxels.BUBBLE_WATER) ? 255 : 0);
         vb.charge[i] = 0;
         vb.touch();
+        vb.editNano = System.nanoTime(); // lifecycle instrumentation: edit -> sync -> visible
         vb.wake();
         level.scheduleTick(p, level.getBlockState(p).getBlock(), 1);
         if (PortalManager.isPortal(id)) {
@@ -219,6 +220,7 @@ public final class DustWorld {
         vb.anchor[i] = 0;
         vb.vx[i] = 0.0F; vb.vy[i] = 0.0F; vb.vz[i] = 0.0F;
         vb.touch();
+        vb.editNano = System.nanoTime(); // lifecycle instrumentation: edit -> sync -> visible
         vb.wake();
         level.scheduleTick(p, level.getBlockState(p).getBlock(), 1);
         if (id == Voxels.REDSTONE) RedstoneWire.invalidate();
@@ -838,6 +840,7 @@ public final class DustWorld {
         if (level.isOutsideBuildHeight(p) || !(level.getBlockEntity(p) instanceof VoxelBlockEntity vb)) return;
         vb.anchor[VoxelSim.idx(x & 15, y & 15, z & 15)] = (short) value;
         vb.touch();
+        vb.editNano = System.nanoTime(); // lifecycle instrumentation: edit -> sync -> visible
         vb.wake();
         level.scheduleTick(p, level.getBlockState(p).getBlock(), 1);
     }

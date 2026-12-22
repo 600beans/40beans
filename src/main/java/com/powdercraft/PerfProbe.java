@@ -202,6 +202,10 @@ public final class PerfProbe {
         }
         com.powdercraft.block.VoxelSim.resetRx();
         com.powdercraft.block.VoxelSim.resetSl();
+        // Sync traffic and the edit lifecycle (singleplayer clock).
+        sb.append(String.format(java.util.Locale.ROOT, " | sync %.1f KB/s",
+                com.powdercraft.block.VoxelBlockEntity.syncBytesOut / 1024.0 / 30.0));
+        com.powdercraft.block.VoxelBlockEntity.syncBytesOut = 0L;
         org.slf4j.LoggerFactory.getLogger("powdercraft").info(sb.toString());
         // Server tick cost next to the subsystem split so the overlay and the log agree.
         net.minecraft.server.MinecraftServer srv = net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer();
