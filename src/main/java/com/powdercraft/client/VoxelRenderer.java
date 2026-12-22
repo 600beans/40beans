@@ -186,7 +186,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
     private static int capHitFrames, capFrames;
     // ---- Frame-level snapshot of render flags (MirrorPass state is deliberately never cached) ----
     private static int fsBloomLevel;
-    private static boolean fsDither, fsSheen, fsTrails, fsShimmer, fsFullBits;
+    private static boolean fsDither, fsSheen, fsTrails, fsShimmer, fsFullBits, fsFastEmit;
     private static long frameNowMs;
     private static long frameGameTime = -1L;
     public static long frameSetupNs;
@@ -286,6 +286,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         fsTrails = ClientSimState.motionTrails;
         fsShimmer = ClientSimState.heatShimmer;
         fsFullBits = ClientSimState.fullBits;
+        fsFastEmit = PowderConfig.RENDER_FAST_EMIT.get() == 1;
         frameNowMs = System.nanoTime() / 1_000_000L;
         frameGameTime = -1L; // resolved lazily: needs a Level
         frameSetupNs = 0L;
@@ -567,6 +568,9 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         float baseHalf = 0.5F * Math.max(1.0F, (float) Math.max(sx, Math.max(sy, sz))) / snf * ClientSimState.voxelSize;
         float brx = RIGHT.x * baseHalf, bry = RIGHT.y * baseHalf, brz = RIGHT.z * baseHalf;
         float bux = UP.x * baseHalf, buy = UP.y * baseHalf, buz = UP.z * baseHalf;
+        // Field-constant corner offsets for the ordinary fast path: c ± (r + u) and c ± (r - u).
+        F_RPX = brx + bux; F_RPY = bry + buy; F_RPZ = brz + buz;
+        F_RMX = brx - bux; F_RMY = bry - buy; F_RMZ = brz - buz;
 
         // The mesh itself is cached in RAM; only the visible subset is emitted into the active render
         // buffer. This keeps the draw compatible with Embeddium/Sodium instead of issuing raw GL calls.
@@ -734,12 +738,22 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                     && (!fsDither || (be.life[i] & 0xFF) == 0)
                     && (fsBloomLevel == 0 || !shouldBloom(id, be.t[i], be.tint[i]))) {
                 frameFastVoxels++;
-                int fvx = i % sn2, fvy = (i / sn2) % sn2, fvz = i / (sn2 * sn2);
+                // Cell coords: shifts for the common 16^3 field (exact), divisions otherwise.
+                int fvx, fvy, fvz;
+                if (sn2 == 16) {
+                    fvx = i & 15; fvy = (i >> 4) & 15; fvz = i >> 8;
+                } else {
+                    fvx = i % sn2; fvy = (i / sn2) % sn2; fvz = i / (sn2 * sn2);
+                }
                 CREATURE_OFF[0] = (float) (cx - (0.5D + (((fvx + 0.5D) / (double) sn2) - 0.5D) * sx));
                 CREATURE_OFF[1] = (float) (cy - (0.5D + (((fvy + 0.5D) / (double) sn2) - 0.5D) * sy));
                 CREATURE_OFF[2] = (float) (cz - (0.5D + (((fvz + 0.5D) / (double) sn2) - 0.5D) * sz));
-                birdQuad(vc, m, fvx, fvy, fvz, sn2, brx, bry, brz, bux, buy, buz,
-                        r, g, b, a, 0.0F, 0.0F, 1.0F, 1.0F, fsx, fsy, fsz);
+                if (fsFastEmit) {
+                    birdQuadFast(vc, m, fvx, fvy, fvz, r, g, b, a);
+                } else {
+                    birdQuad(vc, m, fvx, fvy, fvz, sn2, brx, bry, brz, bux, buy, buz,
+                            r, g, b, a, 0.0F, 0.0F, 1.0F, 1.0F, fsx, fsy, fsz);
+                }
                 frameEmitted++;
                 if (slotDyn) frameDynQuads++; else frameStaticQuads++;
                 continue;
@@ -2309,6 +2323,26 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         return (byte) (rec | (cls << 3));
     }
 
+    /**
+     * Ordinary billboard with field-constant corner offsets: the same quad as birdQuad with
+     * the default scale (halfR = halfU = 1) and no extra offset, minus the per-voxel corner math.
+     */
+    private static void birdQuadFast(VertexConsumer vc, Matrix4f m, int x, int y, int z,
+                                     int r, int g, int b, int a) {
+        float wx = FRAME_WX, wy = FRAME_WY, wz = FRAME_WZ;
+        float c0 = FRAME_C0;
+        float cx = 0.5F + ((x + 0.5F) - c0) * wx + CREATURE_OFF[0];
+        float cy = 0.5F + ((y + 0.5F) - c0) * wy + CREATURE_OFF[1];
+        float cz = 0.5F + ((z + 0.5F) - c0) * wz + CREATURE_OFF[2];
+        cx += FORWARD.x * DEPTH_PUSH; cy += FORWARD.y * DEPTH_PUSH; cz += FORWARD.z * DEPTH_PUSH;
+        int rt = LIFT[r], gt = LIFT[g], bt = LIFT[b];
+        int rb = DIM[r], gb = DIM[g], bb = DIM[b];
+        emit(vc, m, cx - F_RPX, cy - F_RPY, cz - F_RPZ).color(rb, gb, bb, a).endVertex();
+        emit(vc, m, cx + F_RMX, cy + F_RMY, cz + F_RMZ).color(rb, gb, bb, a).endVertex();
+        emit(vc, m, cx + F_RPX, cy + F_RPY, cz + F_RPZ).color(rt, gt, bt, a).endVertex();
+        emit(vc, m, cx - F_RMX, cy - F_RMY, cz - F_RMZ).color(rt, gt, bt, a).endVertex();
+    }
+
     private static void birdQuad(VertexConsumer vc, Matrix4f m, int x, int y, int z, int sn,
                                  float brx, float bry, float brz, float bux, float buy, float buz,
                                  int r, int g, int b, int a,
@@ -2438,6 +2472,8 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
     /** True when the current field's pose matrix is a pure translation (the normal BER case). */
     private static boolean MAT_TRANSLATION;
     private static float MTX, MTY, MTZ;
+    /** Field-constant billboard corner offsets used by {@link #birdQuadFast}. */
+    private static float F_RPX, F_RPY, F_RPZ, F_RMX, F_RMY, F_RMZ;
 
     /** Detects a translation-only pose once per field so emit() can skip the 3x3 multiply. */
     private static void prepareEmit(Matrix4f m) {
