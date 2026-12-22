@@ -266,6 +266,8 @@ public class SettingsScreen extends Screen {
                     v -> { PowderConfig.FALL_SPEED_MULTIPLIER.set((double) v); Voxels.refreshFallSpeed(); }); y += ROW_GAP;
             dbgCfg(px, py, y, "Speed scale (%)", "Global motion multiplier for all voxels.", 1, 100, false,
                     PowderConfig.SPEED_SCALE); y += ROW_GAP;
+            dbgCfg(px, py, y, "Vertical fall (%)", "Vertical-only fall speed multiplier (100 = shipped).", 100, 2000, false,
+                    PowderConfig.VERTICAL_FALL_PERCENT); y += ROW_GAP;
             dbgCfg(px, py, y, "Liquid speed (%)", "Liquid-only speed multiplier (100 = shipped).", 1, 500, false,
                     PowderConfig.LIQUID_SPEED_PERCENT); y += ROW_GAP;
             dbgCfg(px, py, y, "Stream speed", "Motion-direction spray extension multiplier.", 1, 8, false,

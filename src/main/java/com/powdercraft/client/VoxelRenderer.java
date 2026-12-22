@@ -85,6 +85,10 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         final byte[] faces;
         /** One byte per slot of stable material decisions (see drawRecord). */
         final byte[] rec;
+        /** Stable instancing reject (0 = may instance), computed at rebuild from the slot arrays. */
+        int instReject;
+        /** Instanced-texture strength baked into the current instance buffer (-1 = none yet). */
+        int instTex = -1;
         final int[] tints;
         final int[] small;
         final short[] smallIds;
@@ -120,7 +124,8 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                int[] rgba, byte[] rainbow, byte[] dynamic, byte[] liquid, byte[] faces,
                int[] tints, int[] small, short[] smallIds, int[] smallRgba,
                byte[] smallRainbow, byte[] smallDynamic, int[] smallTints,
-               boolean hasDynamic, float[] centers, int perm, int sampleCount, boolean[] dynSlot, byte[] rec) {
+               boolean hasDynamic, float[] centers, int perm, int sampleCount, boolean[] dynSlot, byte[] rec,
+               int instReject) {
             this.shape = shape;
             this.color = color;
             this.cap = cap;
@@ -134,6 +139,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             this.liquid = liquid;
             this.faces = faces;
             this.rec = rec;
+            this.instReject = instReject;
             this.tints = tints;
             this.small = small;
             this.smallIds = smallIds;
@@ -190,6 +196,8 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
     /** Experimental instanced path: fields drawn instanced / legacy this frame, and instanced CPU time. */
     public static int frameInstancedFields, frameLegacyFields;
     public static long frameInstancedNs;
+    /** CPU time spent deciding instancing eligibility (was previously untimed). */
+    public static long frameInstEligNs;
     private static int capHitFrames, capFrames;
     // ---- Frame-level snapshot of render flags (MirrorPass state is deliberately never cached) ----
     private static int fsBloomLevel;
@@ -334,6 +342,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         frameInstancedFields = 0;
         frameLegacyFields = 0;
         frameInstancedNs = 0L;
+        frameInstEligNs = 0L;
         frameCamera = null;
         frameCamPos = null;
         frameBuffers = null;
@@ -359,30 +368,35 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             "off", "unsupported", "empty", "glfail", "drawn",
             "no:offActive", "no:fracY", "no:dynamic", "no:record", "no:effect", "no:alpha"};
 
+    /**
+     * True when every visible slot is an ordinary billboard with static position and colour.
+     * The stable material part is cached at rebuild time (instReject); only frame effects,
+     * interpolation state and per-slot fracY are checked here.
+     */
     private static boolean instancedEligible(VoxelBlockEntity be, Cached cache) {
         if (fsBloomLevel != 0 || fsSheen || fsShimmer || fsDither || fsTrails || fsFullBits) { instStatus = 9; return false; }
         if (be.offActive) { instStatus = 5; return false; }
-        short[] ids = cache.ids;
-        for (int j = 0; j < ids.length; j++) {
-            int id = ids[j];
-            if (drawRecord(id) != 0) { instStatus = 8; return false; }      // wall/creature/gas-energy or scaled
-            if (id == Voxels.GRAVITY || id == Voxels.REFLECTION_GEL) { instStatus = 8; return false; }
+        if (cache.instReject != 0) { instStatus = 8; return false; }
+        for (int j = 0; j < cache.visible.length; j++) {
             if (be.fracY[cache.visible[j]] != 0.0F) { instStatus = 6; return false; }
         }
-        byte[] dyn = cache.dynamic;
-        for (int j = 0; j < dyn.length; j++) if (dyn[j] != 0) { instStatus = 7; return false; }
-        // Secondary pixels: same slots drawn, but only when their colour is not refreshed
-        // per frame (no GRAVITY well animation, no dynamic small colours).
-        for (int j = 0; j < cache.smallDynamic.length; j++) if (cache.smallDynamic[j] != 0) { instStatus = 7; return false; }
-        for (int j = 0; j < cache.smallIds.length; j++) {
-            int id = cache.smallIds[j];
-            if (id == Voxels.GRAVITY || Voxels.isEnergy(id) || Voxels.kind(id) == Voxels.K.GAS) { instStatus = 8; return false; }
-        }
-        // Opaque-only path: anything meant to be see-through keeps its exact alpha on the legacy path.
-        for (int j = 0; j < cache.rgba.length; j++) {
-            if ((cache.rgba[j] >>> 24) != 255) { instStatus = 10; return false; }
-        }
         return true;
+    }
+
+    /** Stable instancing reject (0 = may instance): special materials, dynamic colour, alpha. */
+    private static int instRejectScan(short[] ids, byte[] dynamic, short[] smallIds, byte[] smallDynamic, int[] rgba) {
+        for (int j = 0; j < ids.length; j++) {
+            int id = ids[j];
+            if (drawRecord(id) != 0 || id == Voxels.GRAVITY || id == Voxels.REFLECTION_GEL) return 1;
+        }
+        for (int j = 0; j < dynamic.length; j++) if (dynamic[j] != 0) return 1;
+        for (int j = 0; j < rgba.length; j++) if ((rgba[j] >>> 24) != 255) return 1;
+        for (int j = 0; j < smallIds.length; j++) {
+            int id = smallIds[j];
+            if (id == Voxels.GRAVITY || Voxels.isEnergy(id) || Voxels.kind(id) == Voxels.K.GAS) return 1;
+        }
+        for (int j = 0; j < smallDynamic.length; j++) if (smallDynamic[j] != 0) return 1;
+        return 0;
     }
 
     /** Drops every cached mesh; call when a render-style toggle changes what rebuild() produces. */
@@ -706,15 +720,20 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         frameScanNs += System.nanoTime() - scanStart;
         // Experimental GPU-instanced path (renderInstanced, default off): fully static ordinary
         // billboards only. Any GL failure permanently falls back to the legacy path.
-        if (fsInstanced && step == 1 && instancedEligible(be, cache)) {
-            long inst0 = System.nanoTime();
-            if (InstancedBillboards.drawField(cache, be, m, brx, bry, brz, bux, buy, buz,
-                    t.secondaryScale, t.secondaryDrop)) {
-                frameInstancedNs += System.nanoTime() - inst0;
-                frameInstancedFields++;
-                instStatus = 4;
-                pose.popPose();
-                return;
+        if (fsInstanced && step == 1) {
+            long el0 = System.nanoTime();
+            boolean elig = instancedEligible(be, cache);
+            frameInstEligNs += System.nanoTime() - el0;
+            if (elig) {
+                long inst0 = System.nanoTime();
+                if (InstancedBillboards.drawField(cache, be, m, brx, bry, brz, bux, buy, buz,
+                        t.secondaryScale, t.secondaryDrop)) {
+                    frameInstancedNs += System.nanoTime() - inst0;
+                    frameInstancedFields++;
+                    instStatus = 4;
+                    pose.popPose();
+                    return;
+                }
             }
         }
         if (!fsInstanced) instStatus = 0;
@@ -2006,7 +2025,8 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         Cached nc = new Cached(be.shapeVersion, be.colorVersion, cap, fsFullBits, nowMs,
                 visible, ids, rgba, rainbows, dynamic, liquidArr, faces, tints,
                 new int[0], new short[0], new int[0], new byte[0], new byte[0], new int[0],
-                hasDynamic, centers, scramblePerm(total), sumEff, dynSlot, rec);
+                hasDynamic, centers, scramblePerm(total), sumEff, dynSlot, rec,
+                instRejectScan(ids, dynamic, new short[0], new byte[0], rgba));
         nc.slabs = slabs;
         nc.slabRanges = ranges;
         return nc;
@@ -2231,7 +2251,8 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         }
         return new Cached(be.shapeVersion, be.colorVersion, cap, fsFullBits, nowMs, visible, ids, rgba, rainbows,
                 dynamic, liquid, faces, tints, small, smallIds, smallRgba, smallRainbows, smallDynamic,
-                smallTints, hasDynamic, centers, scramblePerm(visible.length), effectiveN, dynSlot, rec);
+                smallTints, hasDynamic, centers, scramblePerm(visible.length), effectiveN, dynSlot, rec,
+                instRejectScan(ids, dynamic, smallIds, smallDynamic, rgba));
     }
 
     /** Exposed faces of a voxel; a missing neighbour is a wall we still want to see from inside. */

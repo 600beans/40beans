@@ -5859,7 +5859,7 @@ public final class VoxelSim {
         self.fallVel[at] = v;
         // Sub-cell remainder: move floor(frac + v) cells this pass, keep the fraction synced to
         // the client so drawn position is continuous even when v < 1 (slow matter creeping).
-        float total = self.fallFrac[at] + v * Voxels.speedScale();
+        float total = self.fallFrac[at] + v * Voxels.speedScale() * Voxels.verticalFall();
         int move = (int) total;
         float frac = total - move;
         self.fallFrac[at] = frac >= 0.0F && frac < 1.0F ? frac : 0.0F;

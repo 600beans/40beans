@@ -156,11 +156,14 @@ final class InstancedBillboards {
         int dstA = GL11.glGetInteger(GL14.GL_BLEND_DST_ALPHA);
         try {
             GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, cache.instVbo);
-            // Upload only when this field's mesh actually changed.
-            if (cache.instShape != cache.shape || cache.instColor != cache.color) {
+            // Upload only when this field's mesh changed - or when the texture strength changed,
+            // which is baked into the uploaded colours (previously stale buffers kept old shading).
+            if (cache.instShape != cache.shape || cache.instColor != cache.color
+                    || cache.instTex != com.powdercraft.PowderConfig.INSTANCED_TEXTURE.get()) {
                 if (!upload(cache, be, count, secondaryScale, secondaryDrop)) { VoxelRenderer.instStatus = 3; return false; }
                 cache.instShape = cache.shape;
                 cache.instColor = cache.color;
+                cache.instTex = com.powdercraft.PowderConfig.INSTANCED_TEXTURE.get();
             }
             GlStateManager._disableBlend();
             GlStateManager._enableDepthTest();

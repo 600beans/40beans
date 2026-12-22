@@ -66,6 +66,9 @@ public final class PowderConfig {
     public static final ForgeConfigSpec.IntValue LIQUID_SPREAD_SPEED;
     public static final ForgeConfigSpec.IntValue STREAM_SPEED;
     public static final ForgeConfigSpec.IntValue SPEED_SCALE;
+    public static final int VERTICAL_FALL_DEFAULT = 400;
+    /** Dedicated vertical-fall multiplier percent: speeds falling without touching spread or drift. */
+    public static final ForgeConfigSpec.IntValue VERTICAL_FALL_PERCENT;
     /** Liquid-only speed multiplier in percent (water, lava, mercury...); 100 = shipped. */
     public static final ForgeConfigSpec.IntValue LIQUID_SPEED_PERCENT;
     public static final ForgeConfigSpec.IntValue MOTION_SMOOTHNESS;
@@ -636,6 +639,10 @@ public final class PowderConfig {
         SPEED_SCALE = b.comment("Global speed multiplier for all voxel motion, in percent.",
                         "100 is the shipped speed; lower slows every voxel down.")
                 .defineInRange("speedScale", SPEED_SCALE_DEFAULT, 1, 100);
+        VERTICAL_FALL_PERCENT = b.comment("Vertical fall speed multiplier, in percent (100 = shipped speed).",
+                        "Speeds up falling only - horizontal spreading, gas drift, reactions and heat are",
+                        "untouched, unlike the global speed scale.")
+                .defineInRange("verticalFallPercent", VERTICAL_FALL_DEFAULT, 100, 2000);
         LIQUID_SPEED_PERCENT = b.comment("Liquid-only speed multiplier, in percent (100 = shipped).",
                         "Raises or lowers how fast water, lava, mercury and other liquids fall",
                         "without touching powders, gases or reactions.")
