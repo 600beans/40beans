@@ -604,11 +604,10 @@ public final class PowderConfig {
         RENDER_FAST_EMIT = b.comment("Specialised emitter for ordinary billboard voxels (1 = on, 0 = general path).",
                         "Both paths emit identical geometry; this only A/Bs the CPU cost.")
                 .defineInRange("renderFastBillboard", 1, 0, 1);
-        RENDER_INSTANCED = b.comment("GPU-instanced billboard renderer (1 = on, recommended; 0 = legacy renderer).",
-                        "The instanced renderer is the default and falls back to legacy automatically",
-                        "on unsupported hardware (needs OpenGL 3.3) or any GL failure.",
-                        "Set to 0 to force the legacy renderer.")
-                .defineInRange("renderInstanced", 1, 0, 1);
+        RENDER_INSTANCED = b.comment("Experimental GPU-instanced billboard prototype (1 = on, 0 = legacy renderer).",
+                        "Defaults to 0: the instanced path uses custom GL state and crashed an AMD driver",
+                        "in earlier retained-buffer experiments, so it is opt-in only.")
+                .defineInRange("renderInstanced", 0, 0, 1);
         INSTANCED_TEXTURE = b.comment("Per-voxel brightness variation for instanced billboards, in percent.",
                         "Derived from the world voxel position (stable across rebuilds) and centred on the",
                         "current colour. 0 = off, 100 = strongest.")

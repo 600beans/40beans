@@ -112,7 +112,6 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         boolean vboFailed;
         /** Experimental instanced path: per-field instance VBO and the versions it holds. */
         int instVbo = -1;
-        int instDynVbo = -1;
         int instShape = -1;
         int instColor = -1;
         /** Effective count this cache's sampling threshold was computed from (hysteresis chain). */
@@ -376,8 +375,11 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
      */
     private static boolean instancedEligible(VoxelBlockEntity be, Cached cache) {
         if (fsBloomLevel != 0 || fsSheen || fsShimmer || fsDither || fsTrails || fsFullBits) { instStatus = 9; return false; }
+        if (be.offActive) { instStatus = 5; return false; }
         if (cache.instReject != 0) { instStatus = 8; return false; }
-        // Position offsets and sub-cell fractions are handled by the dynamic offset buffer.
+        for (int j = 0; j < cache.visible.length; j++) {
+            if (be.fracY[cache.visible[j]] != 0.0F) { instStatus = 6; return false; }
+        }
         return true;
     }
 
@@ -407,10 +409,6 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             if (c.instVbo >= 0) {
                 InstancedBillboards.free(c.instVbo);
                 c.instVbo = -1;
-            }
-            if (c.instDynVbo >= 0) {
-                InstancedBillboards.free(c.instDynVbo);
-                c.instDynVbo = -1;
             }
         }
         CACHE.clear();
@@ -729,10 +727,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             if (elig) {
                 long inst0 = System.nanoTime();
                 if (InstancedBillboards.drawField(cache, be, m, brx, bry, brz, bux, buy, buz,
-                        t.secondaryScale, t.secondaryDrop,
-                        be.offActive && interpTau >= 8.0F,
-                        (float) (sx / sn2), (float) (sy / sn2), (float) (sz / sn2),
-                        (float) (hy * 2.0D))) {
+                        t.secondaryScale, t.secondaryDrop)) {
                     frameInstancedNs += System.nanoTime() - inst0;
                     frameInstancedFields++;
                     instStatus = 4;
