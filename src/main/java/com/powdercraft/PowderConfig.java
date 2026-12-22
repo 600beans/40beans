@@ -66,7 +66,7 @@ public final class PowderConfig {
     public static final ForgeConfigSpec.IntValue LIQUID_SPREAD_SPEED;
     public static final ForgeConfigSpec.IntValue STREAM_SPEED;
     public static final ForgeConfigSpec.IntValue SPEED_SCALE;
-    public static final int VERTICAL_FALL_DEFAULT = 400;
+    public static final int VERTICAL_FALL_DEFAULT = 800;
     /** Dedicated vertical-fall multiplier percent: speeds falling without touching spread or drift. */
     public static final ForgeConfigSpec.IntValue VERTICAL_FALL_PERCENT;
     /** Liquid-only speed multiplier in percent (water, lava, mercury...); 100 = shipped. */
@@ -93,7 +93,7 @@ public final class PowderConfig {
     public static final int PARTICLE_DELAY_DEFAULT = 2;
     public static final int SIM_PASSES_DEFAULT = 1;
     public static final int SIM_STRIDE_DEFAULT = 1;
-    public static final int MOTION_PASSES_DEFAULT = 2;
+    public static final int MOTION_PASSES_DEFAULT = 1;
     public static final int CHEMISTRY_PASSES_DEFAULT = 1;
     public static final int BLOCK_SYNC_INTERVAL_DEFAULT = 1;
     public static final int SYNCS_PER_TICK_DEFAULT = 1;
