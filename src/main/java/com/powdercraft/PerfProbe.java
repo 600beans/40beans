@@ -22,12 +22,13 @@ public final class PerfProbe {
             CNT_REQ_CELLS = 9, CNT_COL_CELLS = 10, CNT_ACC_CELLS = 11, CNT_BLOCKED = 12,
             CNT_COL_LIMIT = 13, CNT_LIQ_REQ = 14, CNT_LIQ_EMPTY = 15, CNT_LIQ_DISP = 16,
             CNT_LIQ_BLOCK = 17, CNT_GROUPS = 18, CNT_GRP_ALLOW = 19, CNT_REDIST = 20,
-            CNT_RADIAL = 21, CNT_DOWN_GAIN = 22, CNT_REDIST_FAIL = 23, CNT_SLOTS = 24;
+            CNT_RADIAL = 21, CNT_DOWN_GAIN = 22, CNT_REDIST_FAIL = 23, CNT_STALE = 24, CNT_SLOTS = 25;
     private static final String[] CNT_NAMES =
             {"visited", "fall powder", "fall liquid", "spreads", "reactions", "swaps", "cap hits",
                     "cells powder", "cells liquid", "req cells", "col cells", "acc cells",
                     "blocked", "col limit", "liq req", "liq empty", "liq disp", "liq block",
-                    "groups", "grp allow", "redistributed", "radial gain", "down gain", "redist fail"};
+                    "groups", "grp allow", "redistributed", "radial gain", "down gain", "redist fail",
+                    "stale pm"};
     private static final long[] counter = new long[CNT_SLOTS];
     private static int counterSteps;
     private static final long[] total = new long[SLOTS];

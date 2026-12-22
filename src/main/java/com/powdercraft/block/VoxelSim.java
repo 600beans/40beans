@@ -1404,6 +1404,13 @@ public final class VoxelSim {
         moveStamp = stamp == 0 ? 1 : stamp;
     }
 
+    /** Epoch (game tick * 64 + pass) this field's passMoved data belongs to. */
+    public long passEpoch = -1L;
+
+    public void setMoveEpoch(long epoch) {
+        passEpoch = epoch;
+    }
+
     /** Clears the per-step diagnostic counters. */
     private void resetCounters() {
         layerVisits = 0;
@@ -1428,6 +1435,7 @@ public final class VoxelSim {
         radialGained = 0;
         downwardGained = 0;
         redistFailed = 0;
+        stalePassMoved = 0;
     }
 
     /** Pushes this step's counters into PerfProbe (averaged per step over the 30 s window). */
@@ -1456,6 +1464,7 @@ public final class VoxelSim {
         com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_RADIAL, radialGained);
         com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_DOWN_GAIN, downwardGained);
         com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_REDIST_FAIL, redistFailed);
+        com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_STALE, stalePassMoved);
         com.powdercraft.PerfProbe.countStep();
     }
 
@@ -1867,9 +1876,15 @@ public final class VoxelSim {
                     ls++;
                     // Liquid drag (same rule powders already had): once we've displaced another
                     // liquid we're inside a viscous body - one swap per step, not a multi-cell
-                    // plunge through it. In air the full accelerated fall still applies.
+                    // plunge through it. In air the full accelerated fall still applies. A much
+                    // lighter liquid is not a viscosity wall: dense liquids keep plunging
+                    // through light ones, while close densities still stop after one swap.
                     int displaced = get(sx, sy, sz);
-                    if (displaced > 0 && Voxels.kind(displaced) == Voxels.K.LIQUID) { liquidDispStops++; break; }
+                    if (displaced > 0 && Voxels.kind(displaced) == Voxels.K.LIQUID
+                            && Voxels.sinkWeight(id) - Voxels.sinkWeight(displaced) < 30) {
+                        liquidDispStops++;
+                        break;
+                    }
                 }
                 if (lblocked) { liquidCollisionStops++; moveBlocked++; }
                 if (lblocked) {
@@ -5957,6 +5972,9 @@ public final class VoxelSim {
             VoxelBlockEntity be = cells[lastSlot];
             int li = be.sim.idxI(Math.floorMod(x, sn), sn - 1, Math.floorMod(z, sn));
             if (be.c[li] != id) return Integer.MAX_VALUE;
+            // Never trust a neighbouring field's movement from another epoch: a deferred or
+            // not-yet-stepped lower section must not let the upper section advance alone.
+            if (be.sim.passEpoch != passEpoch) { stalePassMoved++; return 0; }
             return be.sim.passMoved[li] & 0xFF;
         }
         if (!local(x, y - 1, z)) return Integer.MAX_VALUE;
@@ -6264,6 +6282,8 @@ public final class VoxelSim {
 
     /** Redistribution funnel: cells moved outward, radial cells gained, opened downward paths, failures. */
     public int redistributedCells, radialGained, downwardGained, redistFailed;
+    /** Cross-field passMoved reads rejected because the neighbouring field was on another epoch. */
+    public int stalePassMoved;
 
     /** Caps a voxel's displacement by its movement group's resolved safe travel. */
     private int groupCap(int at, int steps) {

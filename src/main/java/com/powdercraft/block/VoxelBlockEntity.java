@@ -659,9 +659,10 @@ public abstract class VoxelBlockEntity extends BlockEntity {
         }
         org.slf4j.LoggerFactory.getLogger("powdercraft").info(
                 "perf field {}: occupied={} distinct={} writes={} changed={} busy={} airBusy={} wakes={}" +
-                        " press={} anchors={} gas={} maxVel={} temp=[{}, {}] quiet={}",
+                        " press={} anchors={} gas={} maxVel={} temp=[{}, {}] quiet={} epoch={}",
                 pos, occupiedCells, distinct, sim.writesThisStep, sim.changed, sim.busy, sim.airBusy,
-                externalWakes, pressNonzero, anchors, gases, maxVel, tMin, tMax, quietSteps);
+                externalWakes, pressNonzero, anchors, gases, maxVel, tMin, tMax, quietSteps,
+                sim.passEpoch);
     }
 
     /**
@@ -886,6 +887,7 @@ public abstract class VoxelBlockEntity extends BlockEntity {
                 // Shared across every field: a voxel crossing a block border stays "moved" for
                 // the neighbour's pass instead of being reset by its own Arrays.fill.
                 sim.setMoveStamp((byte) ((level.getGameTime() * 73 + pass * 151 + 1) & 0xFF));
+                sim.setMoveEpoch(level.getGameTime() * 64L + pass);
                 com.powdercraft.PerfProbe.begin();
                 long passStart = System.nanoTime();
                 // Overload-only demotion: while the forced set overspends, quiet fields run
