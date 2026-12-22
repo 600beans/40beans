@@ -91,6 +91,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         int instTex = -1;
         /** Dynamic-colour stream: colour VBO, uploaded generation, and cached slot list. */
         int instColorVbo = -1;
+        int instDynVbo = -1;
         int instColorStamp = -1;
         int instColorGen;
         int[] dynSlots;
@@ -205,6 +206,9 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
     public static long frameInstancedNs;
     /** Voxel counts per path: static instanced, dynamic instanced, legacy. */
     public static int frameInstStaticVoxels, frameInstDynamicVoxels, frameLegacyVoxels;
+    /** Instanced offset uploads this frame and their bytes (dynamic fields only). */
+    public static int frameOffsetUploads;
+    public static long frameOffsetBytes;
     /** CPU time spent deciding instancing eligibility (was previously untimed). */
     public static long frameInstEligNs;
     private static int capHitFrames, capFrames;
@@ -354,6 +358,9 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         frameInstStaticVoxels = 0;
         frameInstDynamicVoxels = 0;
         frameLegacyVoxels = 0;
+        frameOffsetUploads = 0;
+        frameOffsetBytes = 0L;
+        java.util.Arrays.fill(instRejectCounts, 0);
         frameInstEligNs = 0L;
         frameCamera = null;
         frameCamPos = null;
@@ -395,16 +402,22 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         return out;
     }
 
+    /** Per-frame count of fields rejected by each instancing reason (index = INST_STATUS). */
+    public static final int[] instRejectCounts = new int[11];
+
     private static boolean instancedEligible(VoxelBlockEntity be, Cached cache) {
-        if (fsBloomLevel != 0 || fsSheen || fsShimmer || fsDither || fsTrails || fsFullBits) { instStatus = 9; return false; }
-        if (be.offActive) { instStatus = 5; return false; }
-        if (cache.instReject != 0) {
-            instStatus = cache.instReject == 2 ? 10 : cache.instReject == 3 ? 7 : 8;
+        if (fsBloomLevel != 0 || fsSheen || fsShimmer || fsDither || fsTrails || fsFullBits) {
+            instStatus = 9;
+            instRejectCounts[9]++;
             return false;
         }
-        for (int j = 0; j < cache.visible.length; j++) {
-            if (be.fracY[cache.visible[j]] != 0.0F) { instStatus = 6; return false; }
+        if (cache.instReject != 0) {
+            instStatus = cache.instReject == 2 ? 10 : cache.instReject == 3 ? 7 : 8;
+            instRejectCounts[instStatus]++;
+            return false;
         }
+        // Position offsets and sub-cell fall fractions are supported by the dynamic offset
+        // stream (attributes 5/6), so they no longer reject the field.
         return true;
     }
 
@@ -434,6 +447,14 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             if (c.instVbo >= 0) {
                 InstancedBillboards.free(c.instVbo);
                 c.instVbo = -1;
+            }
+            if (c.instColorVbo >= 0) {
+                InstancedBillboards.free(c.instColorVbo);
+                c.instColorVbo = -1;
+            }
+            if (c.instDynVbo >= 0) {
+                InstancedBillboards.free(c.instDynVbo);
+                c.instDynVbo = -1;
             }
         }
         CACHE.clear();
@@ -752,7 +773,10 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             if (elig) {
                 long inst0 = System.nanoTime();
                 if (InstancedBillboards.drawField(cache, be, m, brx, bry, brz, bux, buy, buz,
-                        t.secondaryScale, t.secondaryDrop, sn2, time, dynTick, wellTick, wellTime)) {
+                        t.secondaryScale, t.secondaryDrop,
+                        be.offActive && interpTau >= 8.0F,
+                        (float) (sx / sn2), (float) (sy / sn2), (float) (sz / sn2), (float) (hy * 2.0D),
+                        sn2, time, dynTick, wellTick, wellTime)) {
                     int dynCount = cache.dynSlots == null ? 0 : cache.dynSlots.length;
                     frameInstDynamicVoxels += dynCount;
                     frameInstStaticVoxels += Math.max(0, cache.visible.length - dynCount);

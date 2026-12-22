@@ -282,6 +282,14 @@ public final class ClientEvents {
                 com.powdercraft.client.VoxelRenderer.frameInstDynamicVoxels,
                 com.powdercraft.client.VoxelRenderer.frameLegacyVoxels), x, y, green); y += line;
         g.drawString(mc.font, String.format(java.util.Locale.ROOT,
+                "offset uploads %d (%d KB)  rejected special/alpha/smallDyn/effect %d/%d/%d/%d",
+                com.powdercraft.client.VoxelRenderer.frameOffsetUploads,
+                com.powdercraft.client.VoxelRenderer.frameOffsetBytes / 1024,
+                com.powdercraft.client.VoxelRenderer.instRejectCounts[8],
+                com.powdercraft.client.VoxelRenderer.instRejectCounts[10],
+                com.powdercraft.client.VoxelRenderer.instRejectCounts[7],
+                com.powdercraft.client.VoxelRenderer.instRejectCounts[9]), x, y, green); y += line;
+        g.drawString(mc.font, String.format(java.util.Locale.ROOT,
                 "lifecycle ms: edit->sync %.1f(%d)  sync->client %.1f(%d)  client->rebuilt %.1f(%d)  rebuilt->visible %.1f(%d)",
                 com.powdercraft.block.VoxelBlockEntity.editToSyncNs / 1.0E6 / Math.max(1, com.powdercraft.block.VoxelBlockEntity.editToSyncN),
                 com.powdercraft.block.VoxelBlockEntity.editToSyncN,

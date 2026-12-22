@@ -3,6 +3,7 @@ package com.powdercraft.client;
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.powdercraft.PowderConfig;
+import com.powdercraft.block.VoxelBlockEntity;
 import com.powdercraft.block.Voxels;
 import net.minecraft.client.Minecraft;
 import net.minecraft.resources.ResourceLocation;
@@ -38,7 +39,7 @@ final class InstancedBillboards {
     private static boolean failed;
     private static boolean ready;
     private static int program = -1, vao = -1, quadVbo = -1;
-    private static int uProj = -1, uPose = -1, uRight = -1, uUp = -1;
+    private static int uProj = -1, uPose = -1, uRight = -1, uUp = -1, uOffScale = -1, uFracScale = -1;
     private static ByteBuffer scratch;
 
     private InstancedBillboards() {}
@@ -89,6 +90,8 @@ final class InstancedBillboards {
             GL20.glBindAttribLocation(program, 2, "aColBot");
             GL20.glBindAttribLocation(program, 3, "aColTop");
             GL20.glBindAttribLocation(program, 4, "aScale");
+            GL20.glBindAttribLocation(program, 5, "aOffset");
+            GL20.glBindAttribLocation(program, 6, "aFrac");
             GL20.glLinkProgram(program);
             GL20.glDeleteShader(vs);
             GL20.glDeleteShader(fs);
@@ -97,6 +100,8 @@ final class InstancedBillboards {
             uPose = GL20.glGetUniformLocation(program, "uPose");
             uRight = GL20.glGetUniformLocation(program, "uRight");
             uUp = GL20.glGetUniformLocation(program, "uUp");
+            uOffScale = GL20.glGetUniformLocation(program, "uOffScale");
+            uFracScale = GL20.glGetUniformLocation(program, "uFracScale");
             vao = GL30.glGenVertexArrays();
             quadVbo = GL15.glGenBuffers();
             int prevVao = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
@@ -113,10 +118,14 @@ final class InstancedBillboards {
             GL20.glEnableVertexAttribArray(2);
             GL20.glEnableVertexAttribArray(3);
             GL20.glEnableVertexAttribArray(4);
+            GL20.glEnableVertexAttribArray(5);
+            GL20.glEnableVertexAttribArray(6);
             GL33.glVertexAttribDivisor(1, 1);
             GL33.glVertexAttribDivisor(2, 1);
             GL33.glVertexAttribDivisor(3, 1);
             GL33.glVertexAttribDivisor(4, 1);
+            GL33.glVertexAttribDivisor(5, 1);
+            GL33.glVertexAttribDivisor(6, 1);
             GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, prevBuf);
             GlStateManager._glBindVertexArray(prevVao);
             if (GL11.glGetError() != 0) { failed = true; return false; }
@@ -134,6 +143,7 @@ final class InstancedBillboards {
     static boolean drawField(VoxelRenderer.Cached cache, com.powdercraft.block.VoxelBlockEntity be, Matrix4f pose,
                              float brx, float bry, float brz, float bux, float buy, float buz,
                              float secondaryScale, float secondaryDrop,
+                             boolean applyOff, float offScaleX, float offScaleY, float offScaleZ, float fracScale,
                              int sn2, float time, boolean dynTick, boolean wellTick, float wellTime) {
         if (!usable()) { VoxelRenderer.instStatus = 0; return false; }
         if (!ensureInit()) { VoxelRenderer.instStatus = 1; return false; }
@@ -191,6 +201,19 @@ final class InstancedBillboards {
             }
             GL20.glVertexAttribPointer(2, 4, GL11.GL_UNSIGNED_BYTE, true, 8, 0L);
             GL20.glVertexAttribPointer(3, 4, GL11.GL_UNSIGNED_BYTE, true, 8, 4L);
+            // Dynamic offsets (position offset + sub-cell fraction): one combined detect and
+            // prepare pass; the buffer is uploaded only when a slot actually carries something,
+            // and static geometry/colour data are never re-uploaded because a voxel moves.
+            if (uploadOffsetsIfAny(cache, be, count, total, applyOff)) {
+                GL20.glVertexAttribPointer(5, 3, GL11.GL_FLOAT, false, 16, 0L);
+                GL20.glVertexAttribPointer(6, 1, GL11.GL_FLOAT, false, 16, 12L);
+                GL20.glEnableVertexAttribArray(5);
+                GL20.glEnableVertexAttribArray(6);
+            } else {
+                // Generic attribute values are zero, so the shader adds no offset.
+                GL20.glDisableVertexAttribArray(5);
+                GL20.glDisableVertexAttribArray(6);
+            }
             GlStateManager._disableBlend();
             GlStateManager._enableDepthTest();
             GlStateManager._depthMask(true);
@@ -204,6 +227,8 @@ final class InstancedBillboards {
                 GL20.glUniformMatrix4fv(uPose, false, fb);
                 GL20.glUniform3f(uRight, brx, bry, brz);
                 GL20.glUniform3f(uUp, bux, buy, buz);
+                GL20.glUniform3f(uOffScale, offScaleX, offScaleY, offScaleZ);
+                GL20.glUniform1f(uFracScale, fracScale);
             }
             GL31.glDrawArraysInstanced(GL11.GL_TRIANGLE_STRIP, 0, 4, total);
             if (GL11.glGetError() != 0) { failed = true; return false; }
@@ -223,6 +248,7 @@ final class InstancedBillboards {
     /** Scratch flags marking shell slots during upload (render thread only). */
     private static byte[] shellFlags;
     private static ByteBuffer colorScratch;
+    private static ByteBuffer dynScratch;
 
     /**
      * Builds the static geometry stream (position + half-extent scale, 16 bytes each) and the
@@ -358,8 +384,45 @@ final class InstancedBillboards {
         }
     }
 
-    /** Centred brightness factor in [1 - s/2, 1 + s/2], averaged over positions it is 1. */
-    private static float brightness(int x, int y, int z, float strength) {
+    /**
+     * Combined detect + prepare pass for the dynamic offset stream. Fills (offX, offY, offZ,
+     * fracY) per instance and uploads only when at least one slot carries a value. Returns
+     * true when attributes 5/6 have valid data to read.
+     */
+    private static boolean uploadOffsetsIfAny(VoxelRenderer.Cached cache, VoxelBlockEntity be,
+                                              int count, int total, boolean applyOff) {
+        boolean hasFrac = be.fracY.length == be.simSize();
+        boolean hasOff = applyOff && be.offX.length == be.simSize();
+        if (!hasFrac && !hasOff) return false;
+        int need = total * 16;
+        if (dynScratch == null || dynScratch.capacity() < need) {
+            dynScratch = ByteBuffer.allocateDirect(Math.max(need, 1 << 16)).order(ByteOrder.nativeOrder());
+        }
+        dynScratch.clear();
+        boolean any = false;
+        for (int j = 0; j < count; j++) {
+            int i = cache.visible[j];
+            float ox = hasOff ? be.offX[i] : 0.0F;
+            float oy = hasOff ? be.offY[i] : 0.0F;
+            float oz = hasOff ? be.offZ[i] : 0.0F;
+            float fr = hasFrac ? be.fracY[i] : 0.0F;
+            if (ox != 0.0F || oy != 0.0F || oz != 0.0F || fr != 0.0F) any = true;
+            dynScratch.putFloat(ox).putFloat(oy).putFloat(oz).putFloat(fr);
+        }
+        for (int j = count; j < total; j++) {
+            dynScratch.putFloat(0.0F).putFloat(0.0F).putFloat(0.0F).putFloat(0.0F);
+        }
+        if (!any) return false;
+        dynScratch.flip();
+        if (cache.instDynVbo < 0) cache.instDynVbo = GL15.glGenBuffers();
+        GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, cache.instDynVbo);
+        GL15.glBufferData(GL15.GL_ARRAY_BUFFER, dynScratch, GL15.GL_DYNAMIC_DRAW);
+        VoxelRenderer.frameOffsetUploads++;
+        VoxelRenderer.frameOffsetBytes += need;
+        return GL11.glGetError() == 0;
+    }
+
+    /** Centred brightness factor in [1 - s/2, 1 + s/2], averaged over positions it is 1. */    private static float brightness(int x, int y, int z, float strength) {
         if (strength <= 0.0F) return 1.0F;
         int h = (x * 73856093) ^ (y * 19349663) ^ (z * 83492791);
         float u = ((h >>> 8) & 255) / 255.0F;
