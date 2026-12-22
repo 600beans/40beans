@@ -1217,6 +1217,7 @@ public final class VoxelSim {
         simStride = tuning.simStride;
         simPhase = stepCounter++ % simStride;
         layerStart = r.nextInt(sn * sn);
+        buildMovementGroups();
         com.powdercraft.PerfProbe.begin();
         for (int y = 0; y < sn; y++) layer(y, false, tuning);
         com.powdercraft.PerfProbe.end(com.powdercraft.PerfProbe.LAYER_DOWN);
@@ -1258,6 +1259,7 @@ public final class VoxelSim {
         simStride = tuning.simStride;
         simPhase = stepCounter++ % simStride;
         layerStart = r.nextInt(sn * sn);
+        buildMovementGroups();
         movementOnly = true;
         try {
             com.powdercraft.PerfProbe.begin();
@@ -1444,6 +1446,8 @@ public final class VoxelSim {
         com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_LIQ_EMPTY, liquidEmptySteps);
         com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_LIQ_DISP, liquidDispStops);
         com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_LIQ_BLOCK, liquidCollisionStops);
+        com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_GROUPS, groupCounted);
+        com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_GRP_ALLOW, groupAllowedCells);
         com.powdercraft.PerfProbe.countStep();
     }
 
@@ -1719,9 +1723,10 @@ public final class VoxelSim {
                 if (term > 0) equalizeFallVel(at, x, y, z, id);
                 int steps = term > 0 ? acceleratedSteps(at, term, false) : 0;
                 moveRequested += steps;
-                // Column cohesion: never outrun the same-element voxel below (blob stays a blob).
+                // Group cohesion: every member of a connected body gets the same synchronized
+                // displacement, then the column rule for cross-field neighbours.
                 if (steps > 0) {
-                    int capped = Math.min(steps, columnBudget(x, y, z, id));
+                    int capped = Math.min(groupCap(at, steps), columnBudget(x, y, z, id));
                     if (capped < steps) moveColumnLimited++;
                     steps = capped;
                 }
@@ -1821,7 +1826,7 @@ public final class VoxelSim {
                 moveRequested += lsteps;
                 liquidRequested += lsteps;
                 if (lsteps > 0) {
-                    int capped = Math.min(lsteps, columnBudget(x, y, z, id));
+                    int capped = Math.min(groupCap(at, lsteps), columnBudget(x, y, z, id));
                     if (capped < lsteps) moveColumnLimited++;
                     lsteps = capped;
                 }
@@ -1974,7 +1979,7 @@ public final class VoxelSim {
         int term = Voxels.fallSteps(id);
         if (term <= 0) return;
         int steps = acceleratedSteps(at, term, kind == Voxels.K.LIQUID);
-        if (steps > 0) steps = Math.min(steps, columnBudget(x, y, z, id));
+        if (steps > 0) steps = Math.min(groupCap(at, steps), columnBudget(x, y, z, id));
         if (steps <= 0) return;
         int a = anchor(x, y, z);
         if (a > 0) {
@@ -2488,6 +2493,10 @@ public final class VoxelSim {
             int below = idxI(x, y - 1, z);
             if (self.c[below] == me && (passMoved[below] & 0xFF) > 0) return false;
         }
+        // Interior voxels of a connected body never slide sideways either: a diagonal step
+        // inside the mass is what peels a blob into horizontal sheets. Exposed boundary
+        // voxels keep the normal piling/flow behaviour.
+        if (interiorOfGroup(x, y, z, me)) return false;
         // powder pile / liquid diagonal. Friction grips the floor: heavy grains pile instead of sliding.
         if (r.nextFloat() < Voxels.friction(me) * 0.55F) return false;
         // Heading persistence: prefer last step's diagonal direction (80%) over a fresh roll -
@@ -2506,6 +2515,14 @@ public final class VoxelSim {
             }
         }
         return false;
+    }
+
+    /** True when all six face neighbours are the same element: the voxel is inside its body. */
+    private boolean interiorOfGroup(int x, int y, int z, int me) {
+        for (int d = 0; d < 6; d++) {
+            if (get(x + DX[d], y + DY[d], z + DZ[d]) != me) return false;
+        }
+        return true;
     }
 
     private int anchor(int x, int y, int z) {
@@ -6005,6 +6022,155 @@ public final class VoxelSim {
         int i = owner.idx(Math.floorMod(x, sn), Math.floorMod(y, sn), Math.floorMod(z, sn));
         owner.src[i] = (byte) Math.min(255, (owner.src[i] & 0xFF) + extra);
         owner.srcVersion++;
+    }
+
+    /* ------------------------------------------------------ movement groups */
+
+    /**
+     * Face-connected same-material bodies: union-find labels them, their fall velocity and
+     * sub-cell remainder are averaged, and one safe vertical displacement per group is resolved
+     * before any cell moves. This replaces order-dependent local averaging and per-layer column
+     * chaining as the cohesion mechanism: a blob falls as one mass, not as independent particles
+     * that happen to share an element id.
+     */
+    private int[] groupParent; // 0 = unlabeled, > 0 = root size, < 0 = -(parent index + 1)
+    private int[] groupLimit;  // per root: cells the group may safely descend this pass
+    private int groupCounted, groupAllowedCells;
+
+    private int groupFind(int i) {
+        int[] p = groupParent;
+        int root = i;
+        while (p[root] < 0) root = -p[root] - 1;
+        while (i != root) {
+            int next = -p[i] - 1;
+            p[i] = -(root + 1);
+            i = next;
+        }
+        return root;
+    }
+
+    private void groupUnion(int a, int b) {
+        int[] p = groupParent;
+        int ra = groupFind(a), rb = groupFind(b);
+        if (ra == rb) return;
+        if (p[ra] < p[rb]) { int t = ra; ra = rb; rb = t; }
+        p[ra] += p[rb];
+        p[rb] = -(ra + 1);
+    }
+
+    /** Labels movement groups for this pass, averages their velocity, resolves their travel. */
+    private void buildMovementGroups() {
+        int n = sn * sn * sn;
+        if (groupParent == null || groupParent.length != n) {
+            groupParent = new int[n];
+            groupLimit = new int[n];
+        }
+        java.util.Arrays.fill(groupParent, 0);
+        java.util.Arrays.fill(groupLimit, Integer.MAX_VALUE);
+        int plane = sn * sn;
+        boolean any = false;
+        // Label face-connected loose voxels of one element (each pair once).
+        for (int z = 0; z < sn; z++) {
+            for (int y = 0; y < sn; y++) {
+                int row = z * plane + y * sn;
+                for (int x = 0; x < sn; x++) {
+                    int i = row + x;
+                    int id = self.c[i];
+                    if (id == 0) continue;
+                    Voxels.K k = Voxels.kind(id);
+                    if (k != Voxels.K.POWDER && k != Voxels.K.LIQUID) continue;
+                    any = true;
+                    if (groupParent[i] == 0) groupParent[i] = 1;
+                    if (x > 0 && self.c[i - 1] == id) groupUnion(i, i - 1);
+                    if (y > 0 && self.c[i - sn] == id) groupUnion(i, i - sn);
+                    if (z > 0 && self.c[i - plane] == id) groupUnion(i, i - plane);
+                }
+            }
+        }
+        // Averaged velocity and remainder: sum every member into its root, then divide once.
+        if (!any) { groupCounted = 0; groupAllowedCells = 0; return; }
+        for (int i = 0; i < n; i++) {
+            if (groupParent[i] == 0) continue;
+            int root = groupFind(i);
+            if (root != i) {
+                self.fallVel[root] += self.fallVel[i];
+                self.fallFrac[root] += self.fallFrac[i];
+            }
+        }
+        for (int i = 0; i < n; i++) {
+            if (groupParent[i] <= 0) continue; // roots only
+            int size = groupParent[i];
+            self.fallVel[i] /= size;
+            self.fallFrac[i] /= size;
+        }
+        for (int i = 0; i < n; i++) {
+            if (groupParent[i] == 0 || groupParent[i] > 0) continue; // members only
+            int root = groupFind(i);
+            self.fallVel[i] = self.fallVel[root];
+            self.fallFrac[i] = self.fallFrac[root];
+        }
+        // Safe travel: only a group's bottom members decide it - every layer above moves into
+        // the cells they vacate, so layers can never diverge by traversal order.
+        for (int z = 0; z < sn; z++) {
+            for (int y = 0; y < sn; y++) {
+                int row = z * plane + y * sn;
+                for (int x = 0; x < sn; x++) {
+                    int i = row + x;
+                    int id = self.c[i];
+                    if (id == 0) continue;
+                    Voxels.K k = Voxels.kind(id);
+                    if (k != Voxels.K.POWDER && k != Voxels.K.LIQUID) continue;
+                    if (y > 0 && self.c[i - sn] == id) continue;
+                    if (y == 0 && get(x, -1, z) == id) continue; // lower field decides
+                    int cap = Math.max(1, (int) (Voxels.fallSteps(id) * Voxels.speedScale()
+                            * Voxels.verticalFall()) + 1);
+                    int run = groupRunBelow(id, x, y, z, cap);
+                    int root = groupFind(i);
+                    if (run < groupLimit[root]) groupLimit[root] = run;
+                }
+            }
+        }
+        groupCounted = 0;
+        groupAllowedCells = 0;
+        for (int i = 0; i < n; i++) {
+            if (groupParent[i] <= 0) continue;
+            groupCounted++;
+            if (groupLimit[i] != Integer.MAX_VALUE) groupAllowedCells += groupLimit[i];
+        }
+    }
+
+    /**
+     * Cells the group owning (x,y,z) can descend before something that will not move with it:
+     * empty cells in any field (crossing boundaries in verified empty space) plus same-material
+     * cells, which vacate as the group moves. The first foreign occupied cell stops the run.
+     */
+    private int groupRunBelow(int id, int x, int y, int z, int max) {
+        int run = 0, yy = y - 1;
+        while (run < max) {
+            VoxelBlockEntity owner = self;
+            if (!local(x, yy, z)) {
+                int st = look(x, yy, z);
+                if (st == 1) { run++; break; } // empty air, no field below to scan yet
+                if (st != 3) break;
+                owner = cells[lastSlot];
+            }
+            int i = owner.idx(Math.floorMod(x, sn), Math.floorMod(yy, sn), Math.floorMod(z, sn));
+            if ((owner.occupancy[i >> 6] & (1L << (i & 63))) == 0L) { run++; yy--; continue; }
+            int oid = owner.c[i];
+            if (oid == id) { run++; yy--; continue; } // same body: vacates as it moves
+            if (Voxels.kind(oid) == Voxels.K.GAS) { run++; yy--; continue; } // falls through gas
+            if (can(id, x, yy, z)) run++; // one displaceable swap, then drag decides
+            break;
+        }
+        return run;
+    }
+
+    /** Caps a voxel's displacement by its movement group's resolved safe travel. */
+    private int groupCap(int at, int steps) {
+        if (steps <= 0 || groupParent == null || at < 0 || at >= groupParent.length) return steps;
+        if (groupParent[at] == 0) return steps;
+        int gl = groupLimit[groupFind(at)];
+        return gl < steps ? gl : steps;
     }
 
     private int acceleratedSteps(int at, int term, boolean liquid) {        float v = self.fallVel[at];
