@@ -103,12 +103,21 @@ public final class ClientPrefs {
         // Migrate entries still at an OLD default to the new defaults; anything else counts as a
         // deliberate customization and is preserved.
         if (PowderConfig.SPEED_SCALE.get() == 50) PowderConfig.SPEED_SCALE.set(PowderConfig.SPEED_SCALE_DEFAULT);
-        if (PowderConfig.MOTION_PASSES.get() == 1) PowderConfig.MOTION_PASSES.set(PowderConfig.MOTION_PASSES_DEFAULT);
+        if (PowderConfig.MOTION_PASSES.get() == 2 && PowderConfig.MOTION_PASSES_DEFAULT == 1) {
+            PowderConfig.MOTION_PASSES.set(PowderConfig.MOTION_PASSES_DEFAULT);
+        }
+        // Older default pairs that were superseded: only bare defaults migrate, deliberate
+        // customizations (any other value) are preserved.
+        if (PowderConfig.VERTICAL_FALL_PERCENT.get() == 400) PowderConfig.VERTICAL_FALL_PERCENT.set(PowderConfig.VERTICAL_FALL_DEFAULT);
         org.slf4j.LoggerFactory.getLogger("powdercraft").info(
-                "Runtime motion settings: speedScale={}% motionPasses={} verticalFall={}%",
-                PowderConfig.SPEED_SCALE.get(), PowderConfig.MOTION_PASSES.get(),
-                PowderConfig.VERTICAL_FALL_PERCENT.get());
+                "Runtime motion settings: particleDelayTicks={} motionPasses={} simulationPasses={} speedScale={}%"
+                        + " verticalFallPercent={}% fallSpeedMultiplier={} fallStepCap={} motionSmoothness={}",
+                PowderConfig.PARTICLE_DELAY.get(), PowderConfig.MOTION_PASSES.get(),
+                PowderConfig.SIMULATION_PASSES_PER_STEP.get(), PowderConfig.SPEED_SCALE.get(),
+                PowderConfig.VERTICAL_FALL_PERCENT.get(), PowderConfig.FALL_SPEED_MULTIPLIER.get(),
+                PowderConfig.FALL_STEP_CAP.get(), PowderConfig.MOTION_SMOOTHNESS.get());
         Voxels.refreshFallSpeed();
+        try { VoxelBlockEntity.refreshTuning(); } catch (Throwable ignored) {}
         try { VoxelBlockEntity.refreshTuning(); } catch (Throwable ignored) {}
         try { VoxelRenderer.refreshTuning(); } catch (Throwable ignored) {}
     }

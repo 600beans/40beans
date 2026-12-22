@@ -512,6 +512,8 @@ public final class VoxelSim {
     public int layerVisits, fallPowder, fallLiquid, spreadAttempts, reactionAttempts, swapCalls, capHits;
     /** Cells actually crossed by falling powder / liquid this step (displacement counters). */
     public int fallCellsPowder, fallCellsLiquid;
+    /** Displacement funnel: requested steps, steps left after column cohesion, cells actually moved. */
+    public int moveRequested, moveAfterColumn, moveAccepted;
 
     public VoxelSim(VoxelBlockEntity self) {
         this(self, DEFAULT_N);
@@ -1404,6 +1406,9 @@ public final class VoxelSim {
         capHits = 0;
         fallCellsPowder = 0;
         fallCellsLiquid = 0;
+        moveRequested = 0;
+        moveAfterColumn = 0;
+        moveAccepted = 0;
     }
 
     /** Pushes this step's counters into PerfProbe (averaged per step over the 30 s window). */
@@ -1417,6 +1422,9 @@ public final class VoxelSim {
         com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_CAP, capHits);
         com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_CELLS_POWDER, fallCellsPowder);
         com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_CELLS_LIQUID, fallCellsLiquid);
+        com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_REQ_CELLS, moveRequested);
+        com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_COL_CELLS, moveAfterColumn);
+        com.powdercraft.PerfProbe.count(com.powdercraft.PerfProbe.CNT_ACC_CELLS, moveAccepted);
         com.powdercraft.PerfProbe.countStep();
     }
 
@@ -1691,8 +1699,10 @@ public final class VoxelSim {
                 // Blob cohesion: a compact body falls as one instead of shedding stragglers.
                 if (term > 0) equalizeFallVel(at, x, y, z, id);
                 int steps = term > 0 ? acceleratedSteps(at, term, false) : 0;
+                moveRequested += steps;
                 // Column cohesion: never outrun the same-element voxel below (blob stays a blob).
                 if (steps > 0) steps = Math.min(steps, columnBudget(x, y, z, id));
+                moveAfterColumn += steps;
                 if (steps >= Voxels.looseStepCap()) capHits++;
                 if (slSample) mvMark(MV_PROPS);
                 int cx = x, cy = y, cz = z;
@@ -1717,6 +1727,7 @@ public final class VoxelSim {
                 }
                 if (cy != y) passMoved[at] = (byte) Math.min(127, y - cy);
                 fallCellsPowder += y - cy;
+                moveAccepted += y - cy;
                 recordMotion(cx, cy, cz, cx - x, cy - y, cz - z);
                 if (slSample) mvMark(MV_FALL);
             } else if (kind == Voxels.K.LIQUID) {
@@ -1773,7 +1784,9 @@ public final class VoxelSim {
                 // Blob cohesion for liquids too: a falling pool stays one body.
                 if (lterm > 0) equalizeFallVel(at, x, y, z, id);
                 int lsteps = lterm > 0 ? acceleratedSteps(at, lterm, true) : 0;
+                moveRequested += lsteps;
                 if (lsteps > 0) lsteps = Math.min(lsteps, columnBudget(x, y, z, id));
+                moveAfterColumn += lsteps;
                 if (lsteps >= Voxels.looseStepCap()) capHits++;
                 if (slSample) mvMark(MV_PROPS);
                 boolean fell = false;
@@ -1805,6 +1818,7 @@ public final class VoxelSim {
                 }
                 if (cy != y) passMoved[at] = (byte) Math.min(127, y - cy);
                 fallCellsLiquid += y - cy;
+                moveAccepted += y - cy;
                 recordMotion(cx, cy, cz, cx - x, cy - y, cz - z);
                 if (slSample) mvMark(MV_FALL);
                 if (!fell) {

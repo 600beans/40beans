@@ -18,10 +18,11 @@ public final class PerfProbe {
                     "layer down", "layer up", "margolus"};
     // ---- Step counters (cheap ints; no nanoTime per voxel) ----
     public static final int CNT_LAYER = 0, CNT_FALL_POWDER = 1, CNT_FALL_LIQUID = 2, CNT_SPREAD = 3,
-            CNT_REACT = 4, CNT_SWAP = 5, CNT_CAP = 6, CNT_CELLS_POWDER = 7, CNT_CELLS_LIQUID = 8, CNT_SLOTS = 9;
+            CNT_REACT = 4, CNT_SWAP = 5, CNT_CAP = 6, CNT_CELLS_POWDER = 7, CNT_CELLS_LIQUID = 8,
+            CNT_REQ_CELLS = 9, CNT_COL_CELLS = 10, CNT_ACC_CELLS = 11, CNT_SLOTS = 12;
     private static final String[] CNT_NAMES =
             {"visited", "fall powder", "fall liquid", "spreads", "reactions", "swaps", "cap hits",
-                    "cells powder", "cells liquid"};
+                    "cells powder", "cells liquid", "req cells", "col cells", "acc cells"};
     private static final long[] counter = new long[CNT_SLOTS];
     private static int counterSteps;
     private static final long[] total = new long[SLOTS];
