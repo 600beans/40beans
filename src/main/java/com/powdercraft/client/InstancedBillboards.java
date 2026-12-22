@@ -66,8 +66,6 @@ final class InstancedBillboards {
         GL20.glShaderSource(id, src);
         GL20.glCompileShader(id);
         if (GL20.glGetShaderi(id, GL20.GL_COMPILE_STATUS) == GL11.GL_FALSE) {
-            org.slf4j.LoggerFactory.getLogger("powdercraft")
-                    .error("Instanced billboard shader failed to compile: {}", GL20.glGetShaderInfoLog(id));
             GL20.glDeleteShader(id);
             return 0;
         }
@@ -98,12 +96,7 @@ final class InstancedBillboards {
             GL20.glLinkProgram(program);
             GL20.glDeleteShader(vs);
             GL20.glDeleteShader(fs);
-            if (GL20.glGetProgrami(program, GL20.GL_LINK_STATUS) == GL11.GL_FALSE) {
-                org.slf4j.LoggerFactory.getLogger("powdercraft")
-                        .error("Instanced billboard program failed to link: {}", GL20.glGetProgramInfoLog(program));
-                failed = true;
-                return false;
-            }
+            if (GL20.glGetProgrami(program, GL20.GL_LINK_STATUS) == GL11.GL_FALSE) { failed = true; return false; }
             uProj = GL20.glGetUniformLocation(program, "uProj");
             uPose = GL20.glGetUniformLocation(program, "uPose");
             uRight = GL20.glGetUniformLocation(program, "uRight");
