@@ -269,7 +269,7 @@ public final class ClientEvents {
                         - com.powdercraft.client.VoxelRenderer.frameRebuilds
                         - com.powdercraft.client.VoxelRenderer.frameDeferredRebuilds),
                 x, y, green); y += line;
-        g.drawString(mc.font, String.format(java.util.Locale.ROOT, "instanced %d fields (%.2f ms, elig %.2f ms)  legacy %d fields  status %s  cfg=%d",
+        g.drawString(mc.font, String.format(java.util.Locale.ROOT, "instanced %d fields (%.2f ms, elig %.2f ms)  legacy %d fields  status %s  cfg=%d  vox S/D/L %d/%d/%d",
                 com.powdercraft.client.VoxelRenderer.frameInstancedFields,
                 com.powdercraft.client.VoxelRenderer.frameInstancedNs / 1.0E6,
                 com.powdercraft.client.VoxelRenderer.frameInstEligNs / 1.0E6,
@@ -277,7 +277,10 @@ public final class ClientEvents {
                 com.powdercraft.client.VoxelRenderer.INST_STATUS[Math.max(0, Math.min(
                         com.powdercraft.client.VoxelRenderer.INST_STATUS.length - 1,
                         com.powdercraft.client.VoxelRenderer.instStatus))],
-                com.powdercraft.PowderConfig.RENDER_INSTANCED.get()), x, y, green); y += line;
+                com.powdercraft.PowderConfig.RENDER_INSTANCED.get(),
+                com.powdercraft.client.VoxelRenderer.frameInstStaticVoxels,
+                com.powdercraft.client.VoxelRenderer.frameInstDynamicVoxels,
+                com.powdercraft.client.VoxelRenderer.frameLegacyVoxels), x, y, green); y += line;
         g.drawString(mc.font, String.format(java.util.Locale.ROOT,
                 "lifecycle ms: edit->sync %.1f(%d)  sync->client %.1f(%d)  client->rebuilt %.1f(%d)  rebuilt->visible %.1f(%d)",
                 com.powdercraft.block.VoxelBlockEntity.editToSyncNs / 1.0E6 / Math.max(1, com.powdercraft.block.VoxelBlockEntity.editToSyncN),
