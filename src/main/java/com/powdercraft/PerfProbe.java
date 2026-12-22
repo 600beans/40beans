@@ -18,11 +18,10 @@ public final class PerfProbe {
                     "layer down", "layer up", "margolus"};
     // ---- Step counters (cheap ints; no nanoTime per voxel) ----
     public static final int CNT_LAYER = 0, CNT_FALL_POWDER = 1, CNT_FALL_LIQUID = 2, CNT_SPREAD = 3,
-            CNT_REACT = 4, CNT_SWAP = 5, CNT_CAP = 6, CNT_CELLS_POWDER = 7, CNT_CELLS_LIQUID = 8,
-            CNT_CELLS_GAS = 9, CNT_SLOTS = 10;
+            CNT_REACT = 4, CNT_SWAP = 5, CNT_CAP = 6, CNT_CELLS_POWDER = 7, CNT_CELLS_LIQUID = 8, CNT_SLOTS = 9;
     private static final String[] CNT_NAMES =
             {"visited", "fall powder", "fall liquid", "spreads", "reactions", "swaps", "cap hits",
-                    "cells powder", "cells liquid", "cells gas"};
+                    "cells powder", "cells liquid"};
     private static final long[] counter = new long[CNT_SLOTS];
     private static int counterSteps;
     private static final long[] total = new long[SLOTS];
@@ -128,9 +127,8 @@ public final class PerfProbe {
                     .append(" syncs=").append(syncCalls / ticks);
         }
         // Displacement per second (30 s window): cells crossed by falling powder / liquid.
-        sb.append(String.format(java.util.Locale.ROOT, " | cells/s powder=%.0f liquid=%.0f gas=%.0f",
-                counterTotal(CNT_CELLS_POWDER) / 30.0, counterTotal(CNT_CELLS_LIQUID) / 30.0,
-                counterTotal(CNT_CELLS_GAS) / 30.0));
+        sb.append(String.format(java.util.Locale.ROOT, " | cells/s powder=%.0f liquid=%.0f",
+                counterTotal(CNT_CELLS_POWDER) / 30.0, counterTotal(CNT_CELLS_LIQUID) / 30.0));
         // Per-step averages of the cheap integer counters.
         if (counterSteps > 0) {
             sb.append(" | per step:");

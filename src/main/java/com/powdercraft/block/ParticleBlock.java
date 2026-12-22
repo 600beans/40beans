@@ -181,8 +181,7 @@ public class ParticleBlock extends Block {
     }
 
     protected void wake(Level level, BlockPos pos) {
-        // Tick every game tick: movement runs each tick, chemistry is gated inside tickSim.
-        level.scheduleTick(pos, this, 1);
+        level.scheduleTick(pos, this, Math.max(1, com.powdercraft.PowderConfig.PARTICLE_DELAY.get()));
     }
 
     public static void rewake(Level level, BlockPos pos) {

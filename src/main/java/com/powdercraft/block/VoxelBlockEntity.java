@@ -699,8 +699,7 @@ public abstract class VoxelBlockEntity extends BlockEntity {
             }
             return;
         }
-        // Age on the chemistry cadence only: per-tick movement must not double aging.
-        if (level.getGameTime() % Math.max(1, particleDelay()) == 0) age++;
+        age++;
         // Overload detection: gap since this field's last tick. Sliding voxel TPS up multiplies
         // passes x fields x sub-tick flushes; under overload those packets queue unboundedly in
         // the integrated Netty channel (OOM crash 2026-12-15). Back off syncs + cap pass time.
@@ -735,10 +734,7 @@ public abstract class VoxelBlockEntity extends BlockEntity {
             }
             firstStepTick = gt0 + (staggerCount++ % 40);
         }
-        // Movement is decoupled from chemistry: the field ticks every game tick, movement
-        // passes run every tick, and the full chemistry pass only runs on its existing cadence.
-        boolean fullDue = level.getGameTime() % stepEvery == 0;
-        if (active && level.getGameTime() >= firstStepTick) {
+        if (active && level.getGameTime() >= firstStepTick && level.getGameTime() % stepEvery == 0) {
             // Shared per-tick budget: N busy fields must not spend N x 6 ms of a 50 ms tick.
             // The tracker is keyed by the game tick, so every field sees the same window.
             long tickId = level.getGameTime();
@@ -796,7 +792,7 @@ public abstract class VoxelBlockEntity extends BlockEntity {
             // Chemistry runs once per block step. TPS only adds movement-only passes, so raising
             // it makes the motion finer instead of multiplying reactions, heat, spreading and
             // anchor decay - the extra chemistry was what made higher TPS look worse.
-            int fullPasses = fullDue ? Math.max(1, tune.chemistryPasses) * Math.max(1, tune.simPasses) : 0;
+            int fullPasses = Math.max(1, tune.chemistryPasses) * Math.max(1, tune.simPasses);
             // MOTION_PASSES is the number of ADDITIONAL movement-only passes after the full
             // pass(es) - it no longer multiplies the full pass count.
             int totalPasses = fullPasses + Math.max(0, tune.motionPasses);
