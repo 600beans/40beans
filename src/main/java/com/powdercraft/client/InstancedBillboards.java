@@ -127,7 +127,7 @@ final class InstancedBillboards {
      * Draws one field's static billboards. Returns false when the field must use the legacy
      * path (not supported, GL failure, or nothing to draw).
      */
-    static boolean drawField(VoxelRenderer.Cached cache, Matrix4f pose,
+    static boolean drawField(VoxelRenderer.Cached cache, com.powdercraft.block.VoxelBlockEntity be, Matrix4f pose,
                              float brx, float bry, float brz, float bux, float buy, float buz) {
         if (!usable()) { VoxelRenderer.instStatus = 0; return false; }
         if (!ensureInit()) { VoxelRenderer.instStatus = 1; return false; }
@@ -152,15 +152,13 @@ final class InstancedBillboards {
             GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, cache.instVbo);
             // Upload only when this field's mesh actually changed.
             if (cache.instShape != cache.shape || cache.instColor != cache.color) {
-                if (!upload(cache, count)) { VoxelRenderer.instStatus = 3; return false; }
+                if (!upload(cache, be, count)) { VoxelRenderer.instStatus = 3; return false; }
                 cache.instShape = cache.shape;
                 cache.instColor = cache.color;
             }
-            GlStateManager._enableBlend();
-            GlStateManager._blendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA,
-                    GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
+            GlStateManager._disableBlend();
             GlStateManager._enableDepthTest();
-            GlStateManager._depthMask(false);
+            GlStateManager._depthMask(true);
             GlStateManager._disableCull();
             GlStateManager._glUseProgram(program);
             try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -191,25 +189,71 @@ final class InstancedBillboards {
         }
     }
 
-    /** Packs position + bottom/top colours for every visible slot (20 bytes each). */
-    private static boolean upload(VoxelRenderer.Cached cache, int count) {
+    /** Scratch flags marking shell slots during upload (render thread only). */
+    private static byte[] shellFlags;
+
+    /**
+     * Packs position + opaque bottom/top colours for every visible slot (20 bytes each).
+     * Shell slots (any face open to a non-opaque neighbour, checked across field borders)
+     * are written first so early-z rejects the interior; the order is decided here, at
+     * upload time, never per frame.
+     */
+    private static boolean upload(VoxelRenderer.Cached cache, com.powdercraft.block.VoxelBlockEntity be, int count) {
         int need = count * 20;
         if (scratch == null || scratch.capacity() < need) {
             scratch = ByteBuffer.allocateDirect(Math.max(need, 1 << 16)).order(ByteOrder.nativeOrder());
         }
-        scratch.clear();
+        if (shellFlags == null || shellFlags.length < count) shellFlags = new byte[count];
         for (int j = 0; j < count; j++) {
-            int packed = cache.rgba[j];
-            int r = (packed >>> 16) & 255, g = (packed >>> 8) & 255, b = packed & 255, a = packed >>> 24;
-            scratch.putFloat(cache.centers[j * 3]);
-            scratch.putFloat(cache.centers[j * 3 + 1]);
-            scratch.putFloat(cache.centers[j * 3 + 2]);
-            scratch.put((byte) VoxelRenderer.DIM[r]).put((byte) VoxelRenderer.DIM[g]).put((byte) VoxelRenderer.DIM[b]).put((byte) a);
-            scratch.put((byte) VoxelRenderer.LIFT[r]).put((byte) VoxelRenderer.LIFT[g]).put((byte) VoxelRenderer.LIFT[b]).put((byte) a);
+            shellFlags[j] = (byte) (exposed(be, cache.visible[j]) ? 1 : 0);
+        }
+        scratch.clear();
+        for (int pass = 0; pass < 2; pass++) {
+            for (int j = 0; j < count; j++) {
+                if ((shellFlags[j] == 1) != (pass == 0)) continue;
+                int packed = cache.rgba[j];
+                int r = (packed >>> 16) & 255, g = (packed >>> 8) & 255, b = packed & 255;
+                scratch.putFloat(cache.centers[j * 3]);
+                scratch.putFloat(cache.centers[j * 3 + 1]);
+                scratch.putFloat(cache.centers[j * 3 + 2]);
+                // Opaque: the alpha channel is forced to 255 (semi-transparent elements are
+                // excluded from this path, so their exact alpha is never lost).
+                scratch.put((byte) VoxelRenderer.DIM[r]).put((byte) VoxelRenderer.DIM[g]).put((byte) VoxelRenderer.DIM[b]).put((byte) 255);
+                scratch.put((byte) VoxelRenderer.LIFT[r]).put((byte) VoxelRenderer.LIFT[g]).put((byte) VoxelRenderer.LIFT[b]).put((byte) 255);
+            }
         }
         scratch.flip();
         GL15.glBufferData(GL15.GL_ARRAY_BUFFER, scratch, GL15.GL_DYNAMIC_DRAW);
         return GL11.glGetError() == 0;
+    }
+
+    /** True when any of the six neighbours of this cell is empty - a shell voxel. */
+    private static boolean exposed(com.powdercraft.block.VoxelBlockEntity be, int i) {
+        int sn = be.simN();
+        int x = i % sn, y = (i / sn) % sn, z = i / (sn * sn);
+        for (int d = 0; d < 6; d++) {
+            int nx = x + com.powdercraft.block.VoxelSim.DX[d];
+            int ny = y + com.powdercraft.block.VoxelSim.DY[d];
+            int nz = z + com.powdercraft.block.VoxelSim.DZ[d];
+            if (nx >= 0 && nx < sn && ny >= 0 && ny < sn && nz >= 0 && nz < sn) {
+                if (be.c[nx + sn * (ny + sn * nz)] == 0) return true;
+            } else {
+                // Cross-field: read the neighbour field's cell directly (conservatively open if
+                // its size differs or no field exists there).
+                var lv = be.getLevel();
+                if (lv == null) return true;
+                int wx = be.getBlockPos().getX() * sn + nx;
+                int wy = be.getBlockPos().getY() * sn + ny;
+                int wz = be.getBlockPos().getZ() * sn + nz;
+                var nbp = new net.minecraft.core.BlockPos(wx >> 4, wy >> 4, wz >> 4);
+                int nid = 0;
+                if (lv.getBlockEntity(nbp) instanceof com.powdercraft.block.VoxelBlockEntity nv && nv.simN() == sn) {
+                    nid = nv.c[(wx & 15) + 16 * ((wy & 15) + 16 * (wz & 15))];
+                }
+                if (nid <= 0) return true;
+            }
+        }
+        return false;
     }
 
     /** Frees a field's instance buffer when its cache is dropped. */

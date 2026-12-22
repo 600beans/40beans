@@ -357,7 +357,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
     public static int instStatus;
     public static final String[] INST_STATUS = {
             "off", "unsupported", "empty", "glfail", "drawn",
-            "no:offActive", "no:fracY", "no:dynamic", "no:record", "no:effect"};
+            "no:offActive", "no:fracY", "no:dynamic", "no:record", "no:effect", "no:alpha"};
 
     private static boolean instancedEligible(VoxelBlockEntity be, Cached cache) {
         if (fsBloomLevel != 0 || fsSheen || fsShimmer || fsDither || fsTrails || fsFullBits) { instStatus = 9; return false; }
@@ -371,6 +371,10 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         }
         byte[] dyn = cache.dynamic;
         for (int j = 0; j < dyn.length; j++) if (dyn[j] != 0) { instStatus = 7; return false; }
+        // Opaque-only path: anything meant to be see-through keeps its exact alpha on the legacy path.
+        for (int j = 0; j < cache.rgba.length; j++) {
+            if ((cache.rgba[j] >>> 24) != 255) { instStatus = 10; return false; }
+        }
         return true;
     }
 
@@ -697,7 +701,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         // billboards only. Any GL failure permanently falls back to the legacy path.
         if (fsInstanced && instancedEligible(be, cache)) {
             long inst0 = System.nanoTime();
-            if (InstancedBillboards.drawField(cache, m, brx, bry, brz, bux, buy, buz)) {
+            if (InstancedBillboards.drawField(cache, be, m, brx, bry, brz, bux, buy, buz)) {
                 frameInstancedNs += System.nanoTime() - inst0;
                 frameInstancedFields++;
                 instStatus = 4;
