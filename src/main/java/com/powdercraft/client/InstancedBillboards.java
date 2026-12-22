@@ -136,11 +136,31 @@ final class InstancedBillboards {
         return ready;
     }
 
+    /** One enqueued field draw; pooled so batching allocates nothing per frame. */
+    private static final class Entry {
+        VoxelRenderer.Cached cache;
+        VoxelBlockEntity be;
+        final Matrix4f pose = new Matrix4f();
+        float brx, bry, brz, bux, buy, buz;
+        float secondaryScale, secondaryDrop;
+        boolean applyOff;
+        float offScaleX, offScaleY, offScaleZ, fracScale;
+    }
+
+    private static final int MAX_BATCH = 1024;
+    private static final Entry[] batchPool = new Entry[MAX_BATCH];
+    private static int batchCount;
+    /** Instanced draw calls issued this frame (one per batched field). */
+    public static int frameDrawCalls;
+    /** GL state queries performed this frame (once per batch, not per field). */
+    public static int frameStateQueries;
+
     /**
-     * Draws one field's static billboards. Returns false when the field must use the legacy
-     * path (not supported, GL failure, or nothing to draw).
+     * Enqueues one field for the batched instanced pass. Dynamic colours are refreshed here
+     * at the exact legacy timing so the batch only does GL work. Returns false when the field
+     * must use the legacy path.
      */
-    static boolean drawField(VoxelRenderer.Cached cache, com.powdercraft.block.VoxelBlockEntity be, Matrix4f pose,
+    static boolean drawField(VoxelRenderer.Cached cache, VoxelBlockEntity be, Matrix4f pose,
                              float brx, float bry, float brz, float bux, float buy, float buz,
                              float secondaryScale, float secondaryDrop,
                              boolean applyOff, float offScaleX, float offScaleY, float offScaleZ, float fracScale,
@@ -150,19 +170,36 @@ final class InstancedBillboards {
         int count = cache.visible.length;
         int total = count + cache.small.length;
         if (total == 0) { VoxelRenderer.instStatus = 2; return false; }
-        if (cache.instVbo < 0) {
-            cache.instVbo = GL15.glGenBuffers();
-            cache.instShape = -1;
-        }
-        if (cache.instColorVbo < 0) {
-            cache.instColorVbo = GL15.glGenBuffers();
-            cache.instColorStamp = -1;
-        }
-        // Dynamic colours refresh at the exact legacy timing (dynTick / wellTick) through the
-        // existing colour system; the legacy loop's own colour code is untouched.
         if (cache.dynSlots != null && cache.dynSlots.length > 0 && (dynTick || wellTick)) {
             updateDynamicColors(be, cache, sn2, time, dynTick, wellTick, wellTime);
         }
+        if (batchCount >= MAX_BATCH) flush();
+        Entry e = batchPool[batchCount];
+        if (e == null) { e = new Entry(); batchPool[batchCount] = e; }
+        e.cache = cache;
+        e.be = be;
+        e.pose.set(pose);
+        e.brx = brx; e.bry = bry; e.brz = brz; e.bux = bux; e.buy = buy; e.buz = buz;
+        e.secondaryScale = secondaryScale; e.secondaryDrop = secondaryDrop;
+        e.applyOff = applyOff;
+        e.offScaleX = offScaleX; e.offScaleY = offScaleY; e.offScaleZ = offScaleZ; e.fracScale = fracScale;
+        batchCount++;
+        return true;
+    }
+
+    /** Drops any enqueued fields (one stale frame is safer than drawing with a new projection). */
+    static void discard() {
+        batchCount = 0;
+    }
+
+    /**
+     * Draws every enqueued field in one GL state scope: the state queries and the program /
+     * VAO / blend / depth setup happen once per batch instead of once per field. Called from
+     * the render-stage hook after the block-entity pass (and after the mirror pass).
+     */
+    static void flush() {
+        if (batchCount == 0) return;
+        if (!ensureInit()) { batchCount = 0; return; }
         int prevProgram = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
         int prevVao = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
         int prevBuf = GL11.glGetInteger(GL15.GL_ARRAY_BUFFER_BINDING);
@@ -174,65 +211,21 @@ final class InstancedBillboards {
         int dstRgb = GL11.glGetInteger(GL14.GL_BLEND_DST_RGB);
         int srcA = GL11.glGetInteger(GL14.GL_BLEND_SRC_ALPHA);
         int dstA = GL11.glGetInteger(GL14.GL_BLEND_DST_ALPHA);
+        frameStateQueries += 11;
         try {
-            // Bind our own VAO FIRST: attribute pointers are VAO state, so configuring them
-            // before this point would write the layout into whatever VAO was previously bound.
             GlStateManager._glBindVertexArray(vao);
-            GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, cache.instVbo);
-            int tex = com.powdercraft.PowderConfig.INSTANCED_TEXTURE.get();
-            if (cache.instShape != cache.shape || cache.instColor != cache.color || cache.instTex != tex) {
-                if (!uploadStatic(cache, be, count, secondaryScale, secondaryDrop)) {
-                    VoxelRenderer.instStatus = 3;
-                    return false;
-                }
-                cache.instShape = cache.shape;
-                cache.instColor = cache.color;
-                cache.instTex = tex;
-                cache.instColorStamp = -1; // colours re-baked with the new order/texture
-            }
-            GL20.glVertexAttribPointer(1, 3, GL11.GL_FLOAT, false, 16, 0L);
-            GL20.glVertexAttribPointer(4, 1, GL11.GL_FLOAT, false, 16, 12L);
-            // Colour stream: bind its VBO even when no upload is needed, because the attribute
-            // pointers below are captured against the buffer bound right now.
-            GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, cache.instColorVbo);
-            if (cache.instColorStamp != cache.instColorGen) {
-                if (!uploadColors(cache, be)) { VoxelRenderer.instStatus = 3; return false; }
-                cache.instColorStamp = cache.instColorGen;
-            }
-            GL20.glVertexAttribPointer(2, 4, GL11.GL_UNSIGNED_BYTE, true, 8, 0L);
-            GL20.glVertexAttribPointer(3, 4, GL11.GL_UNSIGNED_BYTE, true, 8, 4L);
-            // Dynamic offsets (position offset + sub-cell fraction): one combined detect and
-            // prepare pass; the buffer is uploaded only when a slot actually carries something,
-            // and static geometry/colour data are never re-uploaded because a voxel moves.
-            if (uploadOffsetsIfAny(cache, be, count, total, applyOff)) {
-                GL20.glVertexAttribPointer(5, 3, GL11.GL_FLOAT, false, 16, 0L);
-                GL20.glVertexAttribPointer(6, 1, GL11.GL_FLOAT, false, 16, 12L);
-                GL20.glEnableVertexAttribArray(5);
-                GL20.glEnableVertexAttribArray(6);
-            } else {
-                // Generic attribute values are zero, so the shader adds no offset.
-                GL20.glDisableVertexAttribArray(5);
-                GL20.glDisableVertexAttribArray(6);
-            }
+            GlStateManager._glUseProgram(program);
             GlStateManager._disableBlend();
             GlStateManager._enableDepthTest();
             GlStateManager._depthMask(true);
             GlStateManager._disableCull();
-            GlStateManager._glUseProgram(program);
             try (MemoryStack stack = MemoryStack.stackPush()) {
                 FloatBuffer fb = stack.mallocFloat(16);
                 RenderSystem.getProjectionMatrix().get(fb);
                 GL20.glUniformMatrix4fv(uProj, false, fb);
-                pose.get(fb);
-                GL20.glUniformMatrix4fv(uPose, false, fb);
-                GL20.glUniform3f(uRight, brx, bry, brz);
-                GL20.glUniform3f(uUp, bux, buy, buz);
-                GL20.glUniform3f(uOffScale, offScaleX, offScaleY, offScaleZ);
-                GL20.glUniform1f(uFracScale, fracScale);
             }
-            GL31.glDrawArraysInstanced(GL11.GL_TRIANGLE_STRIP, 0, 4, total);
-            if (GL11.glGetError() != 0) { failed = true; return false; }
-            return true;
+            for (int b = 0; b < batchCount; b++) drawOne(batchPool[b]);
+            if (GL11.glGetError() != 0) failed = true;
         } finally {
             GlStateManager._blendFuncSeparate(srcRgb, dstRgb, srcA, dstA);
             if (!blend) GlStateManager._disableBlend();
@@ -242,7 +235,56 @@ final class InstancedBillboards {
             GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, prevBuf);
             GlStateManager._glBindVertexArray(prevVao);
             GlStateManager._glUseProgram(prevProgram);
+            batchCount = 0;
         }
+    }
+
+    /** Uploads and issues one field's instanced draw inside an active batch state scope. */
+    private static void drawOne(Entry e) {
+        VoxelRenderer.Cached cache = e.cache;
+        VoxelBlockEntity be = e.be;
+        int count = cache.visible.length;
+        int total = count + cache.small.length;
+        if (cache.instVbo < 0) { cache.instVbo = GL15.glGenBuffers(); cache.instShape = -1; }
+        if (cache.instColorVbo < 0) { cache.instColorVbo = GL15.glGenBuffers(); cache.instColorStamp = -1; }
+        GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, cache.instVbo);
+        int tex = com.powdercraft.PowderConfig.INSTANCED_TEXTURE.get();
+        if (cache.instShape != cache.shape || cache.instColor != cache.color || cache.instTex != tex) {
+            if (!uploadStatic(cache, be, count, e.secondaryScale, e.secondaryDrop)) { VoxelRenderer.instStatus = 3; return; }
+            cache.instShape = cache.shape;
+            cache.instColor = cache.color;
+            cache.instTex = tex;
+            cache.instColorStamp = -1;
+        }
+        GL20.glVertexAttribPointer(1, 3, GL11.GL_FLOAT, false, 16, 0L);
+        GL20.glVertexAttribPointer(4, 1, GL11.GL_FLOAT, false, 16, 12L);
+        GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, cache.instColorVbo);
+        if (cache.instColorStamp != cache.instColorGen) {
+            if (!uploadColors(cache, be)) { VoxelRenderer.instStatus = 3; return; }
+            cache.instColorStamp = cache.instColorGen;
+        }
+        GL20.glVertexAttribPointer(2, 4, GL11.GL_UNSIGNED_BYTE, true, 8, 0L);
+        GL20.glVertexAttribPointer(3, 4, GL11.GL_UNSIGNED_BYTE, true, 8, 4L);
+        if (uploadOffsetsIfAny(cache, be, count, total, e.applyOff)) {
+            GL20.glVertexAttribPointer(5, 3, GL11.GL_FLOAT, false, 16, 0L);
+            GL20.glVertexAttribPointer(6, 1, GL11.GL_FLOAT, false, 16, 12L);
+            GL20.glEnableVertexAttribArray(5);
+            GL20.glEnableVertexAttribArray(6);
+        } else {
+            GL20.glDisableVertexAttribArray(5);
+            GL20.glDisableVertexAttribArray(6);
+        }
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            FloatBuffer fb = stack.mallocFloat(16);
+            e.pose.get(fb);
+            GL20.glUniformMatrix4fv(uPose, false, fb);
+            GL20.glUniform3f(uRight, e.brx, e.bry, e.brz);
+            GL20.glUniform3f(uUp, e.bux, e.buy, e.buz);
+            GL20.glUniform3f(uOffScale, e.offScaleX, e.offScaleY, e.offScaleZ);
+            GL20.glUniform1f(uFracScale, e.fracScale);
+        }
+        GL31.glDrawArraysInstanced(GL11.GL_TRIANGLE_STRIP, 0, 4, total);
+        frameDrawCalls++;
     }
 
     /** Scratch flags marking shell slots during upload (render thread only). */

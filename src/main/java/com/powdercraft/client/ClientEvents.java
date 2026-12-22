@@ -59,9 +59,17 @@ public final class ClientEvents {
     /** Mirror-gel reflections: re-render nearby entities/dust mirrored across the gel plane. */
     @SubscribeEvent
     public static void onRenderLevelStage(net.minecraftforge.client.event.RenderLevelStageEvent event) {
+        // Batched instanced billboards are opaque and depth-tested, so they can be deferred to
+        // after the block-entity pass without changing the visible result (they are drawn before
+        // translucent geometry either way).
+        if (event.getStage() == net.minecraftforge.client.event.RenderLevelStageEvent.Stage.AFTER_BLOCK_ENTITIES) {
+            InstancedBillboards.flush();
+        }
         // Late enough that translucent blocks (glass, water) cannot draw over the mirror.
         if (event.getStage() == net.minecraftforge.client.event.RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) {
             MirrorPass.render(event);
+            // Fields re-rendered by the mirror pass were enqueued after the first flush.
+            InstancedBillboards.flush();
         }
     }
 
@@ -282,13 +290,15 @@ public final class ClientEvents {
                 com.powdercraft.client.VoxelRenderer.frameInstDynamicVoxels,
                 com.powdercraft.client.VoxelRenderer.frameLegacyVoxels), x, y, green); y += line;
         g.drawString(mc.font, String.format(java.util.Locale.ROOT,
-                "offset uploads %d (%d KB)  rejected special/alpha/smallDyn/effect %d/%d/%d/%d",
+                "offset uploads %d (%d KB)  rejected special/alpha/smallDyn/effect %d/%d/%d/%d  draws %d  state queries %d",
                 com.powdercraft.client.VoxelRenderer.frameOffsetUploads,
                 com.powdercraft.client.VoxelRenderer.frameOffsetBytes / 1024,
                 com.powdercraft.client.VoxelRenderer.instRejectCounts[8],
                 com.powdercraft.client.VoxelRenderer.instRejectCounts[10],
                 com.powdercraft.client.VoxelRenderer.instRejectCounts[7],
-                com.powdercraft.client.VoxelRenderer.instRejectCounts[9]), x, y, green); y += line;
+                com.powdercraft.client.VoxelRenderer.instRejectCounts[9],
+                com.powdercraft.client.InstancedBillboards.frameDrawCalls,
+                com.powdercraft.client.InstancedBillboards.frameStateQueries), x, y, green); y += line;
         g.drawString(mc.font, String.format(java.util.Locale.ROOT,
                 "lifecycle ms: edit->sync %.1f(%d)  sync->client %.1f(%d)  client->rebuilt %.1f(%d)  rebuilt->visible %.1f(%d)",
                 com.powdercraft.block.VoxelBlockEntity.editToSyncNs / 1.0E6 / Math.max(1, com.powdercraft.block.VoxelBlockEntity.editToSyncN),

@@ -362,6 +362,9 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         frameOffsetBytes = 0L;
         java.util.Arrays.fill(instRejectCounts, 0);
         frameInstEligNs = 0L;
+        InstancedBillboards.frameDrawCalls = 0;
+        InstancedBillboards.frameStateQueries = 0;
+        InstancedBillboards.discard();
         frameCamera = null;
         frameCamPos = null;
         frameBuffers = null;
