@@ -104,7 +104,7 @@ final class InstancedBillboards {
             GlStateManager._glBindVertexArray(vao);
             GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, quadVbo);
             try (MemoryStack stack = MemoryStack.stackPush()) {
-                FloatBuffer q = stack.floats(-1F, -1F, 1F, -1F, 1F, 1F, -1F, 1F);
+                FloatBuffer q = stack.floats(-1F, -1F, 1F, -1F, -1F, 1F, 1F, 1F);
                 GL15.glBufferData(GL15.GL_ARRAY_BUFFER, q, GL15.GL_STATIC_DRAW);
             }
             GL20.glEnableVertexAttribArray(0);
