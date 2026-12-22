@@ -110,7 +110,7 @@ public final class PowderConfig {
     /** Global motion multiplier in percent; the "Speed scale" slider sets this. */
     public static final int SPEED_SCALE_DEFAULT = 100;
     /** Liquid-only speed multiplier default, in percent. */
-    public static final int LIQUID_SPEED_DEFAULT = 100;
+    public static final int LIQUID_SPEED_DEFAULT = 200;
     /** Sim-side motion smoothness percent (Motion smoothness slider); 100 = shipped feel. */
     public static final int MOTION_SMOOTHNESS_DEFAULT = 300;
     /** Liquid sideways-spread speed percent (Liquid spread speed slider); 100 = shipped feel. */

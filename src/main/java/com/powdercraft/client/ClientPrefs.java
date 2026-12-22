@@ -109,13 +109,15 @@ public final class ClientPrefs {
         // Older default pairs that were superseded: only bare defaults migrate, deliberate
         // customizations (any other value) are preserved.
         if (PowderConfig.VERTICAL_FALL_PERCENT.get() == 400) PowderConfig.VERTICAL_FALL_PERCENT.set(PowderConfig.VERTICAL_FALL_DEFAULT);
+        if (PowderConfig.LIQUID_SPEED_PERCENT.get() == 100) PowderConfig.LIQUID_SPEED_PERCENT.set(PowderConfig.LIQUID_SPEED_DEFAULT);
         org.slf4j.LoggerFactory.getLogger("powdercraft").info(
                 "Runtime motion settings: particleDelayTicks={} motionPasses={} simulationPasses={} speedScale={}%"
-                        + " verticalFallPercent={}% fallSpeedMultiplier={} fallStepCap={} motionSmoothness={}",
+                        + " verticalFallPercent={}% fallSpeedMultiplier={} fallStepCap={} motionSmoothness={} liquidSpeedPercent={}%",
                 PowderConfig.PARTICLE_DELAY.get(), PowderConfig.MOTION_PASSES.get(),
                 PowderConfig.SIMULATION_PASSES_PER_STEP.get(), PowderConfig.SPEED_SCALE.get(),
                 PowderConfig.VERTICAL_FALL_PERCENT.get(), PowderConfig.FALL_SPEED_MULTIPLIER.get(),
-                PowderConfig.FALL_STEP_CAP.get(), PowderConfig.MOTION_SMOOTHNESS.get());
+                PowderConfig.FALL_STEP_CAP.get(), PowderConfig.MOTION_SMOOTHNESS.get(),
+                PowderConfig.LIQUID_SPEED_PERCENT.get());
         Voxels.refreshFallSpeed();
         try { VoxelBlockEntity.refreshTuning(); } catch (Throwable ignored) {}
         try { VoxelBlockEntity.refreshTuning(); } catch (Throwable ignored) {}

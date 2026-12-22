@@ -5880,11 +5880,20 @@ public final class VoxelSim {
         int n = 1;
         for (int i = 0; i < 6; i++) {
             int nx = x + DX[i], ny = y + DY[i], nz = z + DZ[i];
-            if (nx < 0 || nx >= sn || ny < 0 || ny >= sn || nz < 0 || nz >= sn) continue;
-            int ni = idxI(nx, ny, nz);
-            if (self.c[ni] != id) continue;
-            sum += self.fallVel[ni];
-            fracSum += self.fallFrac[ni];
+            VoxelBlockEntity nb = self;
+            int ni;
+            if (nx < 0 || nx >= sn || ny < 0 || ny >= sn || nz < 0 || nz >= sn) {
+                // Cross-field neighbours average too: a blob straddling a field boundary
+                // used to shear into two halves with different velocities (pancakes).
+                if (look(nx, ny, nz) != 3) continue;
+                nb = cells[lastSlot];
+                ni = nb.idx(Math.floorMod(nx, sn), Math.floorMod(ny, sn), Math.floorMod(nz, sn));
+            } else {
+                ni = idxI(nx, ny, nz);
+            }
+            if (nb.c[ni] != id) continue;
+            sum += nb.fallVel[ni];
+            fracSum += nb.fallFrac[ni];
             n++;
         }
         if (n <= 1) return;
@@ -5894,11 +5903,18 @@ public final class VoxelSim {
         self.fallFrac[at] = fracAvg;
         for (int i = 0; i < 6; i++) {
             int nx = x + DX[i], ny = y + DY[i], nz = z + DZ[i];
-            if (nx < 0 || nx >= sn || ny < 0 || ny >= sn || nz < 0 || nz >= sn) continue;
-            int ni = idxI(nx, ny, nz);
-            if (self.c[ni] != id) continue;
-            self.fallVel[ni] = avg;
-            self.fallFrac[ni] = fracAvg;
+            VoxelBlockEntity nb = self;
+            int ni;
+            if (nx < 0 || nx >= sn || ny < 0 || ny >= sn || nz < 0 || nz >= sn) {
+                if (look(nx, ny, nz) != 3) continue;
+                nb = cells[lastSlot];
+                ni = nb.idx(Math.floorMod(nx, sn), Math.floorMod(ny, sn), Math.floorMod(nz, sn));
+            } else {
+                ni = idxI(nx, ny, nz);
+            }
+            if (nb.c[ni] != id) continue;
+            nb.fallVel[ni] = avg;
+            nb.fallFrac[ni] = fracAvg;
         }
     }
 
