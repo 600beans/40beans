@@ -47,7 +47,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
     private static final float[] CREATURE_OFF = new float[3];
     /** Per-frame cell-size constants (wx = scaleX/sn etc.), set at each render() entry so
      *  pixelAniso/birdQuad don't divide per voxel. Render thread only, no nesting. */
-    private static float FRAME_WX, FRAME_WY, FRAME_WZ, FRAME_C0;
+    static float FRAME_WX, FRAME_WY, FRAME_WZ, FRAME_C0;
     /** Retained-VBO state: permanent disable on GL error (the path itself is disabled). */
     private static boolean gpuBroken;
     /** Geometry-rebuild budget state (per frame, render thread). */
@@ -371,6 +371,13 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         }
         byte[] dyn = cache.dynamic;
         for (int j = 0; j < dyn.length; j++) if (dyn[j] != 0) { instStatus = 7; return false; }
+        // Secondary pixels: same slots drawn, but only when their colour is not refreshed
+        // per frame (no GRAVITY well animation, no dynamic small colours).
+        for (int j = 0; j < cache.smallDynamic.length; j++) if (cache.smallDynamic[j] != 0) { instStatus = 7; return false; }
+        for (int j = 0; j < cache.smallIds.length; j++) {
+            int id = cache.smallIds[j];
+            if (id == Voxels.GRAVITY || Voxels.isEnergy(id) || Voxels.kind(id) == Voxels.K.GAS) { instStatus = 8; return false; }
+        }
         // Opaque-only path: anything meant to be see-through keeps its exact alpha on the legacy path.
         for (int j = 0; j < cache.rgba.length; j++) {
             if ((cache.rgba[j] >>> 24) != 255) { instStatus = 10; return false; }
@@ -699,9 +706,10 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         frameScanNs += System.nanoTime() - scanStart;
         // Experimental GPU-instanced path (renderInstanced, default off): fully static ordinary
         // billboards only. Any GL failure permanently falls back to the legacy path.
-        if (fsInstanced && instancedEligible(be, cache)) {
+        if (fsInstanced && step == 1 && instancedEligible(be, cache)) {
             long inst0 = System.nanoTime();
-            if (InstancedBillboards.drawField(cache, be, m, brx, bry, brz, bux, buy, buz)) {
+            if (InstancedBillboards.drawField(cache, be, m, brx, bry, brz, bux, buy, buz,
+                    t.secondaryScale, t.secondaryDrop)) {
                 frameInstancedNs += System.nanoTime() - inst0;
                 frameInstancedFields++;
                 instStatus = 4;

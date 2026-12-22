@@ -177,6 +177,8 @@ public class SettingsScreen extends Screen {
                     PowderConfig.RENDER_FAST_EMIT); y += ROW_GAP;
             dbgCfg(px, py, y, "Instanced billboards (0/1)", "Experimental GPU-instanced static billboards (off by default).", 0, 1, false,
                     PowderConfig.RENDER_INSTANCED); y += ROW_GAP;
+            dbgCfg(px, py, y, "Instanced texture (%)", "Per-voxel brightness variation in the instanced path (0 = off).", 0, 100, false,
+                    PowderConfig.INSTANCED_TEXTURE); y += ROW_GAP;
             voxelSlider = sliderRow(px, py, y, "Voxel size (%)",
                     "How big each voxel is drawn inside its cell. Higher closes the gaps between pixels.",
                     100, 300, false, Math.round(ClientSimState.voxelSize * 100.0F), 150, v -> {

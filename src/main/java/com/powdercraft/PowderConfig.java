@@ -55,6 +55,8 @@ public final class PowderConfig {
     public static final ForgeConfigSpec.IntValue RENDER_FAST_EMIT;
     /** 1 = experimental GPU-instanced billboard prototype, 0 = the legacy renderer (default). */
     public static final ForgeConfigSpec.IntValue RENDER_INSTANCED;
+    /** Per-voxel brightness variation strength for the instanced path, 0..100 (default 40). */
+    public static final ForgeConfigSpec.IntValue INSTANCED_TEXTURE;
     public static final ForgeConfigSpec.IntValue MAX_DRAWN_QUADS_PER_FRAME;
     public static final ForgeConfigSpec.IntValue MAX_RENDER_PIXELS_PER_BLOCK;
     public static final ForgeConfigSpec.IntValue PRESSURE_STEP_INTERVAL;
@@ -603,6 +605,10 @@ public final class PowderConfig {
                         "Defaults to 0: the instanced path uses custom GL state and crashed an AMD driver",
                         "in earlier retained-buffer experiments, so it is opt-in only.")
                 .defineInRange("renderInstanced", 0, 0, 1);
+        INSTANCED_TEXTURE = b.comment("Per-voxel brightness variation for instanced billboards, in percent.",
+                        "Derived from the world voxel position (stable across rebuilds) and centred on the",
+                        "current colour. 0 = off, 100 = strongest.")
+                .defineInRange("instancedTexture", 40, 0, 100);
         MAX_DRAWN_QUADS_PER_FRAME = b.comment("Global voxel quads drawn per frame across every dust block.",
                         "Large scenes thin out exposed pixels evenly; this is a GPU load cap.")
                 .defineInRange("maxDrawnQuadsPerFrame", MAX_QUADS_DEFAULT, 10000, Integer.MAX_VALUE);

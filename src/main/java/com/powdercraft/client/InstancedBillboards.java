@@ -3,6 +3,7 @@ package com.powdercraft.client;
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.powdercraft.PowderConfig;
+import com.powdercraft.block.Voxels;
 import net.minecraft.client.Minecraft;
 import net.minecraft.resources.ResourceLocation;
 import org.joml.Matrix4f;
@@ -87,6 +88,7 @@ final class InstancedBillboards {
             GL20.glBindAttribLocation(program, 1, "aPos");
             GL20.glBindAttribLocation(program, 2, "aColBot");
             GL20.glBindAttribLocation(program, 3, "aColTop");
+            GL20.glBindAttribLocation(program, 4, "aScale");
             GL20.glLinkProgram(program);
             GL20.glDeleteShader(vs);
             GL20.glDeleteShader(fs);
@@ -110,9 +112,11 @@ final class InstancedBillboards {
             GL20.glEnableVertexAttribArray(1);
             GL20.glEnableVertexAttribArray(2);
             GL20.glEnableVertexAttribArray(3);
+            GL20.glEnableVertexAttribArray(4);
             GL33.glVertexAttribDivisor(1, 1);
             GL33.glVertexAttribDivisor(2, 1);
             GL33.glVertexAttribDivisor(3, 1);
+            GL33.glVertexAttribDivisor(4, 1);
             GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, prevBuf);
             GlStateManager._glBindVertexArray(prevVao);
             if (GL11.glGetError() != 0) { failed = true; return false; }
@@ -128,11 +132,13 @@ final class InstancedBillboards {
      * path (not supported, GL failure, or nothing to draw).
      */
     static boolean drawField(VoxelRenderer.Cached cache, com.powdercraft.block.VoxelBlockEntity be, Matrix4f pose,
-                             float brx, float bry, float brz, float bux, float buy, float buz) {
+                             float brx, float bry, float brz, float bux, float buy, float buz,
+                             float secondaryScale, float secondaryDrop) {
         if (!usable()) { VoxelRenderer.instStatus = 0; return false; }
         if (!ensureInit()) { VoxelRenderer.instStatus = 1; return false; }
         int count = cache.visible.length;
-        if (count == 0) { VoxelRenderer.instStatus = 2; return false; }
+        int total = count + cache.small.length;
+        if (total == 0) { VoxelRenderer.instStatus = 2; return false; }
         if (cache.instVbo < 0) {
             cache.instVbo = GL15.glGenBuffers();
             cache.instShape = -1;
@@ -152,7 +158,7 @@ final class InstancedBillboards {
             GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, cache.instVbo);
             // Upload only when this field's mesh actually changed.
             if (cache.instShape != cache.shape || cache.instColor != cache.color) {
-                if (!upload(cache, be, count)) { VoxelRenderer.instStatus = 3; return false; }
+                if (!upload(cache, be, count, secondaryScale, secondaryDrop)) { VoxelRenderer.instStatus = 3; return false; }
                 cache.instShape = cache.shape;
                 cache.instColor = cache.color;
             }
@@ -171,10 +177,11 @@ final class InstancedBillboards {
                 GL20.glUniform3f(uUp, bux, buy, buz);
             }
             GlStateManager._glBindVertexArray(vao);
-            GL20.glVertexAttribPointer(1, 3, GL11.GL_FLOAT, false, 20, 0L);
-            GL20.glVertexAttribPointer(2, 4, GL11.GL_UNSIGNED_BYTE, true, 20, 12L);
-            GL20.glVertexAttribPointer(3, 4, GL11.GL_UNSIGNED_BYTE, true, 20, 16L);
-            GL31.glDrawArraysInstanced(GL11.GL_TRIANGLE_STRIP, 0, 4, count);
+            GL20.glVertexAttribPointer(1, 3, GL11.GL_FLOAT, false, 24, 0L);
+            GL20.glVertexAttribPointer(2, 4, GL11.GL_UNSIGNED_BYTE, true, 24, 12L);
+            GL20.glVertexAttribPointer(3, 4, GL11.GL_UNSIGNED_BYTE, true, 24, 16L);
+            GL20.glVertexAttribPointer(4, 1, GL11.GL_FLOAT, false, 24, 20L);
+            GL31.glDrawArraysInstanced(GL11.GL_TRIANGLE_STRIP, 0, 4, total);
             if (GL11.glGetError() != 0) { failed = true; return false; }
             return true;
         } finally {
@@ -193,13 +200,16 @@ final class InstancedBillboards {
     private static byte[] shellFlags;
 
     /**
-     * Packs position + opaque bottom/top colours for every visible slot (20 bytes each).
-     * Shell slots (any face open to a non-opaque neighbour, checked across field borders)
-     * are written first so early-z rejects the interior; the order is decided here, at
-     * upload time, never per frame.
+     * Packs position + opaque bottom/top colours for every visible slot (24 bytes each:
+     * pos, bottom rgba, top rgba, half-extent scale). Shell slots (any face open to a
+     * non-opaque neighbour, checked across field borders) are written first so early-z
+     * rejects the interior; the order is decided here, at upload time, never per frame.
+     * Secondary leak pixels follow with legacy's selection, size, offset and colour.
      */
-    private static boolean upload(VoxelRenderer.Cached cache, com.powdercraft.block.VoxelBlockEntity be, int count) {
-        int need = count * 20;
+    private static boolean upload(VoxelRenderer.Cached cache, com.powdercraft.block.VoxelBlockEntity be,
+                                  int count, float secondaryScale, float secondaryDrop) {
+        int smallCount = cache.small.length;
+        int need = (count + smallCount) * 24;
         if (scratch == null || scratch.capacity() < need) {
             scratch = ByteBuffer.allocateDirect(Math.max(need, 1 << 16)).order(ByteOrder.nativeOrder());
         }
@@ -207,24 +217,67 @@ final class InstancedBillboards {
         for (int j = 0; j < count; j++) {
             shellFlags[j] = (byte) (exposed(be, cache.visible[j]) ? 1 : 0);
         }
+        int sn = be.simN();
+        int worldX = be.getBlockPos().getX() * sn;
+        int worldY = be.getBlockPos().getY() * sn;
+        int worldZ = be.getBlockPos().getZ() * sn;
+        // Centred brightness variation from the world voxel position (stable across rebuilds,
+        // averages to the current colour). Computed at upload, never per frame.
+        float strength = com.powdercraft.PowderConfig.INSTANCED_TEXTURE.get() / 100.0F * 0.6F;
         scratch.clear();
         for (int pass = 0; pass < 2; pass++) {
             for (int j = 0; j < count; j++) {
                 if ((shellFlags[j] == 1) != (pass == 0)) continue;
+                int cell = cache.visible[j];
+                float f = brightness(worldX + cell % sn, worldY + (cell / sn) % sn, worldZ + cell / (sn * sn), strength);
                 int packed = cache.rgba[j];
-                int r = (packed >>> 16) & 255, g = (packed >>> 8) & 255, b = packed & 255;
+                int r = vary((packed >>> 16) & 255, f);
+                int g = vary((packed >>> 8) & 255, f);
+                int b = vary(packed & 255, f);
                 scratch.putFloat(cache.centers[j * 3]);
                 scratch.putFloat(cache.centers[j * 3 + 1]);
                 scratch.putFloat(cache.centers[j * 3 + 2]);
-                // Opaque: the alpha channel is forced to 255 (semi-transparent elements are
-                // excluded from this path, so their exact alpha is never lost).
+                // Opaque: alpha is forced to 255 (semi-transparent fields never reach this path).
                 scratch.put((byte) VoxelRenderer.DIM[r]).put((byte) VoxelRenderer.DIM[g]).put((byte) VoxelRenderer.DIM[b]).put((byte) 255);
                 scratch.put((byte) VoxelRenderer.LIFT[r]).put((byte) VoxelRenderer.LIFT[g]).put((byte) VoxelRenderer.LIFT[b]).put((byte) 255);
+                scratch.putFloat(1.0F);
             }
+        }
+        // Secondary leak pixels: same slots, flat colour (no top/bottom shading), legacy size
+        // and downward drop offset.
+        for (int j = 0; j < smallCount; j++) {
+            int cell = cache.small[j];
+            int packed = cache.smallRgba[j];
+            int id = cache.smallIds[j];
+            float secScale = secondaryScale;
+            if (id == Voxels.DUSTY || id == Voxels.GLOW_MOTE) secScale *= 0.45F;
+            else if (id == Voxels.FISH) secScale *= 1.6F;
+            int lx = cell % sn, ly = (cell / sn) % sn, lz = cell / (sn * sn);
+            float cx = 0.5F + ((lx + 0.5F) - VoxelRenderer.FRAME_C0) * VoxelRenderer.FRAME_WX;
+            float cy = 0.5F + ((ly + 0.5F) - VoxelRenderer.FRAME_C0) * VoxelRenderer.FRAME_WY
+                    - secondaryDrop * VoxelRenderer.FRAME_WY;
+            float cz = 0.5F + ((lz + 0.5F) - VoxelRenderer.FRAME_C0) * VoxelRenderer.FRAME_WZ;
+            int r = (packed >>> 16) & 255, g = (packed >>> 8) & 255, b = packed & 255;
+            scratch.putFloat(cx).putFloat(cy).putFloat(cz);
+            scratch.put((byte) r).put((byte) g).put((byte) b).put((byte) 255);
+            scratch.put((byte) r).put((byte) g).put((byte) b).put((byte) 255);
+            scratch.putFloat(secScale);
         }
         scratch.flip();
         GL15.glBufferData(GL15.GL_ARRAY_BUFFER, scratch, GL15.GL_DYNAMIC_DRAW);
         return GL11.glGetError() == 0;
+    }
+
+    /** Centred brightness factor in [1 - s/2, 1 + s/2], averaged over positions it is 1. */
+    private static float brightness(int x, int y, int z, float strength) {
+        if (strength <= 0.0F) return 1.0F;
+        int h = (x * 73856093) ^ (y * 19349663) ^ (z * 83492791);
+        float u = ((h >>> 8) & 255) / 255.0F;
+        return 1.0F + (u - 0.5F) * strength;
+    }
+
+    private static int vary(int c, float f) {
+        return Math.max(0, Math.min(255, Math.round(c * f)));
     }
 
     /** True when any of the six neighbours of this cell is empty - a shell voxel. */
