@@ -89,6 +89,13 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         int instReject;
         /** Instanced-texture strength baked into the current instance buffer (-1 = none yet). */
         int instTex = -1;
+        /** Dynamic-colour stream: colour VBO, uploaded generation, and cached slot list. */
+        int instColorVbo = -1;
+        int instColorStamp = -1;
+        int instColorGen;
+        int[] dynSlots;
+        /** Slot indices in upload order (shell first, then interior, then leak pixels). */
+        int[] instOrder;
         final int[] tints;
         final int[] small;
         final short[] smallIds;
@@ -196,6 +203,8 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
     /** Experimental instanced path: fields drawn instanced / legacy this frame, and instanced CPU time. */
     public static int frameInstancedFields, frameLegacyFields;
     public static long frameInstancedNs;
+    /** Voxel counts per path: static instanced, dynamic instanced, legacy. */
+    public static int frameInstStaticVoxels, frameInstDynamicVoxels, frameLegacyVoxels;
     /** CPU time spent deciding instancing eligibility (was previously untimed). */
     public static long frameInstEligNs;
     private static int capHitFrames, capFrames;
@@ -342,6 +351,9 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         frameInstancedFields = 0;
         frameLegacyFields = 0;
         frameInstancedNs = 0L;
+        frameInstStaticVoxels = 0;
+        frameInstDynamicVoxels = 0;
+        frameLegacyVoxels = 0;
         frameInstEligNs = 0L;
         frameCamera = null;
         frameCamPos = null;
@@ -366,36 +378,49 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
     public static int instStatus;
     public static final String[] INST_STATUS = {
             "off", "unsupported", "empty", "glfail", "drawn",
-            "no:offActive", "no:fracY", "no:dynamic", "no:record", "no:effect", "no:alpha"};
+            "no:offActive", "no:fracY", "no:smallDyn", "no:special", "no:effect", "no:alpha"};
 
     /**
      * True when every visible slot is an ordinary billboard with static position and colour.
      * The stable material part is cached at rebuild time (instReject); only frame effects,
      * interpolation state and per-slot fracY are checked here.
      */
+    /** Slot indices whose colour is dynamic (cached once per rebuild; never scanned per frame). */
+    private static int[] dynamicSlots(byte[] dynamic) {
+        int n = 0;
+        for (byte b : dynamic) if (b != 0) n++;
+        int[] out = new int[n];
+        int w = 0;
+        for (int j = 0; j < dynamic.length; j++) if (dynamic[j] != 0) out[w++] = j;
+        return out;
+    }
+
     private static boolean instancedEligible(VoxelBlockEntity be, Cached cache) {
         if (fsBloomLevel != 0 || fsSheen || fsShimmer || fsDither || fsTrails || fsFullBits) { instStatus = 9; return false; }
         if (be.offActive) { instStatus = 5; return false; }
-        if (cache.instReject != 0) { instStatus = 8; return false; }
+        if (cache.instReject != 0) {
+            instStatus = cache.instReject == 2 ? 10 : cache.instReject == 3 ? 7 : 8;
+            return false;
+        }
         for (int j = 0; j < cache.visible.length; j++) {
             if (be.fracY[cache.visible[j]] != 0.0F) { instStatus = 6; return false; }
         }
         return true;
     }
 
-    /** Stable instancing reject (0 = may instance): special materials, dynamic colour, alpha. */
+    /** Stable instancing reject (0 = may instance): 1 special, 2 transparency, 3 secondary pixels. */
     private static int instRejectScan(short[] ids, byte[] dynamic, short[] smallIds, byte[] smallDynamic, int[] rgba) {
         for (int j = 0; j < ids.length; j++) {
             int id = ids[j];
             if (drawRecord(id) != 0 || id == Voxels.GRAVITY || id == Voxels.REFLECTION_GEL) return 1;
         }
-        for (int j = 0; j < dynamic.length; j++) if (dynamic[j] != 0) return 1;
-        for (int j = 0; j < rgba.length; j++) if ((rgba[j] >>> 24) != 255) return 1;
+        for (int j = 0; j < rgba.length; j++) if ((rgba[j] >>> 24) != 255) return 2;
         for (int j = 0; j < smallIds.length; j++) {
             int id = smallIds[j];
-            if (id == Voxels.GRAVITY || Voxels.isEnergy(id) || Voxels.kind(id) == Voxels.K.GAS) return 1;
+            if (id == Voxels.GRAVITY || Voxels.isEnergy(id) || Voxels.kind(id) == Voxels.K.GAS) return 3;
         }
-        for (int j = 0; j < smallDynamic.length; j++) if (smallDynamic[j] != 0) return 1;
+        for (int j = 0; j < smallDynamic.length; j++) if (smallDynamic[j] != 0) return 3;
+        // Primary dynamic colours are supported through the separate colour stream.
         return 0;
     }
 
@@ -727,7 +752,10 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             if (elig) {
                 long inst0 = System.nanoTime();
                 if (InstancedBillboards.drawField(cache, be, m, brx, bry, brz, bux, buy, buz,
-                        t.secondaryScale, t.secondaryDrop)) {
+                        t.secondaryScale, t.secondaryDrop, sn2, time, dynTick, wellTick, wellTime)) {
+                    int dynCount = cache.dynSlots == null ? 0 : cache.dynSlots.length;
+                    frameInstDynamicVoxels += dynCount;
+                    frameInstStaticVoxels += Math.max(0, cache.visible.length - dynCount);
                     frameInstancedNs += System.nanoTime() - inst0;
                     frameInstancedFields++;
                     instStatus = 4;
@@ -738,6 +766,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         }
         if (!fsInstanced) instStatus = 0;
         frameLegacyFields++;
+        frameLegacyVoxels += cache.visible.length + cache.small.length;
         long emitStart = System.nanoTime();
         for (int sm = 0; sm < samples; sm++) {
             frameVisited++;
@@ -1731,7 +1760,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
     }
 
     /** Ease an RGB triple toward a new one by {@code k} (0 = keep, 1 = jump), ignoring alpha. */
-    private static int blendRgb(int oldPacked, int newRgb, float k) {
+    static int blendRgb(int oldPacked, int newRgb, float k) {
         int or = (oldPacked >> 16) & 255, og = (oldPacked >> 8) & 255, ob = oldPacked & 255;
         int nr = (newRgb >> 16) & 255, ng = (newRgb >> 8) & 255, nb = newRgb & 255;
         int br = (int) (or + (nr - or) * k);
@@ -2029,6 +2058,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                 instRejectScan(ids, dynamic, new short[0], new byte[0], rgba));
         nc.slabs = slabs;
         nc.slabRanges = ranges;
+        nc.dynSlots = dynamicSlots(dynamic);
         return nc;
     }
 
@@ -2249,10 +2279,12 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                 smallTints = java.util.Arrays.copyOf(smallTints, ss);
             }
         }
-        return new Cached(be.shapeVersion, be.colorVersion, cap, fsFullBits, nowMs, visible, ids, rgba, rainbows,
+        Cached nc = new Cached(be.shapeVersion, be.colorVersion, cap, fsFullBits, nowMs, visible, ids, rgba, rainbows,
                 dynamic, liquid, faces, tints, small, smallIds, smallRgba, smallRainbows, smallDynamic,
                 smallTints, hasDynamic, centers, scramblePerm(visible.length), effectiveN, dynSlot, rec,
                 instRejectScan(ids, dynamic, smallIds, smallDynamic, rgba));
+        nc.dynSlots = dynamicSlots(dynamic);
+        return nc;
     }
 
     /** Exposed faces of a voxel; a missing neighbour is a wall we still want to see from inside. */
@@ -2726,7 +2758,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
      * zero-initialized array never reads as a hit. Identical inputs => identical
      * fastColor result for non-time-animated voxels.
      */
-    private static int colorKeyOf(VoxelBlockEntity be, int i, float speed, int tint) {
+    static int colorKeyOf(VoxelBlockEntity be, int i, float speed, int tint) {
         int tempQ = Math.max(0, Math.min(255, Math.round((be.t[i] + 50.0F) / 16.0F)));
         int pressQ = Math.round(be.press[i] / 5.0F) + 64;
         int lifeQ = (be.life[i] & 0xFF) >> 3;

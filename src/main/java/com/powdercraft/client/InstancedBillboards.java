@@ -133,7 +133,8 @@ final class InstancedBillboards {
      */
     static boolean drawField(VoxelRenderer.Cached cache, com.powdercraft.block.VoxelBlockEntity be, Matrix4f pose,
                              float brx, float bry, float brz, float bux, float buy, float buz,
-                             float secondaryScale, float secondaryDrop) {
+                             float secondaryScale, float secondaryDrop,
+                             int sn2, float time, boolean dynTick, boolean wellTick, float wellTime) {
         if (!usable()) { VoxelRenderer.instStatus = 0; return false; }
         if (!ensureInit()) { VoxelRenderer.instStatus = 1; return false; }
         int count = cache.visible.length;
@@ -142,6 +143,15 @@ final class InstancedBillboards {
         if (cache.instVbo < 0) {
             cache.instVbo = GL15.glGenBuffers();
             cache.instShape = -1;
+        }
+        if (cache.instColorVbo < 0) {
+            cache.instColorVbo = GL15.glGenBuffers();
+            cache.instColorStamp = -1;
+        }
+        // Dynamic colours refresh at the exact legacy timing (dynTick / wellTick) through the
+        // existing colour system; the legacy loop's own colour code is untouched.
+        if (cache.dynSlots != null && cache.dynSlots.length > 0 && (dynTick || wellTick)) {
+            updateDynamicColors(be, cache, sn2, time, dynTick, wellTick, wellTime);
         }
         int prevProgram = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
         int prevVao = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
@@ -156,15 +166,26 @@ final class InstancedBillboards {
         int dstA = GL11.glGetInteger(GL14.GL_BLEND_DST_ALPHA);
         try {
             GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, cache.instVbo);
-            // Upload only when this field's mesh changed - or when the texture strength changed,
-            // which is baked into the uploaded colours (previously stale buffers kept old shading).
-            if (cache.instShape != cache.shape || cache.instColor != cache.color
-                    || cache.instTex != com.powdercraft.PowderConfig.INSTANCED_TEXTURE.get()) {
-                if (!upload(cache, be, count, secondaryScale, secondaryDrop)) { VoxelRenderer.instStatus = 3; return false; }
+            int tex = com.powdercraft.PowderConfig.INSTANCED_TEXTURE.get();
+            if (cache.instShape != cache.shape || cache.instColor != cache.color || cache.instTex != tex) {
+                if (!uploadStatic(cache, be, count, secondaryScale, secondaryDrop)) {
+                    VoxelRenderer.instStatus = 3;
+                    return false;
+                }
                 cache.instShape = cache.shape;
                 cache.instColor = cache.color;
-                cache.instTex = com.powdercraft.PowderConfig.INSTANCED_TEXTURE.get();
+                cache.instTex = tex;
+                cache.instColorStamp = -1; // colours re-baked with the new order/texture
             }
+            GL20.glVertexAttribPointer(1, 3, GL11.GL_FLOAT, false, 16, 0L);
+            GL20.glVertexAttribPointer(4, 1, GL11.GL_FLOAT, false, 16, 12L);
+            if (cache.instColorStamp != cache.instColorGen) {
+                GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, cache.instColorVbo);
+                if (!uploadColors(cache, be)) { VoxelRenderer.instStatus = 3; return false; }
+                cache.instColorStamp = cache.instColorGen;
+            }
+            GL20.glVertexAttribPointer(2, 4, GL11.GL_UNSIGNED_BYTE, true, 8, 0L);
+            GL20.glVertexAttribPointer(3, 4, GL11.GL_UNSIGNED_BYTE, true, 8, 4L);
             GlStateManager._disableBlend();
             GlStateManager._enableDepthTest();
             GlStateManager._depthMask(true);
@@ -201,74 +222,140 @@ final class InstancedBillboards {
 
     /** Scratch flags marking shell slots during upload (render thread only). */
     private static byte[] shellFlags;
+    private static ByteBuffer colorScratch;
 
     /**
-     * Packs position + opaque bottom/top colours for every visible slot (24 bytes each:
-     * pos, bottom rgba, top rgba, half-extent scale). Shell slots (any face open to a
-     * non-opaque neighbour, checked across field borders) are written first so early-z
-     * rejects the interior; the order is decided here, at upload time, never per frame.
-     * Secondary leak pixels follow with legacy's selection, size, offset and colour.
+     * Builds the static geometry stream (position + half-extent scale, 16 bytes each) and the
+     * cached instance order: shell slots first (any face open, checked across field borders),
+     * then the interior, then secondary leak pixels. The order is decided here, at upload.
      */
-    private static boolean upload(VoxelRenderer.Cached cache, com.powdercraft.block.VoxelBlockEntity be,
-                                  int count, float secondaryScale, float secondaryDrop) {
+    private static boolean uploadStatic(VoxelRenderer.Cached cache, com.powdercraft.block.VoxelBlockEntity be,
+                                        int count, float secondaryScale, float secondaryDrop) {
         int smallCount = cache.small.length;
-        int need = (count + smallCount) * 24;
+        int total = count + smallCount;
+        int need = total * 16;
         if (scratch == null || scratch.capacity() < need) {
             scratch = ByteBuffer.allocateDirect(Math.max(need, 1 << 16)).order(ByteOrder.nativeOrder());
         }
+        if (cache.instOrder == null || cache.instOrder.length != total) cache.instOrder = new int[total];
         if (shellFlags == null || shellFlags.length < count) shellFlags = new byte[count];
         for (int j = 0; j < count; j++) {
             shellFlags[j] = (byte) (exposed(be, cache.visible[j]) ? 1 : 0);
         }
-        int sn = be.simN();
-        int worldX = be.getBlockPos().getX() * sn;
-        int worldY = be.getBlockPos().getY() * sn;
-        int worldZ = be.getBlockPos().getZ() * sn;
-        // Centred brightness variation from the world voxel position (stable across rebuilds,
-        // averages to the current colour). Computed at upload, never per frame.
-        float strength = com.powdercraft.PowderConfig.INSTANCED_TEXTURE.get() / 100.0F * 0.6F;
         scratch.clear();
+        int w = 0;
         for (int pass = 0; pass < 2; pass++) {
             for (int j = 0; j < count; j++) {
                 if ((shellFlags[j] == 1) != (pass == 0)) continue;
-                int cell = cache.visible[j];
-                float f = brightness(worldX + cell % sn, worldY + (cell / sn) % sn, worldZ + cell / (sn * sn), strength);
-                int packed = cache.rgba[j];
-                int r = vary((packed >>> 16) & 255, f);
-                int g = vary((packed >>> 8) & 255, f);
-                int b = vary(packed & 255, f);
+                cache.instOrder[w++] = j;
                 scratch.putFloat(cache.centers[j * 3]);
                 scratch.putFloat(cache.centers[j * 3 + 1]);
                 scratch.putFloat(cache.centers[j * 3 + 2]);
-                // Opaque: alpha is forced to 255 (semi-transparent fields never reach this path).
-                scratch.put((byte) VoxelRenderer.DIM[r]).put((byte) VoxelRenderer.DIM[g]).put((byte) VoxelRenderer.DIM[b]).put((byte) 255);
-                scratch.put((byte) VoxelRenderer.LIFT[r]).put((byte) VoxelRenderer.LIFT[g]).put((byte) VoxelRenderer.LIFT[b]).put((byte) 255);
                 scratch.putFloat(1.0F);
             }
         }
-        // Secondary leak pixels: same slots, flat colour (no top/bottom shading), legacy size
-        // and downward drop offset.
+        int sn = be.simN();
         for (int j = 0; j < smallCount; j++) {
+            cache.instOrder[w++] = count + j;
             int cell = cache.small[j];
-            int packed = cache.smallRgba[j];
             int id = cache.smallIds[j];
             float secScale = secondaryScale;
             if (id == Voxels.DUSTY || id == Voxels.GLOW_MOTE) secScale *= 0.45F;
             else if (id == Voxels.FISH) secScale *= 1.6F;
             int lx = cell % sn, ly = (cell / sn) % sn, lz = cell / (sn * sn);
-            float cx = 0.5F + ((lx + 0.5F) - VoxelRenderer.FRAME_C0) * VoxelRenderer.FRAME_WX;
-            float cy = 0.5F + ((ly + 0.5F) - VoxelRenderer.FRAME_C0) * VoxelRenderer.FRAME_WY
-                    - secondaryDrop * VoxelRenderer.FRAME_WY;
-            float cz = 0.5F + ((lz + 0.5F) - VoxelRenderer.FRAME_C0) * VoxelRenderer.FRAME_WZ;
-            int r = (packed >>> 16) & 255, g = (packed >>> 8) & 255, b = packed & 255;
-            scratch.putFloat(cx).putFloat(cy).putFloat(cz);
-            scratch.put((byte) r).put((byte) g).put((byte) b).put((byte) 255);
-            scratch.put((byte) r).put((byte) g).put((byte) b).put((byte) 255);
+            scratch.putFloat(0.5F + ((lx + 0.5F) - VoxelRenderer.FRAME_C0) * VoxelRenderer.FRAME_WX);
+            scratch.putFloat(0.5F + ((ly + 0.5F) - VoxelRenderer.FRAME_C0) * VoxelRenderer.FRAME_WY
+                    - secondaryDrop * VoxelRenderer.FRAME_WY);
+            scratch.putFloat(0.5F + ((lz + 0.5F) - VoxelRenderer.FRAME_C0) * VoxelRenderer.FRAME_WZ);
             scratch.putFloat(secScale);
         }
         scratch.flip();
         GL15.glBufferData(GL15.GL_ARRAY_BUFFER, scratch, GL15.GL_DYNAMIC_DRAW);
         return GL11.glGetError() == 0;
+    }
+
+    /**
+     * Fills the colour stream (bottom/top RGBA per instance, 8 bytes) in the cached instance
+     * order, re-applying the world-coordinate brightness variation. Uploaded only when the
+     * colour generation changes (dynamic animation, recolor, texture strength).
+     */
+    private static boolean uploadColors(VoxelRenderer.Cached cache, com.powdercraft.block.VoxelBlockEntity be) {
+        int[] order = cache.instOrder;
+        int count = cache.visible.length;
+        int need = order.length * 8;
+        if (colorScratch == null || colorScratch.capacity() < need) {
+            colorScratch = ByteBuffer.allocateDirect(Math.max(need, 1 << 16)).order(ByteOrder.nativeOrder());
+        }
+        colorScratch.clear();
+        int sn = be.simN();
+        int worldX = be.getBlockPos().getX() * sn;
+        int worldY = be.getBlockPos().getY() * sn;
+        int worldZ = be.getBlockPos().getZ() * sn;
+        float strength = com.powdercraft.PowderConfig.INSTANCED_TEXTURE.get() / 100.0F * 0.6F;
+        for (int ordered : order) {
+            if (ordered < count) {
+                int cell = cache.visible[ordered];
+                float f = brightness(worldX + cell % sn, worldY + (cell / sn) % sn, worldZ + cell / (sn * sn), strength);
+                int packed = cache.rgba[ordered];
+                int r = vary((packed >>> 16) & 255, f);
+                int g = vary((packed >>> 8) & 255, f);
+                int b = vary(packed & 255, f);
+                colorScratch.put((byte) VoxelRenderer.DIM[r]).put((byte) VoxelRenderer.DIM[g]).put((byte) VoxelRenderer.DIM[b]).put((byte) 255);
+                colorScratch.put((byte) VoxelRenderer.LIFT[r]).put((byte) VoxelRenderer.LIFT[g]).put((byte) VoxelRenderer.LIFT[b]).put((byte) 255);
+            } else {
+                int packed = cache.smallRgba[ordered - count];
+                byte r = (byte) ((packed >>> 16) & 255), g = (byte) ((packed >>> 8) & 255), b = (byte) (packed & 255);
+                colorScratch.put(r).put(g).put(b).put((byte) 255);
+                colorScratch.put(r).put(g).put(b).put((byte) 255);
+            }
+        }
+        colorScratch.flip();
+        GL15.glBufferData(GL15.GL_ARRAY_BUFFER, colorScratch, GL15.GL_DYNAMIC_DRAW);
+        return GL11.glGetError() == 0;
+    }
+
+    /**
+     * Refreshes the colours of dynamic slots through the existing colour system - the same
+     * fastColor inputs, timeAnimated test, colour-key reuse and 0.30 temporal blend the legacy
+     * loop uses - without touching that loop. Runs only when dynTick / wellTick says so.
+     */
+    private static void updateDynamicColors(com.powdercraft.block.VoxelBlockEntity be,
+                                            VoxelRenderer.Cached cache, int sn2, float time,
+                                            boolean dynTick, boolean wellTick, float wellTime) {
+        for (int j : cache.dynSlots) {
+            int i = cache.visible[j];
+            int id = cache.ids[j];
+            int packed = cache.rgba[j];
+            if (id == Voxels.GRAVITY) {
+                if (wellTick) {
+                    packed = (packed & 0xFF000000) | VoxelColors.fastColor(id, be.t[i], be.press[i], 0.0F,
+                            i % sn2, (i / sn2) % sn2, i / (sn2 * sn2), wellTime, cache.rainbow[j], cache.tints[j], be.life[i] & 0xFF);
+                    cache.rgba[j] = packed;
+                    cache.instColorGen++;
+                }
+            } else if (cache.hasDynamic && cache.dynamic[j] != 0 && dynTick) {
+                int x = i % sn2, y = (i / sn2) % sn2, z = i / (sn2 * sn2);
+                float sp2 = be.vx[i] * be.vx[i] + be.vy[i] * be.vy[i] + be.vz[i] * be.vz[i];
+                float speed = sp2 > 0.0001F ? (float) Math.sqrt(sp2) : 0.0F;
+                boolean animated = VoxelColors.timeAnimated(id, cache.rainbow[j], cache.tints[j])
+                        || (speed > 0.01F && Voxels.isEnergy(id));
+                boolean reuse = false;
+                int ckey = 0;
+                if (!animated) {
+                    if (cache.colorKey == null) cache.colorKey = new int[cache.rgba.length];
+                    ckey = VoxelRenderer.colorKeyOf(be, i, speed, cache.tints[j]);
+                    reuse = cache.colorKey[j] == ckey;
+                }
+                if (!reuse) {
+                    int fresh = VoxelColors.fastColor(id, be.t[i], be.press[i], speed, x, y, z, time,
+                            cache.rainbow[j], cache.tints[j], be.life[i] & 0xFF);
+                    packed = (packed & 0xFF000000) | VoxelRenderer.blendRgb(cache.rgba[j], fresh, 0.30F);
+                    cache.rgba[j] = packed;
+                    if (cache.colorKey != null) cache.colorKey[j] = VoxelRenderer.colorKeyOf(be, i, speed, cache.tints[j]);
+                    cache.instColorGen++;
+                }
+            }
+        }
     }
 
     /** Centred brightness factor in [1 - s/2, 1 + s/2], averaged over positions it is 1. */
