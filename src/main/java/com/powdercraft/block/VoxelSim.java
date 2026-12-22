@@ -6037,6 +6037,11 @@ public final class VoxelSim {
     private int[] groupLimit;  // per root: cells the group may safely descend this pass
     private int groupCounted, groupAllowedCells;
 
+    /** Sets one bit of a boundary face's loose-material mask. */
+    private void markFace(int face, int key) {
+        self.faceLoose[face * 4 + (key >> 6)] |= 1L << (key & 63);
+    }
+
     private int groupFind(int i) {
         int[] p = groupParent;
         int root = i;
@@ -6067,6 +6072,7 @@ public final class VoxelSim {
         }
         java.util.Arrays.fill(groupParent, 0);
         java.util.Arrays.fill(groupLimit, Integer.MAX_VALUE);
+        java.util.Arrays.fill(self.faceLoose, 0L);
         int plane = sn * sn;
         boolean any = false;
         // Label face-connected loose voxels of one element (each pair once).
@@ -6081,6 +6087,16 @@ public final class VoxelSim {
                     if (k != Voxels.K.POWDER && k != Voxels.K.LIQUID) continue;
                     any = true;
                     if (groupParent[i] == 0) groupParent[i] = 1;
+                    // Boundary presence for coherent cross-field scheduling (face order
+                    // -X,+X,-Y,+Y,-Z,+Z, matching VoxelBlockEntity.FDX/FDY/FDZ).
+                    if (x == 0 || x == sn - 1 || y == 0 || y == sn - 1 || z == 0 || z == sn - 1) {
+                        if (x == 0) markFace(0, y * sn + z);
+                        if (x == sn - 1) markFace(1, y * sn + z);
+                        if (y == 0) markFace(2, x * sn + z);
+                        if (y == sn - 1) markFace(3, x * sn + z);
+                        if (z == 0) markFace(4, x * sn + y);
+                        if (z == sn - 1) markFace(5, x * sn + y);
+                    }
                     if (x > 0 && self.c[i - 1] == id) groupUnion(i, i - 1);
                     if (y > 0 && self.c[i - sn] == id) groupUnion(i, i - sn);
                     if (z > 0 && self.c[i - plane] == id) groupUnion(i, i - plane);

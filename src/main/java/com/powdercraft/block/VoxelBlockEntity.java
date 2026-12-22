@@ -601,6 +601,17 @@ public abstract class VoxelBlockEntity extends BlockEntity {
     private static long diagExtraNs;
     private static int diagDeferMin = Integer.MAX_VALUE;
     private static int diagDeferMax = -1;
+    /** Coherent scheduling: fields that waited for a connected neighbour, epoch mismatches,
+     *  and the oldest deferral seen this tick (movement debt age). */
+    private static int cohesionDefers, epochMismatch, diagMaxDeferAge;
+    /** Tick this field last deferred / ran, for neighbour epoch coordination. */
+    private long deferredAtTick = -1L, ranAtTick = -1L;
+    /** Loose-material bits per face (6 faces x 4 longs), refreshed by the movement-group pass. */
+    public final long[] faceLoose = new long[24];
+    /** Face order for {@link #faceLoose}: -X, +X, -Y, +Y, -Z, +Z. */
+    public static final int[] FDX = {-1, 1, 0, 0, 0, 0};
+    public static final int[] FDY = {0, 0, -1, 1, 0, 0};
+    public static final int[] FDZ = {0, 0, 0, 0, -1, 1};
     /** Of the fields that ran this tick: full (>= 3500 occupied cells) vs not. */
     private static int diagFullRan;
     private static int diagNotFullRan;
@@ -653,6 +664,25 @@ public abstract class VoxelBlockEntity extends BlockEntity {
                 externalWakes, pressNonzero, anchors, gases, maxVel, tMin, tMax, quietSteps);
     }
 
+    /**
+     * Counts neighbours deferred this tick that share loose material across the boundary.
+     * The connectivity test is element-agnostic: each field keeps bits of loose voxels on
+     * every boundary plane (refreshed by the movement-group pass), so a blob spanning two
+     * fields links them while unrelated fields next door stay independent.
+     */
+    private int connectedDeferredNeighbours(Level level, BlockPos pos, long tickId) {
+        int n = 0;
+        for (int d = 0; d < 6; d++) {
+            if (!(level.getBlockEntity(pos.offset(FDX[d], FDY[d], FDZ[d])) instanceof VoxelBlockEntity v)) continue;
+            if (v.deferredAtTick != tickId || v.ranAtTick == tickId) continue;
+            int od = d ^ 1; // opposite face
+            for (int w = 0; w < 4; w++) {
+                if ((faceLoose[d * 4 + w] & v.faceLoose[od * 4 + w]) != 0L) { n++; break; }
+            }
+        }
+        return n;
+    }
+
     /** Logs one game tick of budget diagnostics and starts a fresh window. */
     private static void logBudgetDiag(long tick) {
         if (tick < 0L || (diagRan == 0 && deferredThisTick == 0)) return;
@@ -666,6 +696,12 @@ public abstract class VoxelBlockEntity extends BlockEntity {
         line += String.format(java.util.Locale.ROOT, " sleeping=%d wakeUps=%d notify=%d move=%d/%d dynFields=%d stagger=%d bPause=%d",
                 sleepingFieldCount, neighbourWakeUps, neighbourNotifications, moveDone, moveReq,
                 dynFieldsCreated, staggerWaitTicks, boundaryPauses);
+        long lastTickNs = tickDurations[(tickDurationPos + 99) % 100];
+        line += String.format(java.util.Locale.ROOT, " coherence: linkedDefers=%d epochMismatch=%d maxDeferAge=%d mspt=%.2f",
+                cohesionDefers, epochMismatch, diagMaxDeferAge, lastTickNs / 1_000_000.0D);
+        cohesionDefers = 0;
+        epochMismatch = 0;
+        diagMaxDeferAge = 0;
         moveReq = 0;
         moveDone = 0;
         neighbourWakeUps = 0;
@@ -793,15 +829,28 @@ public abstract class VoxelBlockEntity extends BlockEntity {
                     && (!hitDeferCap || (forcedBudgetSpent && !starved));
             boolean forcedStep = budgetSpent && hitDeferCap && !deferStep;
             int orderIndex = diagOrder++;
+            // Coherent deferral: while the shared budget is spent and this field is not yet at
+            // its defer cap, a connected neighbour that already deferred this tick makes us
+            // wait too - a blob spanning fields advances as one epoch instead of half of it.
+            if (!deferStep && !hitDeferCap && !starved && budgetSpent
+                    && connectedDeferredNeighbours(level, pos, tickId) > 0) {
+                deferStep = true;
+                cohesionDefers++;
+            }
             if (deferStep) {
-                deferredTicks++;
+                deferredTicks++; // retained debt: drives forced runs on later ticks
                 deferredThisTick++;
+                deferredAtTick = tickId;
+                if (deferredTicks > diagMaxDeferAge) diagMaxDeferAge = deferredTicks;
                 if (orderIndex < diagDeferMin) diagDeferMin = orderIndex;
                 if (orderIndex > diagDeferMax) diagDeferMax = orderIndex;
             } else {
+                ranAtTick = tickId;
                 deferredTicks = 0;
                 diagRan++;
                 if (forcedStep) diagForced++;
+                // Epoch mismatch: this field advanced while a connected neighbour waited.
+                epochMismatch += connectedDeferredNeighbours(level, pos, tickId);
             }
             com.powdercraft.PerfProbe.countField(deferStep);
             stepWrites = 0;
