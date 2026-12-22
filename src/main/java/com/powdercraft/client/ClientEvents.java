@@ -53,6 +53,17 @@ public final class ClientEvents {
         if (event.phase == TickEvent.Phase.START) {
             VoxelRenderer.beginFrame();
             MirrorPass.beginFrame();
+            // Periodic status line so the log (not just the overlay) says why instancing is or
+            // is not drawing. Only while the debug overlay is on.
+            Minecraft mc = Minecraft.getInstance();
+            if (ClientSimState.debugOverlay && mc.level != null && mc.level.getGameTime() % 100 == 0) {
+                int st = Math.max(0, Math.min(VoxelRenderer.INST_STATUS.length - 1, VoxelRenderer.instStatus));
+                org.slf4j.LoggerFactory.getLogger("powdercraft").info(
+                        "inst status={} cfg={} fields={} legacy={} elig={} us draw={} us",
+                        VoxelRenderer.INST_STATUS[st], com.powdercraft.PowderConfig.RENDER_INSTANCED.get(),
+                        VoxelRenderer.frameInstancedFields, VoxelRenderer.frameLegacyFields,
+                        VoxelRenderer.frameInstEligNs / 1000L, VoxelRenderer.frameInstancedNs / 1000L);
+            }
         }
     }
 
