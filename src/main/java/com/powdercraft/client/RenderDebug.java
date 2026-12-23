@@ -20,8 +20,8 @@ import java.util.HashSet;
  * TEMPORARY automatic render diagnostic for the tall-blob hole investigation.
  *
  * <p>The toggle lives in Options &gt; Controls (Powdercraft category, F8 by default)
- * and starts ON; there are no overlay buttons and no screenshot hotkey. While disabled
- * every hook returns after one boolean check.
+ * and starts OFF; there are no overlay buttons and no screenshot hotkey. While disabled
+ * every hook returns after one boolean check and nothing is drawn.
  *
  * <p>A one-time {@code summary} report is written 30 s after the first field is drawn, so
  * a join/place/wait session always leaves a file with the current counters;
@@ -55,7 +55,7 @@ public final class RenderDebug implements IGuiOverlay {
     private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss");
     private static final DateTimeFormatter HUMAN = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
-    private static boolean enabled = true;
+    private static boolean enabled = false;
     private static int reportsThisSession;
     private static long firstFieldMs;
     private static boolean summaryWritten;
@@ -500,13 +500,10 @@ public final class RenderDebug implements IGuiOverlay {
 
     @Override
     public void render(ForgeGui gui, GuiGraphics g, float partialTick, int screenWidth, int screenHeight) {
+        if (!enabled) return;
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.options.hideGui) return;
         int y = screenHeight - 12;
-        if (!enabled) {
-            g.drawString(mc.font, "diag OFF", 4, y, 0xFF808080, true);
-            return;
-        }
         analyse(mc);
         g.drawString(mc.font, "diag ON  reports " + reportsThisSession, 4, y,
                 reportsThisSession > 0 ? 0xFFFFC040 : 0xFF7CFF9A, true);
