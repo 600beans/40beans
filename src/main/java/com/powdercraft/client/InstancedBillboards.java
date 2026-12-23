@@ -461,10 +461,16 @@ final class InstancedBillboards {
                     // Symmetric anisotropic stretch: each side covers half the separation
                     // plus a small overlap, keeping the original billboard centre.
                     float f = Math.min(1.0F + MAX_BRIDGE_GAP + 0.5F, 1.0F + separation + 0.5F);
-                    int low = x | ((start - 1) << 4) | (z << 8);
-                    int up = x | ((end + 1) << 4) | (z << 8);
-                    if (f > stretchByCell[low]) stretchByCell[low] = f;
-                    if (f > stretchByCell[up]) stretchByCell[up] = f;
+                    // Only surface cells inside this field can carry the stretch attribute; the
+                    // opposite end may live in a neighbouring field (start-1 = -1 or end+1 = 16).
+                    if (start > 0) {
+                        int low = x | ((start - 1) << 4) | (z << 8);
+                        if (f > stretchByCell[low]) stretchByCell[low] = f;
+                    }
+                    if (end < 15) {
+                        int up = x | ((end + 1) << 4) | (z << 8);
+                        if (f > stretchByCell[up]) stretchByCell[up] = f;
+                    }
                 }
             }
         }
