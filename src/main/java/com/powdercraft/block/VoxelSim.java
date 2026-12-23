@@ -2608,19 +2608,20 @@ public final class VoxelSim {
             // diagonally even when straight down is open, so a falling blob rounds
             // out instead of preserving rigid vertical columns. Interior voxels keep
             // falling straight; exposed edge voxels follow different legal paths.
-            if (Voxels.kind(me) == Voxels.K.LIQUID && exposedSide(x, y, z)
-                    && r.nextFloat() < liquidDeformChance(me)) {
+            if (Voxels.kind(me) == Voxels.K.LIQUID && r.nextFloat() < liquidDeformChance(me)) {
                 int hd = getHeading(x, y, z);
                 int s = hd >= 0 && hd < 4 && r.nextFloat() < headingKeep(0.8F) ? hd : r.nextInt(4);
                 for (int i = 0; i < 4; i++) {
                     int dx = HX[(s + i) & 3], dz = HZ[(s + i) & 3];
                     // Horizontal cell at same Y: liquid can flow past same-liquid neighbors while
-                    // descending. Diagonal-down target: must be empty/gas or same liquid (liquid
-                    // falls into same liquid below when deforming around obstacles).
+                    // descending. Diagonal-down target: empty/gas, or same liquid (liquid-liquid
+                    // diagonal displacement breaks vertical column alignment).
                     int hCell = get(x + dx, y, z + dz);
                     boolean hOk = hCell >= 0 && Voxels.kind(hCell) != Voxels.K.STATIC;
                     int dCell = get(x + dx, y - 1, z + dz);
-                    boolean dOk = dCell >= 0 && (dCell == 0 || Voxels.kind(dCell) == Voxels.K.GAS);
+                    boolean dOk = dCell >= 0 && (dCell == 0 || Voxels.kind(dCell) == Voxels.K.GAS
+                            || (Voxels.kind(me) == Voxels.K.LIQUID
+                                    && Voxels.kind(dCell) == Voxels.K.LIQUID));
                     if (hOk && dOk && tensionAllows(me, x, y, z, x + dx, y - 1, z + dz)) {
                         if (!swap(x, y, z, x + dx, y - 1, z + dz)) return false;
                         setHeading(x + dx, y - 1, z + dz, (s + i) & 3);
