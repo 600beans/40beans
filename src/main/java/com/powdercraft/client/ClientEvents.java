@@ -118,6 +118,7 @@ public final class ClientEvents {
         ElementInfoScreen.closeToPrevious();
     }
 
+    // TEMPORARY render diagnostic (see RenderDebug): automatic reports, no overlay controls.
     @SubscribeEvent
     public static void onClientTick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;
@@ -143,6 +144,7 @@ public final class ClientEvents {
         while (Keys.PAUSE.consumeClick()) {
             if (mc.player != null && mc.screen == null) PausePacket.send(!ClientSimState.paused);
         }
+        while (Keys.DIAG_TOGGLE.consumeClick()) RenderDebug.toggle();
         // Hold P to inspect (release restores the previous screen) - hover-only, so
         // holding an item no longer triggers it.
         if (Keys.INFO.isDown()) {

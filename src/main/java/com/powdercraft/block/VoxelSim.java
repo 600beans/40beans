@@ -6068,6 +6068,41 @@ public final class VoxelSim {
     private boolean aboveOverlap;
     /** The upper neighbour captured at pass start (cells[lastSlot] is not stable across a pass). */
     private FieldOwner aboveNeighbour;
+    /**
+     * Nested hook-driven field steps allowed per top-level pass. Bounds one tick's work to
+     * (1 + MAX_GROUP_STEPS) field passes: an oversized linked group is split, the boundary
+     * columns are pinned by columnBudget's epoch check (no shear), and the remainder runs on
+     * a later tick through the existing fairness mechanism. Thread-local: tick threads are
+     * independent.
+     */
+    public static final int MAX_GROUP_STEPS = 8;
+    private static final ThreadLocal<Integer> GROUP_DEPTH = ThreadLocal.withInitial(() -> 0);
+    /** Hook steps refused because the chain cap was reached (reset-free session counter). */
+    public static int groupCapped;
+    /** Hook-driven field steps executed (chain work). */
+    public static int groupSteps;
+
+    /** Runs one linked field inside the chain cap; returns without stepping when capped. */
+    private void stepLinked(FieldOwner be) {
+        int depth = GROUP_DEPTH.get();
+        if (depth >= MAX_GROUP_STEPS) {
+            groupCapped++;
+            return;
+        }
+        VoxelSim bs = be.sim();
+        if (bs.lastStepEpoch == passEpoch) return; // already stepped this pass
+        GROUP_DEPTH.set(depth + 1);
+        try {
+            be.wakeFromNeighbour();
+            bs.setMoveEpoch(passEpoch);
+            bs.setMoveStamp(moveStamp);
+            groupSteps++;
+            if (steppingFull) bs.step(r);
+            else bs.stepMotion(r);
+        } finally {
+            GROUP_DEPTH.set(depth);
+        }
+    }
     private int groupCounted, groupAllowedCells;
 
     /** Sets one bit of a boundary face's loose-material mask. */
@@ -6131,13 +6166,7 @@ public final class VoxelSim {
             }
         }
         if (!overlap) return;
-        VoxelSim bs = be.sim();
-        if (bs.lastStepEpoch == passEpoch) return; // already stepped this pass
-        be.wakeFromNeighbour();
-        bs.setMoveEpoch(passEpoch);
-        bs.setMoveStamp(moveStamp);
-        if (steppingFull) bs.step(r);
-        else bs.stepMotion(r);
+        stepLinked(be);
     }
 
     /**
@@ -6154,14 +6183,7 @@ public final class VoxelSim {
         aboveOverlap = false;
         FieldOwner be = aboveNeighbour;
         aboveNeighbour = null;
-        if (be == null) return;
-        VoxelSim bs = be.sim();
-        if (bs.lastStepEpoch == passEpoch) return; // already stepped this pass
-        be.wakeFromNeighbour();
-        bs.setMoveEpoch(passEpoch);
-        bs.setMoveStamp(moveStamp);
-        if (steppingFull) bs.step(r);
-        else bs.stepMotion(r);
+        if (be != null) stepLinked(be);
     }
 
     /**

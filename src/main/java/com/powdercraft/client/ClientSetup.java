@@ -79,11 +79,13 @@ public final class ClientSetup {
         event.register(Keys.PAUSE);
         event.register(Keys.RANGE_LOCK);
         event.register(Keys.INFO);
+        event.register(Keys.DIAG_TOGGLE);
     }
 
     @SubscribeEvent
     public static void registerOverlays(net.minecraftforge.client.event.RegisterGuiOverlaysEvent event) {
         event.registerAboveAll("ambient_temperature", new AmbientTempOverlay());
+        event.registerAboveAll("render_diag", new RenderDebug());
     }
 
     @SubscribeEvent

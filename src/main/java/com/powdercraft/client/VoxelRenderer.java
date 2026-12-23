@@ -53,6 +53,10 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
     /** Geometry-rebuild budget state (per frame, render thread). */
     private static long rebuildFrameMs = -1L;
     private static int rebuildCount;
+    /** Monotonic render-frame id (for re-invalidation detection on cached meshes). */
+    static int frameId;
+    /** Stale fields whose occupancy already equals their mesh: rebuild skipped as wasted work. */
+    static int skippedValidRebuilds;
     private static final Vector3f RIGHT = new Vector3f();
     private static final Vector3f UP = new Vector3f();
     private static final Vector3f FORWARD = new Vector3f();
@@ -71,7 +75,9 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
     static final class Cached {
         int wellStep = -1;
         int dynStep = -1;
-        final int shape;
+        int shape;
+        /** Frame id of the last completed rebuild (-1 = never), for re-invalidation detection. */
+        int rebuiltFrame = -1;
         final int cap;
         final boolean fullBits; // stored as fsFullBits: full bits OR shader pack active
         int color;
@@ -127,6 +133,10 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         /** Per-slot colour-input key (loose path dyn refresh): unchanged key = reuse rgba
          *  instead of recomputing fastColor. Lazily allocated on the render thread. */
         int[] colorKey;
+        /** Consecutive frames this mesh was stale and deferred; drives rebuild fairness. */
+        int staleFrames;
+        /** Lazy surface mask for budget-thinned LOD, derived from builtC; null until needed. */
+        byte[] surf;
 
         Cached(int shape, int color, int cap, boolean fullBits, long meshTime, int[] visible, short[] ids,
                int[] rgba, byte[] rainbow, byte[] dynamic, byte[] liquid, byte[] faces,
@@ -172,6 +182,12 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
     private static byte[] SCRATCH_LIQUID = new byte[48*48*48];
     private static byte[] SCRATCH_FACES = new byte[48*48*48];
     private static int[] SCRATCH_TINT = new int[48*48*48];
+    /** Thinned draw subset (slot indices) chosen by {@link LodSelector} when the budget caps. */
+    private static int[] LOD_SLOTS = new int[48*48*48];
+    /** All-zero mask of the same length: uniform hash thinning when no mask was computed yet. */
+    private static byte[] ZERO_MASK = new byte[48*48*48];
+    /** First-time surface masks allowed per frame (each costs ~10 ns/voxel). */
+    private static final int MASK_BUDGET_PER_FRAME = 32;
     private static int[] SCRATCH_COLORS = new int[48*48*48];
     private static float[] SCRATCH_CENTER = new float[48*48*48 * 3];
     // Greedy wall meshing scratch (render thread only): collected wall voxels for the loose path.
@@ -220,6 +236,18 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
     public static long frameSetupNs;
     /** Oldest stale-mesh age this frame / previous frame (age-prioritized rebuild fairness). */
     private static long staleAgeMax, staleAgeMaxPrev;
+    // ---- LOD mask instrumentation (per frame, reset in beginFrame) ----
+    /** Time spent computing lazy surface masks this frame. */
+    public static long maskCalcNs;
+    /** Masks computed / reused this frame, and fields that actually needed LOD. */
+    public static int masksCalculated, masksReused, fieldsRequiringLod;
+    /**
+     * Boundary coordination: block positions next to a field rebuilt last frame get rebuild
+     * priority (their shared boundary just changed). Two sets are swapped every frame so the
+     * boost lasts exactly one frame; bounded by six neighbours per rebuilt field.
+     */
+    private static java.util.HashSet<Long> boundaryBoostCurrent = new java.util.HashSet<>();
+    private static java.util.HashSet<Long> boundaryBoostNext = new java.util.HashSet<>();
     // ---- Sampled emission profiling: 1 in 512 voxels, every category timed on a sample ----
     private static final int PROF_MASK = 4095;
     public static final int PC_PREP = 0, PC_COLOR = 1, PC_COND = 2, PC_GEOM = 3, PC_CULL = 4,
@@ -306,8 +334,46 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         }
     }
 
+    /** Share of the requested voxel quads kept by the global draw budget this frame (100 = no thinning). */
+    public static float budgetKeepPercent() {
+        return frameKeep * 100.0F;
+    }
+
+    /** Voxel quads requested last frame (before the global draw budget thins them). */
+    public static int rawQuadsLastFrame() {
+        return rawLastFrame;
+    }
+
+    /** The global per-frame voxel quad budget in force. */
+    public static int drawBudgetQuads() {
+        return tuning().globalBudget;
+    }
+
+    /**
+     * Boundary voxels that exist in the simulation but not in the drawn mesh: occupied
+     * top-row cells whose last-built id was empty. Top-row cells are never interior-culled,
+     * so a positive count is confirmed missing geometry, not merely a stale mesh.
+     */
+    public static int missingTopCells(VoxelBlockEntity be) {
+        int sn = be.simN();
+        int missing = 0;
+        for (int x = 0; x < sn; x++) {
+            for (int z = 0; z < sn; z++) {
+                int i = be.idx(x, sn - 1, z);
+                if (be.c[i] != 0 && be.builtC[i] == 0) missing++;
+            }
+        }
+        return missing;
+    }
+
+    /** Oldest deferred mesh age seen last frame, in ms (the backlog's oldest entry). */
+    public static long oldestStaleMs() {
+        return staleAgeMaxPrev;
+    }
+
     /** Called once at the start of each client render frame from ClientEvents. */
     public static void beginFrame() {
+        RenderDebug.beginFrame(); // DIAG: per-frame counters for the F8/F9 overlay
         if (!recordsVerified) {
             recordsVerified = true;
             verifyDrawRecords();
@@ -326,6 +392,17 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         frameSetupNs = 0L;
         staleAgeMaxPrev = staleAgeMax;
         staleAgeMax = 0L;
+        frameId++;
+        skippedValidRebuilds = 0;
+        maskCalcNs = 0L;
+        masksCalculated = 0;
+        masksReused = 0;
+        fieldsRequiringLod = 0;
+        // Boundary boost from last frame's rebuilds applies to this frame only.
+        var boostSwap = boundaryBoostCurrent;
+        boundaryBoostCurrent = boundaryBoostNext;
+        boundaryBoostNext = boostSwap;
+        boundaryBoostNext.clear();
         Tuning t = tuning();
         rawLastFrame = rawThisFrame;
         rawThisFrame = 0;
@@ -528,12 +605,26 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         int cap = Math.min(t.cap, Math.min(be.simSize(), 131072));
         boolean stale = cache == null || cache.shape != be.shapeVersion || cache.color != be.colorVersion
                 || cache.cap != cap || cache.fullBits != fsFullBits;
+        int diagMeshVersion = cache == null ? -1 : cache.shape; // what a deferred draw shows
+        boolean diagDeferred = false;
+        boolean diagRebuilt = false;
+        int diagStaleFrames = cache == null ? 0 : cache.staleFrames;
+        boolean diagRebuiltLastFrame = cache != null && cache.rebuiltFrame == frameId - 1;
         frameSetupNs += System.nanoTime() - setupStart;
         if (stale && (cache == null || nowMs - cache.meshTime >= refresh)) {
             // Heat/pressure colour changes keep the same sampled pixels: patch the cached arrays instead
             // of rescanning 4096 cells. Shape or cap changes replace the sampled mesh.
             boolean replace = cache == null || cache.shape != be.shapeVersion || cache.cap != cap
                     || cache.fullBits != fsFullBits;
+            if (replace && cache != null && cache.cap == cap && cache.fullBits == fsFullBits
+                    && java.util.Arrays.equals(be.c, be.builtC)) {
+                // shapeVersion moved but occupancy equals the mesh snapshot (colour/temperature
+                // touches, or swaps that restored state): the mesh is already geometrically
+                // valid, so a rebuild would be wasted budget. Adopt the version and skip.
+                cache.shape = be.shapeVersion;
+                replace = false;
+                skippedValidRebuilds++;
+            }
             // Rebuild budget: at most 6 geometry rebuilds per frame (render thread). Excess
             // stale fields draw their previous cache this frame and rebuild next frame - spreading
             // the herd that otherwise spikes frames (and stalls packet processing) at scale.
@@ -546,14 +637,22 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                 if (cache != null) {
                     long age = nowMs - cache.meshTime;
                     staleAgeMax = Math.max(staleAgeMax, age);
-                    // The first 6 stale fields of a frame always build. Beyond that, defer while
-                    // the frame's rebuild time is over budget or this mesh is young compared to
-                    // last frame's oldest stale mesh. New fields (cache == null) always build.
-                    deferRebuild = rebuildCount >= 6
-                            && (frameRebuildNs >= 6_000_000L || age * 2L < staleAgeMaxPrev);
+                    // Time-budgeted admission with urgency: boundary-missing fields first,
+                    // then fields adjacent to last frame's rebuilds, then long-stale fields
+                    // (fairness) and huge lags. The expensive boundary check only runs once
+                    // the budget is into its reserved tail, where the decision matters.
+                    boolean boundaryMissing = frameRebuildNs >= RebuildUrgency.RESERVE_NS
+                            && missingTopCells(be) > 0;
+                    boolean boundaryBoost = boundaryBoostCurrent.contains(be.getBlockPos().asLong());
+                    int urgency = RebuildUrgency.score(boundaryMissing, boundaryBoost,
+                            be.shapeVersion - cache.shape, cache.staleFrames);
+                    deferRebuild = RebuildUrgency.defer(rebuildCount, urgency, frameRebuildNs);
+                    if (deferRebuild) cache.staleFrames++;
                 }
                 if (!deferRebuild) rebuildCount++;
             }
+            diagDeferred = deferRebuild;
+            diagRebuilt = replace && !deferRebuild;
             if (!deferRebuild) {
             long rbStart = System.nanoTime();
             Cached prevCache = cache;
@@ -576,8 +675,18 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             }
             CACHE.put(be, cache);
             if (replace) {
+                cache.rebuiltFrame = frameId;
                 System.arraycopy(be.c, 0, be.builtC, 0, Math.min(be.c.length, be.builtC.length));
                 frameRebuilds++;
+                // Boundary coordination (Part C): the neighbours' shared boundary just
+                // changed on our side, so give them rebuild priority next frame.
+                var bp = be.getBlockPos();
+                boundaryBoostNext.add(bp.above().asLong());
+                boundaryBoostNext.add(bp.below().asLong());
+                boundaryBoostNext.add(bp.east().asLong());
+                boundaryBoostNext.add(bp.west().asLong());
+                boundaryBoostNext.add(bp.south().asLong());
+                boundaryBoostNext.add(bp.north().asLong());
             }
             frameRebuildNs += System.nanoTime() - rbStart;
             } else {
@@ -594,6 +703,9 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         }
         long scanStart = System.nanoTime();
         frameFields++;
+        // DIAG: per-field version report for the automatic diagnostic (see RenderDebug).
+        RenderDebug.noteField(be, diagRebuilt ? be.shapeVersion : diagMeshVersion, diagRebuilt, diagDeferred,
+                diagStaleFrames, diagRebuiltLastFrame);
         if (ClientSimState.fieldGrid) drawFieldGrid(buffers, pose, be);
 
         // A sealed chamber is tiny and camera-position dependent, so it keeps the fixed-axis path.
@@ -614,11 +726,6 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         // weaker tiers it thins distant/dense fields instead (pow2-quantised step, scrambled).
         int step = PowderConfig.qualityLodEnabled() ? lodStep(count) : 1;
         int offset = step <= 1 ? 0 : Math.floorMod(be.getBlockPos().hashCode(), step);
-        // Scrambled stride: walk the cached list through a multiplier coprime with its length, so
-        // the kept subset is pseudo-random instead of a lattice. The old even stride selected
-        // voxels in regular x/y rows, which at grazing angles drew as long dotted lines.
-        int perm = step <= 1 ? 1 : cache.perm;
-        int start = step <= 1 ? 0 : Math.floorMod(be.getBlockPos().hashCode(), count);
         rawThisFrame += visible.length + cache.small.length;
 
         // A field may span several blocks. Tiny World's 3x3x3 field is centred on its middle block,
@@ -795,12 +902,43 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         frameLegacyFields++;
         frameLegacyVoxels += cache.visible.length + cache.small.length;
         long emitStart = System.nanoTime();
-        for (int sm = 0; sm < samples; sm++) {
+        // Budget-thinned subset: preserve exterior voxels first (LodSelector) instead of
+        // dropping a uniform stride that speckles solid masses. The surface mask is derived
+        // lazily from the mesh's own cell snapshot (builtC) and cached for this mesh's
+        // lifetime, so ordinary rebuilds never pay for it. Full budget -> identity path.
+        int lodCount = samples;
+        if (step > 1) {
+            if (LOD_SLOTS.length < count) {
+                LOD_SLOTS = new int[count];
+                ZERO_MASK = new byte[count];
+            }
+            fieldsRequiringLod++;
+            byte[] mask = cache.surf;
+            if (mask != null) {
+                masksReused++;
+            } else if (masksCalculated < MASK_BUDGET_PER_FRAME) {
+                long maskStart = System.nanoTime();
+                mask = new byte[count];
+                SurfaceMask.fillSlots(be.builtC, be.simN(), cache.visible, count, mask);
+                cache.surf = mask;
+                maskCalcNs += System.nanoTime() - maskStart;
+                masksCalculated++;
+            } else {
+                // Budget for first-time masks exhausted this frame: fall back to uniform
+                // hash thinning (no surface info) rather than stalling the frame.
+                mask = ZERO_MASK;
+            }
+            long lodSeed = ((long) be.getBlockPos().getX() * 73856093L)
+                    ^ ((long) be.getBlockPos().getY() * 19349663L)
+                    ^ ((long) be.getBlockPos().getZ() * 83492791L);
+            lodCount = LodSelector.select(mask, count, samples, lodSeed, LOD_SLOTS);
+        }
+        for (int sm = 0; sm < lodCount; sm++) {
             frameVisited++;
             profSample = (frameVisited & PROF_MASK) == 0; // 1 in 512 voxels is sampled
             if (profSample) { profSelected++; profTp = System.nanoTime(); }
             profCreature = false;
-            int j = step <= 1 ? sm : (int) (((long) (start + sm * step) % count) * perm % count);
+            int j = step <= 1 ? sm : LOD_SLOTS[sm];
             int i = visible[j];
             int packed = cache.rgba[j];
             int id = cache.ids[j];

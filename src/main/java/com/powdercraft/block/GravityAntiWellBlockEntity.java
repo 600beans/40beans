@@ -129,6 +129,8 @@ public class GravityAntiWellBlockEntity extends VoxelBlockEntity {
         }
     }
 
+    @Override public boolean isProtectedCell(int x, int y, int z) { return isProtected(x, y, z); }
+
     public boolean isProtected(int x, int y, int z) {
         // Walls and solid 3x3x1 bottom floor are protected.
         return x <= WALL_MIN || x >= WALL_MAX || y <= WALL_MIN || y >= WALL_MAX

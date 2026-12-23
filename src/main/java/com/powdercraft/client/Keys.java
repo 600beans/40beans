@@ -24,6 +24,9 @@ public final class Keys {
     /** Hold/press P on a Powdercraft item to open element info (Ponder/guide style). */
     public static final KeyMapping INFO = new KeyMapping("key.powdercraft.info",
             GLFW.GLFW_KEY_P, "key.categories.powdercraft");
+    /** TEMPORARY diagnostic on/off (see RenderDebug): reports only, no overlay controls. */
+    public static final KeyMapping DIAG_TOGGLE = new KeyMapping("key.powdercraft.diag_toggle",
+            GLFW.GLFW_KEY_F8, "key.categories.powdercraft");
 
     private Keys() {}
 }

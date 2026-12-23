@@ -217,12 +217,12 @@ public final class PortalManager {
     }
 
     /** Portal voxel of {@code id} closest to a mapped world point (shape is preserved by the map). */
-    public static int[] findPortalVoxelNear(VoxelBlockEntity be, int id, Vec3 target) {
+    public static int[] findPortalVoxelNear(FieldOwner be, int id, Vec3 target) {
         int sn = be.simN();
         int bx = -1, by = -1, bz = -1;
         double best = Double.MAX_VALUE;
-        for (int i = 0; i < be.c.length; i++) {
-            if (be.c[i] != id) continue;
+        for (int i = 0; i < be.c().length; i++) {
+            if (be.c()[i] != id) continue;
             int x = i % sn, y = (i / sn) % sn, z = i / (sn * sn);
             double d2 = be.voxelCenter(x, y, z).distanceToSqr(target);
             if (d2 < best) { best = d2; bx = x; by = y; bz = z; }
