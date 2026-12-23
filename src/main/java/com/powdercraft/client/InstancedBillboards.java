@@ -39,7 +39,8 @@ final class InstancedBillboards {
     private static boolean failed;
     private static boolean ready;
     private static int program = -1, vao = -1, quadVbo = -1;
-    private static int uProj = -1, uPose = -1, uRight = -1, uUp = -1, uOffScale = -1, uFracScale = -1;
+    private static int uProj = -1, uPose = -1, uRight = -1, uUp = -1, uOffScale = -1, uFracScale = -1,
+            uTime = -1;
     private static ByteBuffer scratch;
 
     private InstancedBillboards() {}
@@ -92,6 +93,7 @@ final class InstancedBillboards {
             GL20.glBindAttribLocation(program, 4, "aScale");
             GL20.glBindAttribLocation(program, 5, "aOffset");
             GL20.glBindAttribLocation(program, 6, "aFrac");
+            GL20.glBindAttribLocation(program, 7, "aFlags");
             GL20.glLinkProgram(program);
             GL20.glDeleteShader(vs);
             GL20.glDeleteShader(fs);
@@ -102,6 +104,7 @@ final class InstancedBillboards {
             uUp = GL20.glGetUniformLocation(program, "uUp");
             uOffScale = GL20.glGetUniformLocation(program, "uOffScale");
             uFracScale = GL20.glGetUniformLocation(program, "uFracScale");
+            uTime = GL20.glGetUniformLocation(program, "uTime");
             vao = GL30.glGenVertexArrays();
             quadVbo = GL15.glGenBuffers();
             int prevVao = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
@@ -120,12 +123,14 @@ final class InstancedBillboards {
             GL20.glEnableVertexAttribArray(4);
             GL20.glEnableVertexAttribArray(5);
             GL20.glEnableVertexAttribArray(6);
+            GL20.glEnableVertexAttribArray(7);
             GL33.glVertexAttribDivisor(1, 1);
             GL33.glVertexAttribDivisor(2, 1);
             GL33.glVertexAttribDivisor(3, 1);
             GL33.glVertexAttribDivisor(4, 1);
             GL33.glVertexAttribDivisor(5, 1);
             GL33.glVertexAttribDivisor(6, 1);
+            GL33.glVertexAttribDivisor(7, 1);
             GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, prevBuf);
             GlStateManager._glBindVertexArray(prevVao);
             if (GL11.glGetError() != 0) { failed = true; return false; }
@@ -145,6 +150,7 @@ final class InstancedBillboards {
         float secondaryScale, secondaryDrop;
         boolean applyOff;
         float offScaleX, offScaleY, offScaleZ, fracScale;
+        float time;
     }
 
     private static final int MAX_BATCH = 1024;
@@ -183,6 +189,7 @@ final class InstancedBillboards {
         e.secondaryScale = secondaryScale; e.secondaryDrop = secondaryDrop;
         e.applyOff = applyOff;
         e.offScaleX = offScaleX; e.offScaleY = offScaleY; e.offScaleZ = offScaleZ; e.fracScale = fracScale;
+        e.time = time;
         batchCount++;
         return true;
     }
@@ -257,8 +264,9 @@ final class InstancedBillboards {
             cache.instColorStamp = -1;
             cache.instDynHash = 0L; // instance order may have changed: offsets must re-upload
         }
-        GL20.glVertexAttribPointer(1, 3, GL11.GL_FLOAT, false, 16, 0L);
-        GL20.glVertexAttribPointer(4, 1, GL11.GL_FLOAT, false, 16, 12L);
+        GL20.glVertexAttribPointer(1, 3, GL11.GL_FLOAT, false, 20, 0L);
+        GL20.glVertexAttribPointer(4, 1, GL11.GL_FLOAT, false, 20, 12L);
+        GL20.glVertexAttribPointer(7, 1, GL11.GL_FLOAT, false, 20, 16L);
         GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, cache.instColorVbo);
         if (cache.instColorStamp != cache.instColorGen) {
             if (!uploadColors(cache, be)) { VoxelRenderer.instStatus = 3; return; }
@@ -283,6 +291,7 @@ final class InstancedBillboards {
             GL20.glUniform3f(uUp, e.bux, e.buy, e.buz);
             GL20.glUniform3f(uOffScale, e.offScaleX, e.offScaleY, e.offScaleZ);
             GL20.glUniform1f(uFracScale, e.fracScale);
+            GL20.glUniform1f(uTime, e.time);
         }
         GL31.glDrawArraysInstanced(GL11.GL_TRIANGLE_STRIP, 0, 4, total);
         frameDrawCalls++;
@@ -302,7 +311,7 @@ final class InstancedBillboards {
                                         int count, float secondaryScale, float secondaryDrop) {
         int smallCount = cache.small.length;
         int total = count + smallCount;
-        int need = total * 16;
+        int need = total * 20;
         if (scratch == null || scratch.capacity() < need) {
             scratch = ByteBuffer.allocateDirect(Math.max(need, 1 << 16)).order(ByteOrder.nativeOrder());
         }
@@ -323,6 +332,7 @@ final class InstancedBillboards {
                 scratch.putFloat(cache.centers[j * 3 + 1]);
                 scratch.putFloat(cache.centers[j * 3 + 2]);
                 scratch.putFloat(1.0F);
+                scratch.putFloat(animFlags(be, cache.visible[j], cache.ids[j], neighbours));
             }
         }
         int sn = be.simN();
@@ -339,6 +349,7 @@ final class InstancedBillboards {
                     - secondaryDrop * VoxelRenderer.FRAME_WY);
             scratch.putFloat(0.5F + ((lz + 0.5F) - VoxelRenderer.FRAME_C0) * VoxelRenderer.FRAME_WZ);
             scratch.putFloat(secScale);
+            scratch.putFloat(0.0F);
         }
         scratch.flip();
         GL15.glBufferData(GL15.GL_ARRAY_BUFFER, scratch, GL15.GL_DYNAMIC_DRAW);
@@ -507,6 +518,25 @@ final class InstancedBillboards {
                     instanceof VoxelBlockEntity nv) out[d] = nv;
         }
         return out;
+    }
+
+    /** Per-instance animation flag: 1 = exposed liquid top surface (ripple eligible), else 0. */
+    private static float animFlags(VoxelBlockEntity be, int cell, int id, VoxelBlockEntity[] neighbours) {
+        if (Voxels.kind(id) != Voxels.K.LIQUID) return 0.0F;
+        int sn = be.simN();
+        int x = cell % sn, y = (cell / sn) % sn, z = cell / (sn * sn);
+        int above;
+        if (y + 1 < sn) {
+            above = be.c[x + sn * ((y + 1) + sn * z)];
+        } else if (sn == 16) {
+            VoxelBlockEntity nv = neighbours[2]; // +Y
+            if (nv == null || nv.simN() != sn) return 1.0F; // open boundary: still a top surface
+            above = nv.c[x + 16 * (0 + 16 * z)];
+        } else {
+            return 0.0F;
+        }
+        if (above == 0) return 1.0F;
+        return Voxels.kind(above) == Voxels.K.GAS ? 1.0F : 0.0F;
     }
 
     /** True when any of the six neighbours of this cell is empty - a shell voxel. */
