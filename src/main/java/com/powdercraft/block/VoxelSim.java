@@ -290,6 +290,12 @@ public final class VoxelSim {
     private final int[] gravSeen = new int[1024];
     /** Step-stamped hold so a GRAV-pulled voxel can ignore ordinary gravity on its next movement pass. */
     private int[] gravHeldUntil;
+    /**
+     * Transient per-voxel splash budget: a liquid impact converts part of its fall velocity into
+     * a few sideways steps. Not persisted - it is halved every pass and gone in a few ticks - but
+     * it travels with its voxel through swaps so a boundary crossing does not lose it.
+     */
+    private byte[] splashBudget;
     /** Rotating cursors so repeated pulls cover the whole cube and every well source. */
     private int gravScanCursor;
     private int gravSourceCursor;
@@ -534,6 +540,7 @@ public final class VoxelSim {
         this.airScratch = new float[][]{ new float[asz], new float[asz], new float[asz], new float[asz], new float[asz] };
         this.gravCluster = new int[ssize];
         this.gravHeldUntil = new int[ssize];
+        this.splashBudget = new byte[ssize];
         this.gravSources = new int[ssize];
         // Stagger pressure work across neighbouring blocks so a crowded scene does not spike every
         // eighth tick. BlockPos hashes mix x/y/z well enough for an even 0-7 spread.
@@ -892,6 +899,7 @@ public final class VoxelSim {
         be.vx()[i] = 0.0F; be.vy()[i] = 0.0F; be.vz()[i] = 0.0F;
         be.fallVel()[i] = 0.0F;
         be.fallFrac()[i] = 0.0F;
+        be.sim().splashBudget[i] = 0;
         be.heading()[i] = 0;
         be.cameFrom()[i] = 0; // newly placed element: no arrival history
         be.dispFlag()[i] = 0;
@@ -944,6 +952,7 @@ public final class VoxelSim {
         be.vx()[i] = 0.0F; be.vy()[i] = 0.0F; be.vz()[i] = 0.0F;
         be.fallVel()[i] = 0.0F;
         be.fallFrac()[i] = 0.0F;
+        be.sim().splashBudget[i] = 0;
         be.heading()[i] = 0;
         be.cameFrom()[i] = 0; // morphed element: no arrival history
         be.dispFlag()[i] = 0;
@@ -1024,6 +1033,7 @@ public final class VoxelSim {
         float tf = b.fallVel()[j]; b.fallVel()[j] = a.fallVel()[i]; a.fallVel()[i] = tf;
         float tfr = b.fallFrac()[j]; b.fallFrac()[j] = a.fallFrac()[i]; a.fallFrac()[i] = tfr;
         byte th = b.heading()[j]; b.heading()[j] = a.heading()[i]; a.heading()[i] = th;
+        byte tsp = b.sim().splashBudget[j]; b.sim().splashBudget[j] = a.sim().splashBudget[i]; a.sim().splashBudget[i] = tsp;
         byte tpc = b.portalCd()[j]; b.portalCd()[j] = a.portalCd()[i]; a.portalCd()[i] = tpc;
         // A liquid moving into open space is one pixel farther from its source; that distance drives
         // the renderer's shrinking pool edge. Swaps through other matter do not advance the source.
@@ -1116,6 +1126,7 @@ public final class VoxelSim {
         float tf = self.fallVel()[j]; self.fallVel()[j] = self.fallVel()[i]; self.fallVel()[i] = tf;
         float tfr = self.fallFrac()[j]; self.fallFrac()[j] = self.fallFrac()[i]; self.fallFrac()[i] = tfr;
         byte th = self.heading()[j]; self.heading()[j] = self.heading()[i]; self.heading()[i] = th;
+        byte tsp = splashBudget[j]; splashBudget[j] = splashBudget[i]; splashBudget[i] = tsp;
         byte tpc = self.portalCd()[j]; self.portalCd()[j] = self.portalCd()[i]; self.portalCd()[i] = tpc;
         if (targetWasEmpty && Voxels.kind(movedId) == Voxels.K.LIQUID) {
             self.src()[j] = (byte) Math.min(255, (self.src()[j] & 0xFF) + 1);
@@ -1860,6 +1871,14 @@ public final class VoxelSim {
                 }
                 if (lblocked) { liquidCollisionStops++; moveBlocked++; }
                 if (lblocked) {
+                    // Impact splash: convert the downward velocity of a real collision into a
+                    // short sideways budget. A voxel that is merely resting (supported below)
+                    // never refills it, so a settled puddle cannot keep splashing.
+                    float impactVel = getFallVel(cx, cy, cz);
+                    if (impactVel >= 4.0F && (ls > 0 || !hasSupportBelow(id, cx, cy, cz))) {
+                        int splash = Math.min(3, (int) (impactVel / 4.0F));
+                        if (splash > splashAt(cx, cy, cz)) setSplash(cx, cy, cz, splash);
+                    }
                     // Same cohesion rule as powders: a blocker of the same element is part of
                     // the falling body, not a landing.
                     if (get(cx, cy - 1, cz) != id) {
@@ -1874,12 +1893,21 @@ public final class VoxelSim {
                 moveAccepted += y - cy;
                 recordMotion(cx, cy, cz, cx - x, cy - y, cz - z);
                 if (slSample) mvMark(MV_FALL);
+                boolean splashed = false;
                 if (!fell) {
+                    // Impact splash first: spend at most one checked sideways cell, then halve
+                    // whatever is left. Ordinary spreading runs when the splash could not move.
+                    int budget = splashAt(x, y, z);
+                    if (budget > 0) {
+                        splashed = splashStep(id, x, y, z);
+                        int sx = splashed ? mvX : x, sy = splashed ? mvY : y, sz = splashed ? mvZ : z;
+                        setSplash(sx, sy, sz, budget >> 1);
+                    }
                     // Liquid spread speed slider: 0 = no sideways spreading. Above 100% the voxel
                     // chains extra spread attempts, each continuing from where it actually landed
                     // (the old repeated calls at the origin cell mostly no-opped once it moved).
                     float lss = tuning.liquidSpread;
-                    if (lss > 0.0F && !gravHeld(at) && !liquidColumnFalling(id, x, y, z)) {
+                    if (!splashed && lss > 0.0F && !gravHeld(at) && !liquidColumnFalling(id, x, y, z)) {
                         int attempts = Math.max(1, Math.round(lss));
                         // High-volume/pressured liquids get one extra attempt so pools fill fast.
                         if (pressure(x, y, z) > 10.0F || count(x, y, z, id) >= 4) attempts++;
@@ -1894,7 +1922,7 @@ public final class VoxelSim {
                     }
                 }
                 if (slSample) mvMark(MV_SPREAD);
-                if (Voxels.motionAllowed() && Voxels.isMagnetic(id)) magnetNudge(id, cx, cy, cz);
+                if (!splashed && Voxels.motionAllowed() && Voxels.isMagnetic(id)) magnetNudge(id, cx, cy, cz);
             } else if (kind == Voxels.K.GAS) {
                 // NOTE: no unconditional busy=true here - settled gas fields must be allowed to
                 // sleep (idle counter). Actual movement sets `changed` via swap(), and step()
@@ -2500,7 +2528,8 @@ public final class VoxelSim {
             // Both the corner cell and the diagonal target must be passable, otherwise a grain
             // would clip through the edge of a wall. Gases count as passable, so sand and water
             // can spill over a ledge into open air instead of only sliding down on their own kind.
-            if (can(me, x + dx, y, z + dz) && can(me, x + dx, y - 1, z + dz)) {
+            if (can(me, x + dx, y, z + dz) && can(me, x + dx, y - 1, z + dz)
+                    && tensionAllows(me, x, y, z, x + dx, y - 1, z + dz)) {
                 if (!swap(x, y, z, x + dx, y - 1, z + dz)) return false;
                 setHeading(x + dx, y - 1, z + dz, (s + i) & 3);
                 return true;
@@ -2820,9 +2849,7 @@ public final class VoxelSim {
         boolean moltenFlow = Voxels.isMoltenMetal(me);
         boolean lava = me == Voxels.LAVA_ELEMENT;
         boolean waterLike = me == Voxels.WATER_ELEMENT || me == Voxels.DISTILLED_WATER || me == Voxels.SALTWATER || me == Voxels.BUBBLE_WATER;
-        int visc = (me == Voxels.GEL) ? 10 : (me == Voxels.NAPALM) ? 4
-                : me == Voxels.OOBLECK ? 6
-                : lava ? 6 : moltenFlow ? 4 : 1;
+        int visc = liquidViscosity(me);
         // Spread cooldown: after a successful spread the voxel rests 3 steps. Parallel updates
         // made every surface voxel chase the same notches in the same step - filling one opens
         // another - so settled surfaces rippled forever instead of calming.
@@ -2921,7 +2948,7 @@ public final class VoxelSim {
                     }
                 }
             }
-            if (edgeSteps != Integer.MAX_VALUE) {
+            if (edgeSteps != Integer.MAX_VALUE && tensionAllows(me, x, y, z, x + edgeDx, y, z + edgeDz)) {
                 // One adjacent step toward the rim (recorded, glides like gas drift) instead of
                 // teleporting straight to the rim cell: multi-cell snapped leaps at step rate
                 // were the liquid surface vibration. Speed comes from repeated spread calls.
@@ -2965,6 +2992,7 @@ public final class VoxelSim {
                         // over the empty run to reach it teleports; the 1-step move below handles
                         // the empty-run case when the direction otherwise qualifies.
                         if (steps > 0) break;
+                        if (!tensionAllows(me, x, y, z, ex + dx, y, ez + dz)) break;
                         swap(x, y, z, ex + dx, y, ez + dz);
                         recordMotion(ex + dx, y, ez + dz, dx, 0, dz);
                         setSpreadCooldown(ex + dx, y, ez + dz, spreadCooldown());
@@ -2985,6 +3013,7 @@ public final class VoxelSim {
                     if (!drop && destP >= ownP - 1.0F
                             && columnHeight(x + dx, y, z + dz, me) >= columnHeight(x, y, z, me)) continue;
                     // One adjacent step (recorded), not a leap to the furthest scanned cell.
+                    if (!tensionAllows(me, x, y, z, x + dx, y, z + dz)) continue;
                     swap(x, y, z, x + dx, y, z + dz);
                     recordMotion(x + dx, y, z + dz, dx, 0, dz);
                     setHeading(x + dx, y, z + dz, (s + i) & 3);
@@ -2994,6 +3023,107 @@ public final class VoxelSim {
             }
         }
         return false;
+    }
+
+    /* ------------------------------------------------- liquid splash / surface tension */
+
+    /** Relative viscosity used by both spreading and splashing (1 = water-like). */
+    private int liquidViscosity(int id) {
+        if (id == Voxels.GEL) return 10;
+        if (id == Voxels.NAPALM) return 4;
+        if (id == Voxels.OOBLECK) return 6;
+        if (id == Voxels.LAVA_ELEMENT) return 6;
+        if (Voxels.isMoltenMetal(id)) return 4;
+        return 1;
+    }
+
+    /** Sideways budget carried by the voxel at (x,y,z), across field boundaries. */
+    private int splashAt(int x, int y, int z) {
+        FieldOwner owner = self;
+        if (!local(x, y, z)) {
+            if (look(x, y, z) != 3) return 0;
+            owner = cells[lastSlot];
+        }
+        VoxelSim s = owner.sim();
+        return s.splashBudget[s.idxI(Math.floorMod(x, s.sn), Math.floorMod(y, s.sn), Math.floorMod(z, s.sn))] & 0xFF;
+    }
+
+    /** Stores a sideways budget on the voxel now at (x,y,z), in whichever field owns it. */
+    private void setSplash(int x, int y, int z, int v) {
+        FieldOwner owner = self;
+        if (!local(x, y, z)) {
+            if (look(x, y, z) != 3) return;
+            owner = cells[lastSlot];
+        }
+        VoxelSim s = owner.sim();
+        s.splashBudget[s.idxI(Math.floorMod(x, s.sn), Math.floorMod(y, s.sn), Math.floorMod(z, s.sn))] = (byte) Math.max(0, Math.min(255, v));
+    }
+
+    /**
+     * One checked sideways cell of the impact splash. The current heading is tried first when it
+     * is open; otherwise a deterministic random direction is chosen. Viscosity only lowers the
+     * chance of moving - collision, occupancy and support are the ordinary swap checks.
+     */
+    private boolean splashStep(int me, int x, int y, int z) {
+        int visc = liquidViscosity(me);
+        float resist = Math.min(0.85F, (visc - 1) * 0.12F + Voxels.friction(me) * 0.35F);
+        if (r.nextFloat() < resist) return false;
+        int hd = getHeading(x, y, z);
+        if (hd >= 0 && hd < 4 && splashDir(me, x, y, z, hd)) return true;
+        int start = r.nextInt(4);
+        for (int i = 0; i < 4; i++) {
+            int d = (start + i) & 3;
+            if (d == hd) continue;
+            if (splashDir(me, x, y, z, d)) return true;
+        }
+        return false;
+    }
+
+    private boolean splashDir(int me, int x, int y, int z, int d) {
+        int dx = HX[d], dz = HZ[d];
+        int tx = x + dx, tz = z + dz;
+        if (!can(me, tx, y, tz)) return false;
+        if (!tensionAllows(me, x, y, z, tx, y, tz)) return false;
+        if (!swap(x, y, z, tx, y, tz)) return false;
+        recordMotion(tx, y, tz, dx, 0, dz);
+        setHeading(tx, y, tz, d);
+        return true;
+    }
+
+    /** Same-element face neighbours around a cell, optionally skipping one cell (the mover). */
+    private int sameElemNeighbours(int x, int y, int z, int me, int skipX, int skipY, int skipZ) {
+        int n = 0;
+        for (int d = 0; d < 6; d++) {
+            int nx = x + DX[d], ny = y + DY[d], nz = z + DZ[d];
+            if (nx == skipX && ny == skipY && nz == skipZ) continue;
+            if (get(nx, ny, nz) == me) n++;
+        }
+        return n;
+    }
+
+    /** Material surface-tension strength (0..1): water 0.35, mercury 0.8, oil 0.15. */
+    private float surfaceTensionStrength(int id) {
+        if (id == Voxels.WATER_ELEMENT || id == Voxels.DISTILLED_WATER || id == Voxels.SALTWATER
+                || id == Voxels.BUBBLE_WATER || id == Voxels.HEAVY_WATER) return 0.35F;
+        if (id == Voxels.MERCURY) return 0.8F;
+        if (id == Voxels.OIL) return 0.15F;
+        return Math.min(0.6F, 0.15F + (liquidViscosity(id) - 1) * 0.05F);
+    }
+
+    /**
+     * Surface tension gate for sideways and diagonal liquid movement. Straight-down falling is
+     * always allowed; otherwise a move that would reduce the number of same-element neighbours is
+     * rejected with a probability that grows with the deficit and the material strength.
+     */
+    private boolean tensionAllows(int me, int x, int y, int z, int tx, int ty, int tz) {
+        if (Voxels.kind(me) != Voxels.K.LIQUID) return true;
+        if (tx == x && tz == z && ty == y - 1) return true;
+        int cur = sameElemNeighbours(x, y, z, me, Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE);
+        int dst = sameElemNeighbours(tx, ty, tz, me, x, y, z);
+        int delta = dst - cur;
+        if (delta >= 0) return true;
+        float p = surfaceTensionStrength(me) * Math.min(1.0F, -delta / 3.0F);
+        return r.nextFloat() >= p;
     }
 
     /**
