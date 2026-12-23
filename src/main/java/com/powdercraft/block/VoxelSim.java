@@ -2662,6 +2662,34 @@ public final class VoxelSim {
             // so a silently refused swap would "fall" the empty cell and desync the mover.
             return swap(x, y, z, x, y - 1, z);
         }
+        // When below is same liquid, allow downward movement with a chance to shift diagonally as part of that step. This breaks vertical column alignment without requiring exposedSide(): interior falling voxels naturally redistribute. Viscosity-gated: water spreads more readily than thicker liquids.
+        if (Voxels.kind(me) == Voxels.K.LIQUID) {
+            int tBelow = get(x, y - 1, z);
+            if (Voxels.kind(tBelow) == Voxels.K.LIQUID && Voxels.kind(tBelow) == Voxels.kind(me)) {
+                if (r.nextFloat() < liquidDeformChance(me)) {
+                    int hd = getHeading(x, y, z);
+                    int s = hd >= 0 && hd < 4 && r.nextFloat() < headingKeep(0.8F) ? hd : r.nextInt(4);
+                    for (int i = 0; i < 4; i++) {
+                        int dx = HX[(s + i) & 3], dz = HZ[(s + i) & 3];
+                        // Horizontal cell at same Y: liquid can flow past same-liquid neighbors.
+                        // Diagonal-down target: empty/gas, or same liquid (liquid-liquid diagonal displacement).
+                        int hCell = get(x + dx, y, z + dz);
+                        boolean hOk = hCell >= 0 && Voxels.kind(hCell) != Voxels.K.STATIC;
+                        int dCell = get(x + dx, y - 1, z + dz);
+                        boolean dOk = dCell >= 0 && (dCell == 0 || Voxels.kind(dCell) == Voxels.K.GAS
+                                || (Voxels.kind(me) == Voxels.K.LIQUID && Voxels.kind(dCell) == Voxels.K.LIQUID));
+                        if (hOk && dOk && tensionAllows(me, x, y, z, x + dx, y - 1, z + dz)) {
+                            if (swap(x, y, z, x + dx, y - 1, z + dz)) {
+                                setHeading(x + dx, y - 1, z + dz, (s + i) & 3);
+                                return true;
+                            }
+                        }
+                    }
+                }
+                // Fall back to straight-down movement even when below is same liquid.
+                return swap(x, y, z, x, y - 1, z);
+            }
+        }
         // Individual particles deform freely: no blob-interior lock and no "the body below is
         // moving" veto. A grain that cannot fall straight may still slide around an obstacle.
         // Powder slide tendency: sand slides readily, dirt less, heavy grit barely. Other
