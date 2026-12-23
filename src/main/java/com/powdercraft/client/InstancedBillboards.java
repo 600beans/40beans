@@ -323,8 +323,12 @@ final class InstancedBillboards {
     private static int[] lobeVisited;
     private static int[] lobeQueue;
     private static long[] lobeSources;
+    private static byte[] lobeClass;
     private static byte[] lobeDropped;
     private static byte[] lobeDropSlot;
+    /** Per-slot coherent movement descriptor: active lobe slots share one patch remainder. */
+    private static byte[] lobeMoveActive;
+    private static float[] lobeMoveY;
     private static int lobeGen;
 
     /**
@@ -352,7 +356,13 @@ final class InstancedBillboards {
         }
         // Slice-to-lobe geometry is derived from occupancy + movement and cached with this rebuild.
         boolean lobes = moving && be.simN() == 16;
-        if (lobes) computeLobes(cache, be, neighbours, count);
+        if (lobes) {
+            try {
+                computeLobes(cache, be, neighbours, count);
+            } catch (Throwable t) {
+                lobes = false; // reconstruction failed: keep the original rendering list
+            }
+        }
         int w = 0;
         for (int pass = 0; pass < 2; pass++) {
             for (int j = 0; j < count; j++) {
@@ -416,15 +426,15 @@ final class InstancedBillboards {
         return nv.c[(x & 15) + 16 * ((y & 15) + 16 * (z & 15))];
     }
 
-    /** Longest patch (in voxels) the bounded cross-field grouping will walk before falling back. */
+    /** Longest patch (in voxels) the bounded cross-field grouping will walk. */
     private static final int MAX_PATCH = 4096;
 
     /**
-     * Slice-to-lobe pass. For every horizontal Y plane, liquid cells of one material are grouped
-     * into 2D connected patches over this field plus its four horizontal neighbours (bounded,
-     * read-only). Each patch is described once globally, then every field maps only its own
-     * source instances onto the shared rounded ellipsoid surface. Linear in visited cells; no
-     * pairwise matching and no per-frame work (runs with the instance cache rebuild).
+     * Slice-to-lobe pass, run once per instance-cache rebuild. For every horizontal Y plane the
+     * liquid cells of one material are grouped into 2D connected patches over this field plus its
+     * four horizontal neighbours (bounded, read-only). Each patch gets one cached descriptor and
+     * every field maps only its own source instances onto the shared rounded ellipsoid. Linear in
+     * visited cells: no pairwise matching, no per-frame work, no object allocation.
      */
     private static void computeLobes(VoxelRenderer.Cached cache, VoxelBlockEntity be,
                                      VoxelBlockEntity[] nbs, int count) {
@@ -434,15 +444,20 @@ final class InstancedBillboards {
             lobeVisited = new int[48 * 48];
             lobeQueue = new int[MAX_PATCH];
             lobeSources = new long[MAX_PATCH];
+            lobeClass = new byte[MAX_PATCH];
             lobeDropped = new byte[MAX_PATCH];
             lobeDropSlot = new byte[4096];
+            lobeMoveActive = new byte[4096];
+            lobeMoveY = new float[4096];
         }
-        java.util.Arrays.fill(lobeDropSlot, (byte) 0);
         for (int j = 0; j < count; j++) {
             lobePos[j * 3] = cache.centers[j * 3];
             lobePos[j * 3 + 1] = cache.centers[j * 3 + 1];
             lobePos[j * 3 + 2] = cache.centers[j * 3 + 2];
+            lobeMoveActive[j] = 0;
+            lobeMoveY[j] = 0.0F;
         }
+        java.util.Arrays.fill(lobeDropSlot, (byte) 0);
         java.util.Arrays.fill(lobeSlotOfCell, -1);
         for (int j = 0; j < count; j++) lobeSlotOfCell[cache.visible[j]] = j;
 
@@ -464,9 +479,9 @@ final class InstancedBillboards {
     }
 
     /**
-     * One bounded 2D flood fill and lobe mapping for a patch containing the seed (x,z) at plane y.
-     * Every participating field computes the same descriptor; the sorted source list makes the
-     * source-to-target assignment identical, and each field renders only its own sources.
+     * One bounded 2D flood fill and lobe mapping for the patch containing (sx,sz) at plane y.
+     * All participating fields compute the same sorted source list and descriptor, so the
+     * source-to-target assignment is identical and each field renders only its own share.
      */
     private static void buildPatchLobe(VoxelRenderer.Cached cache, VoxelBlockEntity be,
                                        VoxelBlockEntity[] nbs, int y, int sx, int sz, int id, int planeGen) {
@@ -485,7 +500,7 @@ final class InstancedBillboards {
                 int nz = gz + com.powdercraft.block.VoxelSim.DZ[d];
                 if (nx < -16 || nx > 31 || nz < -16 || nz > 31) { complete = false; continue; }
                 int nid = planeId(be, nbs, y, nx, nz);
-                if (nid == -2) { complete = false; continue; } // unavailable field: never assumed empty
+                if (nid == -2) { complete = false; continue; } // unavailable: never assumed empty
                 if (nid != id) continue;
                 int key = lobeKey(nx, nz);
                 if (lobeVisited[key] == planeGen) continue;
@@ -494,23 +509,23 @@ final class InstancedBillboards {
                 lobeQueue[qt++] = (nx + 16) | ((nz + 16) << 8);
             }
         }
-        // Descriptor from the whole reachable patch, or from this field only when the bounded
-        // region could not prove the full shape.
-        int lo = 0, hi = ns;
         if (!complete) {
+            // Bounded coordination could not prove the full patch: keep only this field's cells.
             int w = 0;
             for (int k = 0; k < ns; k++) {
                 int gx = (int) (lobeSources[k] >> 8) - 16;
                 int gz = (int) (lobeSources[k] & 0xFF) - 16;
                 if (planeOwner(gx, gz) == -1) lobeSources[w++] = lobeSources[k];
             }
-            hi = w;
+            ns = w;
         }
-        if (hi <= 0) return;
-        java.util.Arrays.sort(lobeSources, 0, hi);
+        if (ns <= 0) return;
+        java.util.Arrays.sort(lobeSources, 0, ns);
+
         int minX = Integer.MAX_VALUE, maxX = Integer.MIN_VALUE, minZ = Integer.MAX_VALUE, maxZ = Integer.MIN_VALUE;
-        float sumX = 0.0F, sumZ = 0.0F;
-        for (int k = 0; k < hi; k++) {
+        float sumX = 0.0F, sumZ = 0.0F, sumFrac = 0.0F;
+        int moved = 0;
+        for (int k = 0; k < ns; k++) {
             int gx = (int) (lobeSources[k] >> 8) - 16;
             int gz = (int) (lobeSources[k] & 0xFF) - 16;
             if (gx < minX) minX = gx;
@@ -519,77 +534,80 @@ final class InstancedBillboards {
             if (gz > maxZ) maxZ = gz;
             sumX += gx + 0.5F;
             sumZ += gz + 0.5F;
+            float fr = fracAt(be, nbs, y, gx, gz);
+            sumFrac += fr;
+            if (fr != 0.0F || vyAt(be, nbs, y, gx, gz) < 0.0F) moved++;
         }
-        float cx = sumX / hi, cz = sumZ / hi, cy = y + 0.5F;
-        // Only reshape patches with real motion evidence: a settled pool beside one moving
-        // voxel keeps its improved settled appearance.
-        int moved = 0;
-        for (int k = 0; k < hi; k++) {
-            int gx = (int) (lobeSources[k] >> 8) - 16;
-            int gz = (int) (lobeSources[k] & 0xFF) - 16;
-            if (planeOwner(gx, gz) != -1) continue;
-            int li = (gx & 15) + 16 * (y + 16 * (gz & 15));
-            if (be.fracY[li] != 0.0F || be.vy[li] < 0.0F) moved++;
-        }
+        // Only patches with real motion evidence are reshaped: settled pools keep their look.
         if (moved == 0) return;
+
+        float cx = sumX / ns, cz = sumZ / ns, cy = y + 0.5F;
+        float avgFrac = sumFrac / ns;
         int spanX = maxX - minX + 1, spanZ = maxZ - minZ + 1;
-        float fill = hi / (float) (spanX * spanZ);
+        float fill = ns / (float) (spanX * spanZ);
         int h = (minX * 73856093) ^ (minZ * 19349663) ^ (y * 83492791);
         float jx = 0.85F + ((h >>> 8) & 255) / 255.0F * 0.30F;
         float jz = 0.85F + ((h >>> 16) & 255) / 255.0F * 0.30F;
         float jy = 0.85F + ((h >>> 24) & 255) / 255.0F * 0.30F;
         float halfX = spanX * 0.5F, halfZ = spanZ * 0.5F;
         float shape = 0.80F + 0.20F * Math.min(1.0F, fill);
-        // Stay inside the patch envelope (half span plus at most one voxel of rounding).
         float rx = Math.min(halfX + 0.5F, Math.max(0.5F, halfX * shape * jx));
         float rz = Math.min(halfZ + 0.5F, Math.max(0.5F, halfZ * shape * jz));
-        // Vertical radius from volume matching: a flat slice of N cells should fill an
-        // ellipsoid of roughly N cells, otherwise N points smear over a far larger surface and
-        // the lobe looks hollow. The 0.75 floor keeps neighbouring slices overlapping.
-        float ry = Math.max(0.75F, Math.min(3.0F, hi / (4.19F * Math.max(0.25F, rx * rz)))) * jy;
+        // Vertical radius from volume matching (a flat slice of N cells should fill an
+        // ellipsoid of about N cells), then raised to meet the nearest compatible slice so
+        // neighbouring lobes overlap no matter how far the formation has fallen apart.
+        float ry = Math.max(0.75F, Math.min(3.0F, ns / (4.19F * Math.max(0.25F, rx * rz)))) * jy;
+        int nearGap = nearestSliceGap(be, nbs, y, Math.round(cx), Math.round(cz), id);
+        if (nearGap > 0 && nearGap <= 12) ry = Math.max(ry, Math.min(4.0F, nearGap * 0.5F + 0.4F));
 
-        if (hi == 1) return; // a lone voxel keeps its exact position
+        if (ns == 1) return; // a lone voxel keeps its exact position
 
-        // Donor classification: a cell with any horizontal side exposure is part of the
-        // external silhouette and is never dropped. Embedded cells are donors (their upper /
-        // lower faces are internal layer surfaces or fully buried).
-        byte[] dropped = lobeDropped;
-        java.util.Arrays.fill(dropped, 0, hi, (byte) 0);
+        // Three visual classes, from actual cross-field occupancy. A cell with horizontal
+        // side exposure is external silhouette and is never dropped. Embedded cells are
+        // donors: internal-facing (vertical exposure) or deep interior.
         int donors = 0;
-        for (int k = 0; k < hi; k++) {
+        for (int k = 0; k < ns; k++) {
             int gx = (int) (lobeSources[k] >> 8) - 16;
             int gz = (int) (lobeSources[k] & 0xFF) - 16;
-            if (externalAt(be, nbs, y, gx, gz, id)) continue;
-            dropped[k] = 2; // donor
-            donors++;
+            if (externalAt(be, nbs, y, gx, gz, id)) {
+                lobeClass[k] = 0;
+            } else {
+                int up = idAt(be, nbs, gx, y + 1, gz);
+                int dn = idAt(be, nbs, gx, y - 1, gz);
+                lobeClass[k] = (byte) (up == id && dn == id ? 2 : 1); // deep interior : internal-facing
+                donors++;
+            }
         }
-        // Sample count from the ellipsoid volume at 85% density: still visually solid but
-        // strictly fewer instances when donors are available.
+        // Target sample count from the ellipsoid volume at 85% density: solid-looking, but
+        // strictly fewer instances whenever donors are available.
         int target = Math.round(4.18879F * rx * ry * rz * 0.85F);
-        target = Math.max(Math.min(hi, 12), Math.min(hi, target));
-        int drop = Math.min(hi - target, donors);
+        target = Math.max(Math.min(ns, 8), Math.min(ns, target));
+        int drop = Math.min(ns - target, donors);
         int droppedCount = 0;
-        for (int k = hi - 1; k >= 0 && drop > 0; k--) {
-            if (dropped[k] != 2) continue;
-            dropped[k] = 1;
-            droppedCount++;
-            drop--;
+        // Deep interior first, then internal-facing; highest world rank first for determinism.
+        for (int want = 2; want >= 1 && drop > 0; want--) {
+            for (int k = ns - 1; k >= 0 && drop > 0; k--) {
+                if (lobeClass[k] != want) continue;
+                lobeClass[k] = (byte) 3; // dropped
+                droppedCount++;
+                drop--;
+            }
         }
-        int tCount = hi - droppedCount;
+        int tCount = ns - droppedCount;
         if (tCount <= 0) return;
         int ti = 0;
-        for (int k = 0; k < hi; k++) {
+        for (int k = 0; k < ns; k++) {
             int gx = (int) (lobeSources[k] >> 8) - 16;
             int gz = (int) (lobeSources[k] & 0xFF) - 16;
             int slot = planeOwner(gx, gz) == -1
                     ? lobeSlotOfCell[(gx & 15) + 16 * (y + 16 * (gz & 15))] : -1;
-            if (dropped[k] == 1) {
-                if (slot >= 0) lobeDropSlot[slot] = 1; // never uploaded
+            if (lobeClass[k] == 3) {
+                if (slot >= 0) lobeDropSlot[slot] = 1; // compact: never uploaded
                 continue;
             }
             if (slot >= 0) {
-                // Golden-angle spiral through the ellipsoid volume: deterministic, dense,
-                // and pixel-like because every point is still one voxel billboard.
+                // Golden-angle spiral through the ellipsoid volume: deterministic, dense and
+                // still pixel-like because every point is one voxel billboard.
                 float zz = 1.0F - 2.0F * (ti + 0.5F) / tCount;
                 float rr = (float) Math.sqrt(Math.max(0.0F, 1.0F - zz * zz));
                 float th = ti * 2.39996323F;
@@ -600,19 +618,13 @@ final class InstancedBillboards {
                 lobePos[slot * 3] = 0.5F + (tx - VoxelRenderer.FRAME_C0) * VoxelRenderer.FRAME_WX;
                 lobePos[slot * 3 + 1] = 0.5F + (ty - VoxelRenderer.FRAME_C0) * VoxelRenderer.FRAME_WY;
                 lobePos[slot * 3 + 2] = 0.5F + (tz - VoxelRenderer.FRAME_C0) * VoxelRenderer.FRAME_WZ;
+                // One coherent movement descriptor per patch: every lobe instance shares the
+                // patch-average sub-cell remainder instead of tearing with per-voxel offsets.
+                lobeMoveActive[slot] = 1;
+                lobeMoveY[slot] = avgFrac;
             }
             ti++;
         }
-    }
-
-    /** True when the plane cell exposes a horizontal side (so it is external silhouette). */
-    private static boolean externalAt(VoxelBlockEntity be, VoxelBlockEntity[] nbs, int y, int gx, int gz, int id) {
-        for (int d = 0; d < 6; d++) {
-            if (com.powdercraft.block.VoxelSim.DY[d] != 0) continue;
-            if (planeId(be, nbs, y, gx + com.powdercraft.block.VoxelSim.DX[d],
-                    gz + com.powdercraft.block.VoxelSim.DZ[d]) != id) return true;
-        }
-        return false;
     }
 
     /** Occupancy at plane y in the horizontal field grid; -2 when the field is unavailable. */
@@ -628,12 +640,78 @@ final class InstancedBillboards {
         return nv.c[(gx & 15) + 16 * (y + 16 * (gz & 15))];
     }
 
+    /** Full 3D occupancy read across one face (used for vertical neighbours). */
+    private static int idAt(VoxelBlockEntity be, VoxelBlockEntity[] nbs, int gx, int gy, int gz) {
+        int sn = be.simN();
+        if (gx >= 0 && gx < sn && gy >= 0 && gy < sn && gz >= 0 && gz < sn) return be.c[gx + sn * (gy + sn * gz)];
+        if (sn != 16) return -2;
+        int d = -1, out = 0;
+        if (gx < 0) { d = 1; out++; } else if (gx >= sn) { d = 0; out++; }
+        if (gy < 0) { d = 3; out++; } else if (gy >= sn) { d = 2; out++; }
+        if (gz < 0) { d = 5; out++; } else if (gz >= sn) { d = 4; out++; }
+        if (out != 1 || d < 0) return -2;
+        VoxelBlockEntity nv = nbs[d];
+        if (nv == null || nv.simN() != sn) return -2;
+        return nv.c[(gx & 15) + 16 * ((gy & 15) + 16 * (gz & 15))];
+    }
+
+    /** Sub-cell fall remainder at a plane cell; 0 when the field is unavailable. */
+    private static float fracAt(VoxelBlockEntity be, VoxelBlockEntity[] nbs, int y, int gx, int gz) {
+        if (gx >= 0 && gx < 16 && gz >= 0 && gz < 16) return be.fracY[gx + 16 * (y + 16 * gz)];
+        if (be.simN() != 16) return 0.0F;
+        int d = -1, out = 0;
+        if (gx < 0) { d = 1; out++; } else if (gx >= 16) { d = 0; out++; }
+        if (gz < 0) { d = 5; out++; } else if (gz >= 16) { d = 4; out++; }
+        if (out != 1 || d < 0) return 0.0F;
+        VoxelBlockEntity nv = nbs[d];
+        if (nv == null || nv.simN() != 16) return 0.0F;
+        return nv.fracY[(gx & 15) + 16 * (y + 16 * (gz & 15))];
+    }
+
+    /** Vertical displacement at a plane cell (0 when unavailable). */
+    private static float vyAt(VoxelBlockEntity be, VoxelBlockEntity[] nbs, int y, int gx, int gz) {
+        if (gx >= 0 && gx < 16 && gz >= 0 && gz < 16) return be.vy[gx + 16 * (y + 16 * gz)];
+        if (be.simN() != 16) return 0.0F;
+        int d = -1, out = 0;
+        if (gx < 0) { d = 1; out++; } else if (gx >= 16) { d = 0; out++; }
+        if (gz < 0) { d = 5; out++; } else if (gz >= 16) { d = 4; out++; }
+        if (out != 1 || d < 0) return 0.0F;
+        VoxelBlockEntity nv = nbs[d];
+        if (nv == null || nv.simN() != 16) return 0.0F;
+        return nv.vy[(gx & 15) + 16 * (y + 16 * (gz & 15))];
+    }
+
     /** -1 when the plane cell belongs to this field, a face direction for a neighbour, -2 otherwise. */
     private static int planeOwner(int gx, int gz) {
         int d = -1;
         if (gx < 0) { d = 1; } else if (gx >= 16) { d = 0; }
         if (gz < 0) { if (d >= 0) return -2; d = 5; } else if (gz >= 16) { if (d >= 0) return -2; d = 4; }
         return d;
+    }
+
+    /** True when the plane cell exposes a horizontal side (so it is external silhouette). */
+    private static boolean externalAt(VoxelBlockEntity be, VoxelBlockEntity[] nbs, int y, int gx, int gz, int id) {
+        for (int d = 0; d < 6; d++) {
+            if (com.powdercraft.block.VoxelSim.DY[d] != 0) continue;
+            if (planeId(be, nbs, y, gx + com.powdercraft.block.VoxelSim.DX[d],
+                    gz + com.powdercraft.block.VoxelSim.DZ[d]) != id) return true;
+        }
+        return false;
+    }
+
+    /** Smallest vertical distance to the same material at this column (bounded, 0 = none found). */
+    private static int nearestSliceGap(VoxelBlockEntity be, VoxelBlockEntity[] nbs, int y, int gx, int gz, int id) {
+        int best = 0;
+        for (int dy = 1; dy <= 12; dy++) {
+            if (y + dy <= 15 && planeId(be, nbs, y + dy, gx, gz) == id) { best = dy; break; }
+        }
+        for (int dy = 1; dy <= 12; dy++) {
+            if (y - dy >= 0 && planeId(be, nbs, y - dy, gx, gz) == id) {
+                if (best == 0 || dy < best) best = dy;
+                break;
+            }
+        }
+        return best;
     }
 
     /**
@@ -754,7 +832,11 @@ final class InstancedBillboards {
                 ox = hasOff ? be.offX[i] : 0.0F;
                 oy = hasOff ? be.offY[i] : 0.0F;
                 oz = hasOff ? be.offZ[i] : 0.0F;
-                fr = hasFrac ? be.fracY[i] : 0.0F;
+                // Lobe slots share one patch-average remainder so a lobe cannot tear; the rest
+                // keep their own synchronized sub-cell value.
+                fr = cache.instMoving && lobeMoveActive[ordered] != 0
+                        ? lobeMoveY[ordered]
+                        : (hasFrac ? be.fracY[i] : 0.0F);
             }
             if (ox != 0.0F || oy != 0.0F || oz != 0.0F || fr != 0.0F) any = true;
             dynScratch.putFloat(ox).putFloat(oy).putFloat(oz).putFloat(fr);
