@@ -317,8 +317,13 @@ final class InstancedBillboards {
     private static byte[] shellFlags;
     private static ByteBuffer colorScratch;
     private static ByteBuffer dynScratch;
-    /** Gravity-stretch factor per cell, rebuilt only with the instance cache (16^3 fields). */
-    private static float[] stretchByCell;
+    /** Slice-to-lobe scratch: per-slot target positions and bounded 2D grouping state. */
+    private static float[] lobePos;
+    private static int[] lobeSlotOfCell;
+    private static int[] lobeVisited;
+    private static int[] lobeQueue;
+    private static long[] lobeSources;
+    private static int lobeGen;
 
     /**
      * Builds the static geometry stream (position, half-extent scale, animation flag, gravity
@@ -343,20 +348,21 @@ final class InstancedBillboards {
         for (int j = 0; j < count; j++) {
             shellFlags[j] = (byte) (exposed(be, cache.visible[j], neighbours) ? 1 : 0);
         }
-        // Stretch data is derived from occupancy + movement and cached with this rebuild.
-        if (moving && be.simN() == 16) computeStretch(cache, be, neighbours, count);
+        // Slice-to-lobe geometry is derived from occupancy + movement and cached with this rebuild.
+        boolean lobes = moving && be.simN() == 16;
+        if (lobes) computeLobes(cache, be, neighbours, count);
         int w = 0;
         for (int pass = 0; pass < 2; pass++) {
             for (int j = 0; j < count; j++) {
                 if ((shellFlags[j] == 1) != (pass == 0)) continue;
                 cache.instOrder[w++] = j;
                 int cell = cache.visible[j];
-                scratch.putFloat(cache.centers[j * 3]);
-                scratch.putFloat(cache.centers[j * 3 + 1]);
-                scratch.putFloat(cache.centers[j * 3 + 2]);
+                scratch.putFloat(lobes ? lobePos[j * 3] : cache.centers[j * 3]);
+                scratch.putFloat(lobes ? lobePos[j * 3 + 1] : cache.centers[j * 3 + 1]);
+                scratch.putFloat(lobes ? lobePos[j * 3 + 2] : cache.centers[j * 3 + 2]);
                 scratch.putFloat(1.0F);
                 scratch.putFloat(animFlags(be, cell, cache.ids[j], neighbours));
-                scratch.putFloat(moving ? stretchByCell[cell] : 1.0F);
+                scratch.putFloat(1.0F);
             }
         }
         int sn = be.simN();
@@ -407,117 +413,176 @@ final class InstancedBillboards {
         return nv.c[(x & 15) + 16 * ((y & 15) + 16 * (z & 15))];
     }
 
-    /** Upper bound on a bridged separation (in empty voxels); longer gaps keep their look. */
-    private static final int MAX_BRIDGE_GAP = 6;
+    /** Longest patch (in voxels) the bounded cross-field grouping will walk before falling back. */
+    private static final int MAX_PATCH = 4096;
 
     /**
-     * Single linear column pass over the field: for each empty vertical run bounded by the same
-     * liquid, verify movement coherence and support from neighbouring columns, then record a
-     * gravity stretch factor on the two surface cells that face the gap. No new instances.
+     * Slice-to-lobe pass. For every horizontal Y plane, liquid cells of one material are grouped
+     * into 2D connected patches over this field plus its four horizontal neighbours (bounded,
+     * read-only). Each patch is described once globally, then every field maps only its own
+     * source instances onto the shared rounded ellipsoid surface. Linear in visited cells; no
+     * pairwise matching and no per-frame work (runs with the instance cache rebuild).
      */
-    private static void computeStretch(VoxelRenderer.Cached cache, VoxelBlockEntity be,
-                                       VoxelBlockEntity[] nbs, int count) {
-        if (stretchByCell == null) stretchByCell = new float[4096];
-        java.util.Arrays.fill(stretchByCell, 1.0F);
-        int minX = 16, minY = 16, minZ = 16, maxX = -1, maxY = -1, maxZ = -1;
-        for (int j = 0; j < count; j++) {
-            int id = cache.ids[j];
-            if (!isReconstructableLiquid(id)) continue;
-            int cell = cache.visible[j];
-            int x = cell & 15, y = (cell >> 4) & 15, z = cell >> 8;
-            if (x < minX) minX = x;
-            if (x > maxX) maxX = x;
-            if (y < minY) minY = y;
-            if (y > maxY) maxY = y;
-            if (z < minZ) minZ = z;
-            if (z > maxZ) maxZ = z;
+    private static void computeLobes(VoxelRenderer.Cached cache, VoxelBlockEntity be,
+                                     VoxelBlockEntity[] nbs, int count) {
+        if (lobePos == null) {
+            lobePos = new float[4096 * 3];
+            lobeSlotOfCell = new int[4096];
+            lobeVisited = new int[48 * 48];
+            lobeQueue = new int[MAX_PATCH];
+            lobeSources = new long[MAX_PATCH];
         }
-        if (maxX < 0) return;
-        for (int z = minZ; z <= maxZ; z++) {
-            for (int x = minX; x <= maxX; x++) {
-                int y = 0;
-                while (y < 16) {
-                    if (be.c[x | (y << 4) | (z << 8)] != 0) { y++; continue; }
-                    int start = y;
-                    while (y < 16 && be.c[x | (y << 4) | (z << 8)] == 0) y++;
-                    int end = y - 1;
-                    int below = cellAt(be, nbs, x, start - 1, z);
-                    int above = cellAt(be, nbs, x, end + 1, z);
-                    if (!isReconstructableLiquid(below) || below != above) continue;
-                    int separation = end - start + 1;
-                    if (separation > MAX_BRIDGE_GAP) continue;
-                    if (!movementCompatible(be, nbs, x, start - 1, z, x, end + 1, z)) continue;
-                    // Neighbouring columns must show the same two layers: a broad formation,
-                    // not two unrelated droplets that happen to line up.
-                    int support = 0;
-                    for (int dz = -1; dz <= 1; dz++) {
-                        for (int dx = -1; dx <= 1; dx++) {
-                            if (dx == 0 && dz == 0) continue;
-                            if (cellAt(be, nbs, x + dx, start - 1, z + dz) == below
-                                    && cellAt(be, nbs, x + dx, end + 1, z + dz) == below) support++;
-                        }
-                    }
-                    if (support < (separation >= 3 ? 3 : 2)) continue;
-                    // Symmetric anisotropic stretch: each side covers half the separation
-                    // plus a small overlap, keeping the original billboard centre.
-                    float f = Math.min(1.0F + MAX_BRIDGE_GAP + 0.5F, 1.0F + separation + 0.5F);
-                    // Only surface cells inside this field can carry the stretch attribute; the
-                    // opposite end may live in a neighbouring field (start-1 = -1 or end+1 = 16).
-                    if (start > 0) {
-                        int low = x | ((start - 1) << 4) | (z << 8);
-                        if (f > stretchByCell[low]) stretchByCell[low] = f;
-                    }
-                    if (end < 15) {
-                        int up = x | ((end + 1) << 4) | (z << 8);
-                        if (f > stretchByCell[up]) stretchByCell[up] = f;
-                    }
+        for (int j = 0; j < count; j++) {
+            lobePos[j * 3] = cache.centers[j * 3];
+            lobePos[j * 3 + 1] = cache.centers[j * 3 + 1];
+            lobePos[j * 3 + 2] = cache.centers[j * 3 + 2];
+        }
+        java.util.Arrays.fill(lobeSlotOfCell, -1);
+        for (int j = 0; j < count; j++) lobeSlotOfCell[cache.visible[j]] = j;
+
+        for (int y = 0; y < 16; y++) {
+            int planeGen = ++lobeGen;
+            for (int z = 0; z < 16; z++) {
+                for (int x = 0; x < 16; x++) {
+                    int id = be.c[x + 16 * (y + 16 * z)];
+                    if (!isReconstructableLiquid(id)) continue;
+                    if (lobeVisited[lobeKey(x, z)] == planeGen) continue;
+                    buildPatchLobe(cache, be, nbs, y, x, z, id, planeGen);
                 }
             }
         }
     }
 
-    /** One movement component at (x,y,z); NaN when the owning field is unavailable. */
-    private static float velAt(VoxelBlockEntity be, VoxelBlockEntity[] nbs, int x, int y, int z, int axis) {
-        int sn = be.simN();
-        if (x >= 0 && x < sn && y >= 0 && y < sn && z >= 0 && z < sn) {
-            int i = x + sn * (y + sn * z);
-            return axis == 0 ? be.vx[i] : axis == 1 ? be.vy[i] : be.vz[i];
-        }
-        if (sn != 16) return Float.NaN;
-        int d = -1, out = 0;
-        if (x < 0) { d = 1; out++; } else if (x >= sn) { d = 0; out++; }
-        if (y < 0) { d = 3; out++; } else if (y >= sn) { d = 2; out++; }
-        if (z < 0) { d = 5; out++; } else if (z >= sn) { d = 4; out++; }
-        if (out != 1 || d < 0) return Float.NaN;
-        VoxelBlockEntity nv = nbs[d];
-        if (nv == null || nv.simN() != sn) return Float.NaN;
-        int i = (x & 15) + 16 * ((y & 15) + 16 * (z & 15));
-        return axis == 0 ? nv.vx[i] : axis == 1 ? nv.vy[i] : nv.vz[i];
+    private static int lobeKey(int gx, int gz) {
+        return (gx + 16) + 48 * (gz + 16);
     }
 
     /**
-     * Movement coherence between the two sides of a gap: both genuinely moving, same vertical
-     * direction, no opposing velocity and similar speeds.
+     * One bounded 2D flood fill and lobe mapping for a patch containing the seed (x,z) at plane y.
+     * Every participating field computes the same descriptor; the sorted source list makes the
+     * source-to-target assignment identical, and each field renders only its own sources.
      */
-    private static boolean movementCompatible(VoxelBlockEntity be, VoxelBlockEntity[] nbs,
-                                              int ax, int ay, int az, int bx, int by, int bz) {
-        float vax = velAt(be, nbs, ax, ay, az, 0), vay = velAt(be, nbs, ax, ay, az, 1), vaz = velAt(be, nbs, ax, ay, az, 2);
-        float vbx = velAt(be, nbs, bx, by, bz, 0), vby = velAt(be, nbs, bx, by, bz, 1), vbz = velAt(be, nbs, bx, by, bz, 2);
-        if (Float.isNaN(vax) || Float.isNaN(vay) || Float.isNaN(vaz)
-                || Float.isNaN(vbx) || Float.isNaN(vby) || Float.isNaN(vbz)) return false;
-        float la = vax * vax + vay * vay + vaz * vaz;
-        float lb = vbx * vbx + vby * vby + vbz * vbz;
-        // Displacement vectors are sparse (fast movers only), so one side may have no
-        // record. Require at least one moving end, and never accept contradictory motion.
-        if (la < 0.01F && lb < 0.01F) return false;
-        if (vay * vby < 0.0F) return false;             // opposite vertical motion
-        if (la > 0.01F && lb > 0.01F) {
-            float dot = vax * vbx + vay * vby + vaz * vbz;
-            if (dot < 0.0F) return false;
-            float da = (float) Math.sqrt(la), db = (float) Math.sqrt(lb);
-            if (Math.abs(da - db) > 0.5F * Math.max(da, db) + 0.75F) return false;
+    private static void buildPatchLobe(VoxelRenderer.Cached cache, VoxelBlockEntity be,
+                                       VoxelBlockEntity[] nbs, int y, int sx, int sz, int id, int planeGen) {
+        int qh = 0, qt = 0;
+        lobeQueue[qt++] = (sx + 16) | ((sz + 16) << 8);
+        lobeVisited[lobeKey(sx, sz)] = planeGen;
+        int ns = 0;
+        boolean complete = true;
+        while (qh < qt) {
+            int q = lobeQueue[qh++];
+            int gx = (q & 0xFF) - 16, gz = (q >> 8) - 16;
+            lobeSources[ns++] = ((long) (gx + 16) << 8) | (gz + 16);
+            for (int d = 0; d < 6; d++) {
+                if (com.powdercraft.block.VoxelSim.DY[d] != 0) continue;
+                int nx = gx + com.powdercraft.block.VoxelSim.DX[d];
+                int nz = gz + com.powdercraft.block.VoxelSim.DZ[d];
+                if (nx < -16 || nx > 31 || nz < -16 || nz > 31) { complete = false; continue; }
+                int nid = planeId(be, nbs, y, nx, nz);
+                if (nid == -2) { complete = false; continue; } // unavailable field: never assumed empty
+                if (nid != id) continue;
+                int key = lobeKey(nx, nz);
+                if (lobeVisited[key] == planeGen) continue;
+                lobeVisited[key] = planeGen;
+                if (qt >= MAX_PATCH) { complete = false; break; }
+                lobeQueue[qt++] = (nx + 16) | ((nz + 16) << 8);
+            }
         }
-        return true;
+        // Descriptor from the whole reachable patch, or from this field only when the bounded
+        // region could not prove the full shape.
+        int lo = 0, hi = ns;
+        if (!complete) {
+            int w = 0;
+            for (int k = 0; k < ns; k++) {
+                int gx = (int) (lobeSources[k] >> 8) - 16;
+                int gz = (int) (lobeSources[k] & 0xFF) - 16;
+                if (planeOwner(gx, gz) == -1) lobeSources[w++] = lobeSources[k];
+            }
+            hi = w;
+        }
+        if (hi <= 0) return;
+        java.util.Arrays.sort(lobeSources, 0, hi);
+        int minX = Integer.MAX_VALUE, maxX = Integer.MIN_VALUE, minZ = Integer.MAX_VALUE, maxZ = Integer.MIN_VALUE;
+        float sumX = 0.0F, sumZ = 0.0F;
+        for (int k = 0; k < hi; k++) {
+            int gx = (int) (lobeSources[k] >> 8) - 16;
+            int gz = (int) (lobeSources[k] & 0xFF) - 16;
+            if (gx < minX) minX = gx;
+            if (gx > maxX) maxX = gx;
+            if (gz < minZ) minZ = gz;
+            if (gz > maxZ) maxZ = gz;
+            sumX += gx + 0.5F;
+            sumZ += gz + 0.5F;
+        }
+        float cx = sumX / hi, cz = sumZ / hi, cy = y + 0.5F;
+        // Only reshape patches with real motion evidence: a settled pool beside one moving
+        // voxel keeps its improved settled appearance.
+        int moved = 0;
+        for (int k = 0; k < hi; k++) {
+            int gx = (int) (lobeSources[k] >> 8) - 16;
+            int gz = (int) (lobeSources[k] & 0xFF) - 16;
+            if (planeOwner(gx, gz) != -1) continue;
+            int li = (gx & 15) + 16 * (y + 16 * (gz & 15));
+            if (be.fracY[li] != 0.0F || be.vy[li] < 0.0F) moved++;
+        }
+        if (moved == 0) return;
+        int spanX = maxX - minX + 1, spanZ = maxZ - minZ + 1;
+        float fill = hi / (float) (spanX * spanZ);
+        int h = (minX * 73856093) ^ (minZ * 19349663) ^ (y * 83492791);
+        float jx = 0.85F + ((h >>> 8) & 255) / 255.0F * 0.30F;
+        float jz = 0.85F + ((h >>> 16) & 255) / 255.0F * 0.30F;
+        float jy = 0.85F + ((h >>> 24) & 255) / 255.0F * 0.30F;
+        float halfX = spanX * 0.5F, halfZ = spanZ * 0.5F;
+        float shape = 0.80F + 0.20F * Math.min(1.0F, fill);
+        // Stay inside the patch envelope (half span plus at most one voxel of rounding).
+        float rx = Math.min(halfX + 0.5F, Math.max(0.5F, halfX * shape * jx));
+        float rz = Math.min(halfZ + 0.5F, Math.max(0.5F, halfZ * shape * jz));
+        // Vertical radius always spans past the slice so neighbouring lobes overlap.
+        float ry = Math.max(0.75F, Math.min(1.8F, 0.75F + (float) Math.sqrt(hi) * 0.10F)) * jy;
+
+        if (hi == 1) return; // a lone voxel keeps its exact position
+        for (int k = 0; k < hi; k++) {
+            long key = lobeSources[k];
+            int gx = (int) (key >> 8) - 16;
+            int gz = (int) (key & 0xFF) - 16;
+            if (planeOwner(gx, gz) != -1) continue; // another field renders this share
+            int slot = lobeSlotOfCell[(gx & 15) + 16 * (y + 16 * (gz & 15))];
+            if (slot < 0) continue;
+            // Golden-angle spiral on the ellipsoid surface: deterministic, evenly spread.
+            float zz = 1.0F - 2.0F * (k + 0.5F) / hi;
+            float rr = (float) Math.sqrt(Math.max(0.0F, 1.0F - zz * zz));
+            float th = k * 2.39996323F;
+            // Outer-shell biased fill (radius 0.7..1.0): dense enough to read solid from any
+            // angle, without stacking every instance on an infinitely thin surface.
+            float rad = 0.70F + 0.30F * (float) Math.cbrt((k + 0.5F) / hi);
+            float tx = cx + rx * rad * rr * (float) Math.cos(th);
+            float ty = cy + ry * rad * zz;
+            float tz = cz + rz * rad * rr * (float) Math.sin(th);
+            lobePos[slot * 3] = 0.5F + (tx - VoxelRenderer.FRAME_C0) * VoxelRenderer.FRAME_WX;
+            lobePos[slot * 3 + 1] = 0.5F + (ty - VoxelRenderer.FRAME_C0) * VoxelRenderer.FRAME_WY;
+            lobePos[slot * 3 + 2] = 0.5F + (tz - VoxelRenderer.FRAME_C0) * VoxelRenderer.FRAME_WZ;
+        }
+    }
+
+    /** Occupancy at plane y in the horizontal field grid; -2 when the field is unavailable. */
+    private static int planeId(VoxelBlockEntity be, VoxelBlockEntity[] nbs, int y, int gx, int gz) {
+        if (gx >= 0 && gx < 16 && gz >= 0 && gz < 16) return be.c[gx + 16 * (y + 16 * gz)];
+        if (be.simN() != 16) return -2;
+        int d = -1, out = 0;
+        if (gx < 0) { d = 1; out++; } else if (gx >= 16) { d = 0; out++; }
+        if (gz < 0) { d = 5; out++; } else if (gz >= 16) { d = 4; out++; }
+        if (out != 1 || d < 0) return -2;
+        VoxelBlockEntity nv = nbs[d];
+        if (nv == null || nv.simN() != 16) return -2;
+        return nv.c[(gx & 15) + 16 * (y + 16 * (gz & 15))];
+    }
+
+    /** -1 when the plane cell belongs to this field, a face direction for a neighbour, -2 otherwise. */
+    private static int planeOwner(int gx, int gz) {
+        int d = -1;
+        if (gx < 0) { d = 1; } else if (gx >= 16) { d = 0; }
+        if (gz < 0) { if (d >= 0) return -2; d = 5; } else if (gz >= 16) { if (d >= 0) return -2; d = 4; }
+        return d;
     }
 
     /**
