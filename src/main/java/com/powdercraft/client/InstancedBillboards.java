@@ -773,32 +773,31 @@ final class InstancedBillboards {
         for (int y = minY; y <= maxY; y++) {
             int li = y - minY;
 
-            // Find the patches bracketing this level.
-            int pBelow = -1, pAbove = -1;
+            // Weighted interpolation from ALL patches in the chain (inverse-distance weighting),
+            // so adjacent slices blend smoothly instead of popping between two discrete ellipsoids.
+            float sumW = 0.0F;
+            float cx = 0.0F, cz = 0.0F, rx = 0.0F, rz = 0.0F, ry = 0.0F;
             for (int ci = 0; ci < chainLen; ci++) {
                 int p = lobeQueue[ci];
                 int py = patchY[p];
-                if (py <= y && (pBelow == -1 || patchY[pBelow] < py)) pBelow = p;
-                if (py >= y && (pAbove == -1 || patchY[pAbove] > py)) pAbove = p;
+                float d = Math.abs(y - py) + 1.0F;
+                float w = 1.0F / d;
+                cx += patchCx[p] * w;
+                cz += patchCz[p] * w;
+                rx += patchRx[p] * w;
+                rz += patchRz[p] * w;
+                ry += patchRy[p] * w;
+                sumW += w;
             }
+            cx /= sumW;
+            cz /= sumW;
+            rx /= sumW;
+            rz /= sumW;
+            ry /= sumW;
 
-            float cx, cz, rx, rz, ry;
-            if (pBelow == pAbove) {
-                cx = patchCx[pBelow];
-                cz = patchCz[pBelow];
-                rx = patchRx[pBelow];
-                rz = patchRz[pBelow];
-                ry = patchRy[pBelow];
-            } else {
-                int yBelow = patchY[pBelow];
-                int yAbove = patchY[pAbove];
-                float t = (float) (y - yBelow) / (float) (yAbove - yBelow);
-                cx = patchCx[pBelow] + (patchCx[pAbove] - patchCx[pBelow]) * t;
-                cz = patchCz[pBelow] + (patchCz[pAbove] - patchCz[pBelow]) * t;
-                rx = patchRx[pBelow] + (patchRx[pAbove] - patchRx[pBelow]) * t;
-                rz = patchRz[pBelow] + (patchRz[pAbove] - patchRz[pBelow]) * t;
-                ry = patchRy[pBelow] + (patchRy[pAbove] - patchRy[pBelow]) * t;
-            }
+            // Boost vertical radius so adjacent levels overlap substantially,
+            // closing gaps between slices.
+            ry = Math.max(ry, 1.25F);
 
             levelCx[li] = cx;
             levelCz[li] = cz;
@@ -809,12 +808,15 @@ final class InstancedBillboards {
             totalArea += levelArea[li];
         }
 
-        // Allocate instances to levels proportional to cross-sectional area.
+        // Allocate instances to levels proportional to cross-sectional area,
+        // with a minimum per level so every level has enough instances to cover
+        // its ellipse circumference (prevents sparse/holey slices).
         int remaining = surviving;
+        int minPerLevel = Math.max(4, surviving / numLevels);
         for (int li = 0; li < numLevels; li++) {
             if (remaining <= 0) { levelCount[li] = 0; continue; }
             int count = Math.round(surviving * levelArea[li] / totalArea);
-            if (levelArea[li] > 0.0F) count = Math.max(1, count);
+            count = Math.max(count, minPerLevel);
             int minRemaining = numLevels - li - 1;
             count = Math.min(count, remaining - minRemaining);
             count = Math.max(0, count);
