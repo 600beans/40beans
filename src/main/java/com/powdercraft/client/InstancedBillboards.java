@@ -330,6 +330,8 @@ final class InstancedBillboards {
     private static byte[] lobeMoveActive;
     private static float[] lobeMoveY;
     private static int lobeGen;
+    /** Chain link: nearest compatible patch above each patch (-1 = none / chain head). */
+    private static int[] chainAbove;
     /** Slice-to-lobe patch descriptors: one per horizontal liquid patch (render thread only). */
     private static int[] patchY, patchId, patchNs, patchMinX, patchMaxX, patchMinZ, patchMaxZ;
     private static float[] patchCx, patchCz, patchRx, patchRz, patchRy, patchAvgVy, patchAvgFrac;
@@ -501,28 +503,88 @@ final class InstancedBillboards {
                 }
             }
         }
-        // Second pass: give every patch that has a compatible neighbour in the slice above or
-        // below enough vertical radius to overlap them (>= half the smaller lobe's diameter).
-        for (int p = 0; p < patchCount; p++) {
-            float ry = patchRy[p];
-            boolean compatible = false;
-            for (int q = 0; q < patchCount && !compatible; q++) {
-                if (q == p) continue;
-                if (patchId[q] != patchId[p]) continue;
-                if (Math.abs(patchY[q] - patchY[p]) != 1) continue;
-                if (!spansOverlap(p, q)) continue;
-                if (!movementCompatible(p, q)) continue;
-                compatible = true;
-            }
-            if (compatible) ry = Math.max(ry, 1.0F); // adjacent slices 1 apart: overlap >= diameter/2
-            patchRy[p] = Math.min(4.0F, ry);
+        // Chain building: link each patch to the nearest compatible patch above within a bounded
+        // gap, so empty Y levels between occupied slices are bridged into one continuous chain.
+        if (chainAbove == null) chainAbove = new int[MAX_PATCHES];
+        for (int p = 0; p < patchCount; p++) chainAbove[p] = -1;
+        // Bucket patches by Y for fast upward lookup.
+        int[] patchByYHead = new int[16];
+        int[] patchByYNext = new int[patchCount];
+        java.util.Arrays.fill(patchByYHead, -1);
+        for (int p = patchCount - 1; p >= 0; p--) {
+            int y = patchY[p];
+            patchByYNext[p] = patchByYHead[y];
+            patchByYHead[y] = p;
         }
-        // Third pass: map each patch's surviving instances onto its shared ellipsoid volume.
-        for (int p = 0; p < patchCount; p++) renderPatchLobe(cache, be, nbs, p);
+        final int maxGap = 6;
+        for (int p = 0; p < patchCount; p++) {
+            int py = patchY[p];
+            int bestQ = -1;
+            for (int dy = 1; dy <= maxGap && py + dy <= 15; dy++) {
+                for (int q = patchByYHead[py + dy]; q != -1; q = patchByYNext[q]) {
+                    if (patchId[q] != patchId[p]) continue;
+                    if (!horizontallyClose(p, q)) continue;
+                    if (!movementCompatible(p, q)) continue;
+                    if (!clearVerticalColumn(be, nbs, p, q)) continue;
+                    bestQ = q;
+                    break; // nearest compatible slice above
+                }
+                if (bestQ != -1) break;
+            }
+            chainAbove[p] = bestQ;
+        }
+        // Link-based vertical radius: linked slices must overlap enough to cover their
+        // centre-to-centre separation with a meaningful margin, closing gaps after long falls.
+        for (int p = 0; p < patchCount; p++) {
+            int q = chainAbove[p];
+            if (q == -1) continue;
+            int gap = patchY[q] - patchY[p];
+            float need = 0.7F * gap + 0.8F;
+            patchRy[p] = Math.min(4.0F, Math.max(patchRy[p], need));
+            patchRy[q] = Math.min(4.0F, Math.max(patchRy[q], need));
+        }
+        // Third pass: render each patch onto its chain's lofted envelope, redistributing
+        // surviving instances between its own cross-section and the connecting bridge above.
+        for (int p = 0; p < patchCount; p++) renderChainPatch(cache, be, nbs, p, chainAbove[p]);
     }
 
     private static int lobeKey(int gx, int gz) {
         return (gx + 16) + 48 * (gz + 16);
+    }
+
+    /** True when two patches' horizontal footprints are close enough to belong to one chain. */
+    private static boolean horizontallyClose(int p, int q) {
+        float dx = patchCx[p] - patchCx[q];
+        float dz = patchCz[p] - patchCz[q];
+        float reach = (patchRx[p] + patchRx[q]) * 1.15F + 1.0F;
+        return dx * dx + dz * dz <= reach * reach;
+    }
+
+    /**
+     * True when the vertical column between two slices is clear of solid or unrelated material,
+     * so the chain may bridge the empty levels between them.
+     */
+    private static boolean clearVerticalColumn(VoxelBlockEntity be, VoxelBlockEntity[] nbs,
+                                               int p, int q) {
+        int y0 = patchY[p], y1 = patchY[q];
+        int cx = (int) Math.floor(patchCx[p] + 0.5F);
+        int cz = (int) Math.floor(patchCz[p] + 0.5F);
+        for (int yy = y0 + 1; yy < y1; yy++) {
+            int cell = idAt(be, nbs, cx, yy, cz);
+            if (cell == 0) continue; // air: fine
+            if (cell == patchId[p]) continue; // same liquid: fine
+            if (cell > 0 && Voxels.kind(cell) == Voxels.K.GAS) continue; // gas: fine
+            return false; // solid or unrelated liquid blocks the bridge
+        }
+        return true;
+    }
+
+    /** Movement compatibility: both slices falling or both not, similar downward trend. */
+    private static boolean movementCompatible(int p, int q) {
+        float vp = patchAvgVy[p], vq = patchAvgVy[q];
+        if ((vp <= 0.0F) != (vq <= 0.0F)) return false;
+        float dv = Math.abs(vp - vq);
+        return dv <= 1.5F; // similar descent speed
     }
 
     /**
@@ -619,18 +681,20 @@ final class InstancedBillboards {
                 && Math.max(patchMinZ[p], patchMinZ[q]) <= Math.min(patchMaxZ[p], patchMaxZ[q]);
     }
 
-    /** True when two patches move compatibly (both falling or both not). */
-    private static boolean movementCompatible(int p, int q) {
-        return (patchAvgVy[p] <= 0.0F) == (patchAvgVy[q] <= 0.0F);
-    }
 
     /**
      * Render one patch's surviving instances onto its shared ellipsoid volume. Instances are
      * distributed by a deterministic golden-angle spiral; deep-interior donors are dropped in
      * favour of surface and connecting-region instances.
      */
-    private static void renderPatchLobe(VoxelRenderer.Cached cache, VoxelBlockEntity be,
-                                        VoxelBlockEntity[] nbs, int p) {
+    /**
+     * Render one chain patch: surviving instances are split between the patch's own cross-section
+     * ellipsoid and, when this patch links to a slice above, the connecting bridge through the
+     * empty intermediate Y levels. Each surviving instance is used exactly once, so no extra
+     * draw calls are created and independent balls are replaced by a continuous lofted envelope.
+     */
+    private static void renderChainPatch(VoxelRenderer.Cached cache, VoxelBlockEntity be,
+                                         VoxelBlockEntity[] nbs, int p, int qAbove) {
         int y = patchY[p];
         int id = patchId[p];
         int ns = patchNs[p];
@@ -671,48 +735,106 @@ final class InstancedBillboards {
                 drop--;
             }
         }
-        // Rendered (non-dropped, this-field-owned) instance count.
+        // Collect surviving (non-dropped, this-field-owned) instance slots into scratch.
         int tCount = 0;
         for (int k = 0; k < ns; k++) {
             if (lobeClass[k] == 3) continue;
             int key = patchCells[start + k];
             int gx = (key & 0xFF) - 16, gz = (key >> 8) - 16;
-            if (planeOwner(gx, gz) != -1) continue;
-            tCount++;
+            if (planeOwner(gx, gz) != -1) continue; // neighbour field renders its own share
+            lobeQueue[tCount++] = k; // reuse flood-fill scratch as surviving-slot list
         }
         if (tCount <= 0) return;
-        int ti = 0;
+
+        // Mark every dropped donor slot so it is never uploaded at its original position.
         for (int k = 0; k < ns; k++) {
+            if (lobeClass[k] != 3) continue;
+            int key = patchCells[start + k];
+            int gx = (key & 0xFF) - 16, gz = (key >> 8) - 16;
+            int slot = planeOwner(gx, gz) == -1
+                    ? lobeSlotOfCell[(gx & 15) + 16 * (y + 16 * (gz & 15))] : -1;
+            if (slot >= 0) lobeDropSlot[slot] = 1; // compact: never uploaded
+        }
+
+        // Decide how many surviving instances go to the upward bridge vs the own cross-section.
+        int bridgeCount = 0;
+        int gap = 0;
+        if (qAbove != -1) {
+            gap = patchY[qAbove] - y;
+            if (gap >= 2) {
+                int levels = gap - 1;
+                int maxBridge = Math.min(tCount / 2, levels * 4);
+                bridgeCount = Math.max(0, Math.min(maxBridge, tCount - 2)); // keep surface visible
+            }
+        }
+        int ownCount = tCount - bridgeCount;
+
+        // ---- Own surface: golden-angle spiral on this patch's ellipsoid. ----
+        int ti = 0;
+        for (int si = 0; si < ownCount; si++) {
+            int k = lobeQueue[si];
             int key = patchCells[start + k];
             int gx = (key & 0xFF) - 16;
             int gz = (key >> 8) - 16;
-            if (lobeClass[k] == 3) {
-                int slot = planeOwner(gx, gz) == -1
-                        ? lobeSlotOfCell[(gx & 15) + 16 * (y + 16 * (gz & 15))] : -1;
-                if (slot >= 0) lobeDropSlot[slot] = 1; // compact: never uploaded
-                continue;
-            }
-            int slot = planeOwner(gx, gz) == -1
-                    ? lobeSlotOfCell[(gx & 15) + 16 * (y + 16 * (gz & 15))] : -1;
-            if (slot < 0) continue; // neighbour field renders its own share
-            // Golden-angle spiral through the ellipsoid volume: deterministic, dense and
-            // still pixel-like because every point is one voxel billboard.
-            float zz = 1.0F - 2.0F * (ti + 0.5F) / tCount;
+            int slot = lobeSlotOfCell[(gx & 15) + 16 * (y + 16 * (gz & 15))];
+            if (slot < 0) continue;
+            float zz = 1.0F - 2.0F * (ti + 0.5F) / ownCount;
             float rr = (float) Math.sqrt(Math.max(0.0F, 1.0F - zz * zz));
             float th = ti * 2.39996323F;
-            float rad = (float) Math.cbrt((ti + 0.5F) / tCount);
+            float rad = (float) Math.cbrt((ti + 0.5F) / ownCount);
             float tx = cx + rx * rad * rr * (float) Math.cos(th);
             float ty = cy + ry * rad * zz;
             float tz = cz + rz * rad * rr * (float) Math.sin(th);
-            lobePos[slot * 3] = 0.5F + (tx - VoxelRenderer.FRAME_C0) * VoxelRenderer.FRAME_WX;
-            lobePos[slot * 3 + 1] = 0.5F + (ty - VoxelRenderer.FRAME_C0) * VoxelRenderer.FRAME_WY;
-            lobePos[slot * 3 + 2] = 0.5F + (tz - VoxelRenderer.FRAME_C0) * VoxelRenderer.FRAME_WZ;
-            // One coherent movement descriptor per patch: every lobe instance shares the
-            // patch-average sub-cell remainder instead of tearing with per-voxel offsets.
+            writeInstance(slot, tx, ty, tz);
             lobeMoveActive[slot] = 1;
             lobeMoveY[slot] = patchAvgFrac[p];
             ti++;
         }
+
+        // ---- Upward bridge: instances placed at intermediate Y levels on interpolated
+        // ellipses between this slice and the slice above, closing the gap. ----
+        int bi = 0;
+        if (bridgeCount > 0 && qAbove != -1 && gap >= 2) {
+            float qcx = patchCx[qAbove], qcz = patchCz[qAbove];
+            float qrx = patchRx[qAbove], qrz = patchRz[qAbove], qry = patchRy[qAbove];
+            int levels = gap - 1;
+            int perLevel = bridgeCount / levels;
+            int extra = bridgeCount % levels;
+            for (int li = 1; li <= levels && bi < bridgeCount; li++) {
+                int levelCount = perLevel + (li <= extra ? 1 : 0);
+                float t = li / (float) gap;
+                float lx = cx + (qcx - cx) * t;
+                float lz = cz + (qcz - cz) * t;
+                float lrx = rx + (qrx - rx) * t;
+                float lrz = rz + (qrz - rz) * t;
+                float lry = ry + (qry - ry) * t;
+                float lcy = y + li; // intermediate level centre Y
+                for (int li2 = 0; li2 < levelCount && bi < bridgeCount; li2++, bi++) {
+                    int k = lobeQueue[ownCount + bi];
+                    int key = patchCells[start + k];
+                    int gx = (key & 0xFF) - 16;
+                    int gz = (key >> 8) - 16;
+                    int slot = lobeSlotOfCell[(gx & 15) + 16 * (y + 16 * (gz & 15))];
+                    if (slot < 0) continue;
+                    float zz = 1.0F - 2.0F * (li2 + 0.5F) / levelCount;
+                    float rr = (float) Math.sqrt(Math.max(0.0F, 1.0F - zz * zz));
+                    float th = bi * 2.39996323F;
+                    float rad = (float) Math.cbrt((li2 + 0.5F) / levelCount);
+                    float tx = lx + lrx * rad * rr * (float) Math.cos(th);
+                    float ty = lcy + lry * rad * zz;
+                    float tz = lz + lrz * rad * rr * (float) Math.sin(th);
+                    writeInstance(slot, tx, ty, tz);
+                    lobeMoveActive[slot] = 1;
+                    lobeMoveY[slot] = patchAvgFrac[p];
+                }
+            }
+        }
+    }
+
+    private static void writeInstance(int slot, float wx, float wy, float wz) {
+        lobePos[slot * 3] = 0.5F + (wx - VoxelRenderer.FRAME_C0) * VoxelRenderer.FRAME_WX;
+        lobePos[slot * 3 + 1] = 0.5F + (wy - VoxelRenderer.FRAME_C0) * VoxelRenderer.FRAME_WY;
+        lobePos[slot * 3 + 2] = 0.5F + (wz - VoxelRenderer.FRAME_C0) * VoxelRenderer.FRAME_WZ;
     }
 
     /** Occupancy at plane y in the horizontal field grid; -2 when the field is unavailable. */
