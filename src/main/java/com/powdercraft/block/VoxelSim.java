@@ -1988,6 +1988,35 @@ public final class VoxelSim {
                 moveAccepted += y - cy;
                 recordMotion(cx, cy, cz, cx - x, cy - y, cz - z);
                 if (slSample) mvMark(MV_FALL);
+                // After falling (or failing to fall), exposed liquid may deform diagonally
+                // to break vertical column alignment, even when falling succeeded.
+                if (Voxels.kind(id) == Voxels.K.LIQUID && exposedSide(cx, cy, cz)
+                        && r.nextFloat() < liquidDeformChance(id)) {
+                    int hd = getHeading(cx, cy, cz);
+                    int s = hd >= 0 && hd < 4 && r.nextFloat() < headingKeep(0.8F) ? hd : r.nextInt(4);
+                    for (int j = 0; j < 4; j++) {
+                        int dx = HX[(s + j) & 3], dz = HZ[(s + j) & 3];
+                        // Horizontal cell at same Y: liquid can flow past same-liquid neighbors while
+                        // descending. Diagonal-down target: empty/gas, or same liquid (liquid-liquid
+                        // diagonal displacement breaks vertical column alignment).
+                        int hCell = get(cx + dx, cy, cz + dz);
+                        boolean hOk = hCell >= 0 && Voxels.kind(hCell) != Voxels.K.STATIC;
+                        int dCell = get(cx + dx, cy - 1, cz + dz);
+                        boolean dOk = dCell >= 0 && (dCell == 0 || Voxels.kind(dCell) == Voxels.K.GAS
+                                || (Voxels.kind(id) == Voxels.K.LIQUID
+                                        && Voxels.kind(dCell) == Voxels.K.LIQUID));
+                        if (hOk && dOk && tensionAllows(id, cx, cy, cz, cx + dx, cy - 1, cz + dz)) {
+                            if (swap(cx, cy, cz, cx + dx, cy - 1, cz + dz)) {
+                                setHeading(cx + dx, cy - 1, cz + dz, (s + j) & 3);
+                                cx += dx;
+                                cy -= 1;
+                                cz += dz;
+                                ls++;
+                                break;
+                            }
+                        }
+                    }
+                }
                 boolean splashed = false;
                 if (!fell) {
                     // Impact splash first: spend at most one checked sideways cell, then halve
