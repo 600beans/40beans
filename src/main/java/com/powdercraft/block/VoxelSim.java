@@ -2614,8 +2614,14 @@ public final class VoxelSim {
                 int s = hd >= 0 && hd < 4 && r.nextFloat() < headingKeep(0.8F) ? hd : r.nextInt(4);
                 for (int i = 0; i < 4; i++) {
                     int dx = HX[(s + i) & 3], dz = HZ[(s + i) & 3];
-                    if (can(me, x + dx, y, z + dz) && can(me, x + dx, y - 1, z + dz)
-                            && tensionAllows(me, x, y, z, x + dx, y - 1, z + dz)) {
+                    // Horizontal cell at same Y: liquid can flow past same-liquid neighbors while
+                    // descending. Diagonal-down target: must be empty/gas or same liquid (liquid
+                    // falls into same liquid below when deforming around obstacles).
+                    int hCell = get(x + dx, y, z + dz);
+                    boolean hOk = hCell >= 0 && Voxels.kind(hCell) != Voxels.K.STATIC;
+                    int dCell = get(x + dx, y - 1, z + dz);
+                    boolean dOk = dCell >= 0 && (dCell == 0 || Voxels.kind(dCell) == Voxels.K.GAS);
+                    if (hOk && dOk && tensionAllows(me, x, y, z, x + dx, y - 1, z + dz)) {
                         if (!swap(x, y, z, x + dx, y - 1, z + dz)) return false;
                         setHeading(x + dx, y - 1, z + dz, (s + i) & 3);
                         return true;
