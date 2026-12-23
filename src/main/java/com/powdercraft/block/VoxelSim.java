@@ -2604,6 +2604,24 @@ public final class VoxelSim {
             }
         }
         if (can(me, x, y - 1, z)) {
+            // Airborne liquid deformation: exposed surface voxels sometimes deform
+            // diagonally even when straight down is open, so a falling blob rounds
+            // out instead of preserving rigid vertical columns. Interior voxels keep
+            // falling straight; exposed edge voxels follow different legal paths.
+            if (Voxels.kind(me) == Voxels.K.LIQUID && exposedSide(x, y, z)
+                    && r.nextFloat() < liquidDeformChance(me)) {
+                int hd = getHeading(x, y, z);
+                int s = hd >= 0 && hd < 4 && r.nextFloat() < headingKeep(0.8F) ? hd : r.nextInt(4);
+                for (int i = 0; i < 4; i++) {
+                    int dx = HX[(s + i) & 3], dz = HZ[(s + i) & 3];
+                    if (can(me, x + dx, y, z + dz) && can(me, x + dx, y - 1, z + dz)
+                            && tensionAllows(me, x, y, z, x + dx, y - 1, z + dz)) {
+                        if (!swap(x, y, z, x + dx, y - 1, z + dz)) return false;
+                        setHeading(x + dx, y - 1, z + dz, (s + i) & 3);
+                        return true;
+                    }
+                }
+            }
             // Propagate refusal: callers advance their coordinates on a reported success,
             // so a silently refused swap would "fall" the empty cell and desync the mover.
             return swap(x, y, z, x, y - 1, z);
@@ -3132,6 +3150,15 @@ public final class VoxelSim {
         if (id == Voxels.LAVA_ELEMENT) return 6;
         if (Voxels.isMoltenMetal(id)) return 4;
         return 1;
+    }
+
+    /**
+     * Chance an exposed falling liquid voxel deforms diagonally instead of falling straight.
+     * Water-like liquids deform readily; viscous ones hold together. Base 0.55, lower for
+     * thicker liquids, clamped to a narrow band so deformation stays controlled.
+     */
+    private float liquidDeformChance(int id) {
+        return Math.max(0.15F, Math.min(0.65F, 0.55F - (liquidViscosity(id) - 1) * 0.05F));
     }
 
     /** Sideways budget carried by the voxel at (x,y,z), across field boundaries. */
