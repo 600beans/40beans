@@ -120,20 +120,25 @@ public final class VoxelSim {
     }
 
     // ---- Reaction-family eligibility -------------------------------------------------
-    // A material only enters a family it actually appears in. Built once from the
-    // registered element ids; unknown ids keep the conservative full path.
-    private static final int FAM_EVERYDAY = 0, FAM_MODERN = 1, FAM_CONTACT = 2, FAM_WORLD = 3, FAM_PERIODIC = 4, FAM_COUNT = 5;
+    // Exact primary-material sets: only constants compared directly against `id` (plus
+    // materials reached through a generic predicate, unioned in familyAllowTable).
+    // Neighbour targets never make a family applicable to this voxel.
+    private static final int FAM_EVERYDAY = 0, FAM_MODERN = 1, FAM_CONTACT = 2, FAM_WORLD = 3, FAM_PERIODIC = 4, FAM_EXPERIMENT = 5, FAM_EXTRA = 6, FAM_COUNT = 7;
     private static final int[][] FAMILY_IDS = {
         // everydayReactions
-        { Voxels.ALUMINUM, Voxels.CLAY, Voxels.CLAY_DUST, Voxels.CO2, Voxels.FLAME, Voxels.ICE, Voxels.IRON, Voxels.MOLTEN_ALUMINUM, Voxels.MOLTEN_TUNGSTEN, Voxels.RUST_POWDER, Voxels.SALT, Voxels.SALTWATER, Voxels.SMOKE, Voxels.STEAM, Voxels.TUNGSTEN, Voxels.WATER_ELEMENT },
+        { Voxels.CLAY_DUST, Voxels.CO2, Voxels.MOLTEN_ALUMINUM, Voxels.MOLTEN_TUNGSTEN, Voxels.SALT, Voxels.SALTWATER },
         // modernReactions
-        { Voxels.ALUMINA, Voxels.ALUMINUM, Voxels.BROKEN_ELECTRONIC, Voxels.BUBBLE_WATER, Voxels.CARBON, Voxels.CAUS, Voxels.CLST, Voxels.CO2, Voxels.DIESEL, Voxels.DIRT, Voxels.DISTILLED_WATER, Voxels.DRY_ICE, Voxels.ELECTRON, Voxels.EXOTIC, Voxels.EXOTIC_GRAY, Voxels.FLAME, Voxels.GLUCOSE, Voxels.GRAVITON, Voxels.GRAVITY_BOMB, Voxels.GUNPOWDER, Voxels.HEAVY_WATER, Voxels.HYDROGEN, Voxels.LAVA_ELEMENT, Voxels.LIGH, Voxels.LIQUID_OXYGEN, Voxels.LITHIUM, Voxels.MOLTEN_IRON, Voxels.NEUTRON, Voxels.NITROGLYCERIN, Voxels.NOBLE_GAS, Voxels.OXYGEN, Voxels.OZONE, Voxels.PASTE, Voxels.PLANT, Voxels.PLATINUM, Voxels.PLUTONIUM, Voxels.POLONIUM, Voxels.PROTON, Voxels.REDSTONE, Voxels.RUBIDIUM, Voxels.RUST_POWDER, Voxels.SALT, Voxels.SALTWATER, Voxels.SOAP, Voxels.SODIUM, Voxels.SPONGE, Voxels.SPRK, Voxels.STEAM, Voxels.THDR, Voxels.THERMITE, Voxels.TRITIUM, Voxels.VIRUS, Voxels.WATER_ELEMENT, Voxels.WIFI },
+        { Voxels.ALUMINUM, Voxels.BROKEN_ELECTRONIC, Voxels.BUBBLE_WATER, Voxels.CARBON, Voxels.CAUS, Voxels.CLST, Voxels.DIESEL, Voxels.DRY_ICE, Voxels.ELECTRON, Voxels.EXOTIC, Voxels.EXOTIC_GRAY, Voxels.GRAVITON, Voxels.GRAVITY_BOMB, Voxels.GUNPOWDER, Voxels.HEAVY_WATER, Voxels.LAVA_ELEMENT, Voxels.LIQUID_OXYGEN, Voxels.LITHIUM, Voxels.NITROGLYCERIN, Voxels.OXYGEN, Voxels.PLANT, Voxels.PLATINUM, Voxels.PLUTONIUM, Voxels.POLONIUM, Voxels.PROTON, Voxels.RUBIDIUM, Voxels.SALT, Voxels.SOAP, Voxels.SODIUM, Voxels.SPONGE, Voxels.STEAM, Voxels.THERMITE, Voxels.VIRUS, Voxels.WATER_ELEMENT },
         // contactReactions
-        { Voxels.BLUE_PHOTON, Voxels.CO2, Voxels.COPPER, Voxels.DIRT, Voxels.DISTILLED_WATER, Voxels.DRY_ICE, Voxels.GLASS, Voxels.GLOWSTONE, Voxels.GLUCOSE, Voxels.GOLD, Voxels.ICE, Voxels.IRON, Voxels.LEAF, Voxels.MUSHROOM, Voxels.MYCELIUM, Voxels.PHOTON, Voxels.PLANT, Voxels.RED_PHOTON, Voxels.REDSTONE, Voxels.RIME, Voxels.SAWDUST, Voxels.STEAM, Voxels.STEEL, Voxels.TIN, Voxels.TRUNK, Voxels.TUNGSTEN, Voxels.WATER_ELEMENT, Voxels.WOOD, Voxels.YEST },
+        { Voxels.BLUE_PHOTON, Voxels.GLUCOSE, Voxels.MUSHROOM, Voxels.MYCELIUM, Voxels.PHOTON, Voxels.RED_PHOTON, Voxels.STEAM, Voxels.WATER_ELEMENT, Voxels.YEST },
         // worldChemistry
-        { Voxels.CARBON, Voxels.CO2, Voxels.DRY_ICE, Voxels.ELECTRON, Voxels.FOG, Voxels.GLASS, Voxels.GLUCOSE, Voxels.HYDROGEN, Voxels.IRON, Voxels.OIL, Voxels.OXYGEN, Voxels.OZONE, Voxels.POISON_GAS, Voxels.ROCK, Voxels.RUST_POWDER, Voxels.SAND_ELEMENT, Voxels.SPRK, Voxels.STEAM, Voxels.STONE, Voxels.WATER_ELEMENT },
+        { Voxels.CARBON, Voxels.DRY_ICE, Voxels.GLUCOSE, Voxels.IRON, Voxels.OZONE, Voxels.SAND_ELEMENT, Voxels.WATER_ELEMENT },
         // periodicReactions
-        { Voxels.ACID, Voxels.BASE, Voxels.BORON, Voxels.BROKEN_METAL, Voxels.CALCIUM, Voxels.CHLORINE, Voxels.COPPER, Voxels.DYST, Voxels.FLAME, Voxels.GLASS, Voxels.HYDROGEN, Voxels.IODINE, Voxels.IRON, Voxels.LEAD, Voxels.MAGNESIUM, Voxels.OXYGEN, Voxels.PHOSPHORUS, Voxels.POISON_GAS, Voxels.POTASSIUM, Voxels.SALT, Voxels.SAND_ELEMENT, Voxels.SILVER, Voxels.SODIUM, Voxels.SULFUR, Voxels.VIRUS, Voxels.WATER_ELEMENT, Voxels.ZINC },
+        { Voxels.BORON, Voxels.CALCIUM, Voxels.CHLORINE, Voxels.IODINE, Voxels.LEAD, Voxels.MAGNESIUM, Voxels.PHOSPHORUS, Voxels.POTASSIUM, Voxels.SILVER, Voxels.SULFUR, Voxels.ZINC },
+        // experimentReactions
+        { Voxels.CARBON, Voxels.COAL_DUST, Voxels.DIESEL, Voxels.FALLOUT, Voxels.FISH, Voxels.ISOTOPE, Voxels.MERCURY, Voxels.NEON, Voxels.OIL, Voxels.RAD_STEAM, Voxels.SAWDUST, Voxels.SPONGE, Voxels.THORIUM, Voxels.TRUNK, Voxels.WOOD, Voxels.WORM },
+        // extraReactions
+        { Voxels.BLOOD, Voxels.COAL_DUST, Voxels.DIESEL, Voxels.FOG, Voxels.GOO_SLIME, Voxels.IRON, Voxels.ISOTOPE, Voxels.MOLTEN_TUNGSTEN, Voxels.NITRATE, Voxels.OZONE, Voxels.POISON_GAS, Voxels.RAD_STEAM, Voxels.RUST_POWDER, Voxels.SALT, Voxels.SAND_ELEMENT, Voxels.SAWDUST, Voxels.SNOW, Voxels.SOAP, Voxels.SPRK, Voxels.STEAM },
     };
     /** family -> material eligibility, indexed by material id. */
     private static final boolean[][] FAMILY_ALLOW = familyAllowTable();
@@ -143,6 +148,11 @@ public final class VoxelSim {
         for (int f = 0; f < FAM_COUNT; f++) {
             t[f] = new boolean[Voxels.count()];
             for (int id : FAMILY_IDS[f]) if (id >= 0 && id < t[f].length) t[f][id] = true;
+        }
+        // Generic predicates the family applies to `id` directly.
+        for (int id = 0; id < Voxels.count(); id++) {
+            if (Voxels.radioactive(id)) t[FAM_EXPERIMENT][id] = true;
+            if (Voxels.ignite(id) > 0 || Voxels.isTreeWood(id)) t[FAM_EXTRA][id] = true;
         }
         return t;
     }
@@ -12109,9 +12119,9 @@ public final class VoxelSim {
         if (familyApplies(FAM_MODERN, id) && modernReactions(id, x, y, z)) return true;
         if (familyApplies(FAM_WORLD, id) && worldChemistry(id, x, y, z)) return true;
         if (familyApplies(FAM_PERIODIC, id) && periodicReactions(id, x, y, z)) return true;
-        if (experimentReactions(id, x, y, z)) return true;
+        if (familyApplies(FAM_EXPERIMENT, id) && experimentReactions(id, x, y, z)) return true;
         if (advanced(id, x, y, z)) return true;
-        if (extraReactions(id, x, y, z)) return true;
+        if (familyApplies(FAM_EXTRA, id) && extraReactions(id, x, y, z)) return true;
         if (reactionLaws(id, x, y, z)) return true;
         if (sandboxelsLaws(id, x, y, z)) return true;
         if (periodicLaws(id, x, y, z)) return true;
