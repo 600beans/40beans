@@ -543,9 +543,16 @@ final class InstancedBillboards {
             patchRy[p] = Math.min(4.0F, Math.max(patchRy[p], need));
             patchRy[q] = Math.min(4.0F, Math.max(patchRy[q], need));
         }
-        // Third pass: render each patch onto its chain's lofted envelope, redistributing
-        // surviving instances between its own cross-section and the connecting bridge above.
-        for (int p = 0; p < patchCount; p++) renderChainPatch(cache, be, nbs, p, chainAbove[p]);
+        // Third pass: render each chain as one continuous 3D envelope, redistributing all
+        // surviving instances across the full chain so there are no shelves or gaps between
+        // slices. Only chain heads (patches no other patch points to) are entry points.
+        for (int p = 0; p < patchCount; p++) {
+            boolean isChainHead = true;
+            for (int q = 0; q < patchCount; q++) {
+                if (chainAbove[q] == p) { isChainHead = false; break; }
+            }
+            if (isChainHead) renderChain(cache, be, nbs, p);
+        }
     }
 
     private static int lobeKey(int gx, int gz) {
@@ -688,145 +695,200 @@ final class InstancedBillboards {
      * favour of surface and connecting-region instances.
      */
     /**
-     * Render one chain patch: surviving instances are split between the patch's own cross-section
-     * ellipsoid and, when this patch links to a slice above, the connecting bridge through the
-     * empty intermediate Y levels. Each surviving instance is used exactly once, so no extra
-     * draw calls are created and independent balls are replaced by a continuous lofted envelope.
+     * Render one chain of connected liquid patches as a single continuous 3D envelope.
+     * All surviving instances from every patch in the chain are redistributed across the
+     * interpolated envelope at every Y level from bottom to top, so adjacent slices merge
+     * into one irregular blob instead of separate stacked ellipsoids. Each surviving instance
+     * is used exactly once, so no extra draw calls are created.
      */
-    private static void renderChainPatch(VoxelRenderer.Cached cache, VoxelBlockEntity be,
-                                         VoxelBlockEntity[] nbs, int p, int qAbove) {
-        int y = patchY[p];
-        int id = patchId[p];
-        int ns = patchNs[p];
-        int start = patchStart[p];
-        float cx = patchCx[p], cz = patchCz[p], cy = y + 0.5F;
-        float rx = patchRx[p], ry = patchRy[p], rz = patchRz[p];
-        if (ns == 1) return; // a lone voxel keeps its exact position
+    private static void renderChain(VoxelRenderer.Cached cache, VoxelBlockEntity be,
+                                    VoxelBlockEntity[] nbs, int headPatch) {
+        // Collect all patches in the chain (bottom to top) into lobeQueue[0..chainLen-1].
+        int chainLen = 0;
+        for (int p = headPatch; p != -1; p = chainAbove[p]) {
+            lobeQueue[chainLen++] = p;
+        }
 
-        // Three visual classes, from actual cross-field occupancy. A cell with horizontal
-        // side exposure is external silhouette and is never dropped. Embedded cells are
-        // donors: internal-facing (vertical exposure) or deep interior.
-        int donors = 0;
-        for (int k = 0; k < ns; k++) {
-            int key = patchCells[start + k];
-            int gx = (key & 0xFF) - 16;
-            int gz = (key >> 8) - 16;
-            if (externalAt(be, nbs, y, gx, gz, id)) {
-                lobeClass[k] = 0;
+        // ---- Phase 1: classify every cell in every patch as surface (keep) or donor (drop). ----
+        int totalCells = 0;
+        for (int ci = 0; ci < chainLen; ci++) {
+            totalCells += patchNs[lobeQueue[ci]];
+        }
+        int surviving = 0;
+        for (int ci = 0; ci < chainLen; ci++) {
+            int p = lobeQueue[ci];
+            int start = patchStart[p];
+            int ns = patchNs[p];
+            int y = patchY[p];
+            int id = patchId[p];
+            for (int k = 0; k < ns; k++) {
+                int idx = start + k;
+                int key = patchCells[idx];
+                int gx = (key & 0xFF) - 16;
+                int gz = (key >> 8) - 16;
+                if (externalAt(be, nbs, y, gx, gz, id)) {
+                    lobeClass[idx] = 0; // surface - never dropped
+                } else {
+                    int up = idAt(be, nbs, gx, y + 1, gz);
+                    int dn = idAt(be, nbs, gx, y - 1, gz);
+                    lobeClass[idx] = (byte) (up == id && dn == id ? 2 : 1); // donor
+                }
+            }
+        }
+
+        // Collect surviving (non-dropped, this-field-owned) cell indices into
+        // lobeQueue[chainLen .. chainLen+surviving-1].
+        for (int ci = 0; ci < chainLen; ci++) {
+            int p = lobeQueue[ci];
+            int start = patchStart[p];
+            int ns = patchNs[p];
+            int y = patchY[p];
+            for (int k = 0; k < ns; k++) {
+                int idx = start + k;
+                if (lobeClass[idx] == 3) continue; // already marked dropped
+                int key = patchCells[idx];
+                int gx = (key & 0xFF) - 16;
+                int gz = (key >> 8) - 16;
+                if (planeOwner(gx, gz) != -1) continue; // neighbour field renders its own share
+                lobeQueue[chainLen + surviving++] = idx;
+            }
+        }
+        if (surviving == 0) return;
+
+        // ---- Phase 2: compute the interpolated envelope at every Y level from minY to maxY. ----
+        int minY = patchY[lobeQueue[0]];
+        int maxY = patchY[lobeQueue[chainLen - 1]];
+        int numLevels = maxY - minY + 1;
+
+        // Per-level envelope data stored in scratch (numLevels <= 16).
+        float[] levelCx = new float[numLevels];
+        float[] levelCz = new float[numLevels];
+        float[] levelRx = new float[numLevels];
+        float[] levelRz = new float[numLevels];
+        float[] levelRy = new float[numLevels];
+        float[] levelArea = new float[numLevels];
+        int[] levelCount = new int[numLevels];
+
+        float totalArea = 0.0F;
+        for (int y = minY; y <= maxY; y++) {
+            int li = y - minY;
+
+            // Find the patches bracketing this level.
+            int pBelow = -1, pAbove = -1;
+            for (int ci = 0; ci < chainLen; ci++) {
+                int p = lobeQueue[ci];
+                int py = patchY[p];
+                if (py <= y && (pBelow == -1 || patchY[pBelow] < py)) pBelow = p;
+                if (py >= y && (pAbove == -1 || patchY[pAbove] > py)) pAbove = p;
+            }
+
+            float cx, cz, rx, rz, ry;
+            if (pBelow == pAbove) {
+                cx = patchCx[pBelow];
+                cz = patchCz[pBelow];
+                rx = patchRx[pBelow];
+                rz = patchRz[pBelow];
+                ry = patchRy[pBelow];
             } else {
-                int up = idAt(be, nbs, gx, y + 1, gz);
-                int dn = idAt(be, nbs, gx, y - 1, gz);
-                lobeClass[k] = (byte) (up == id && dn == id ? 2 : 1); // deep interior : internal-facing
-                donors++;
+                int yBelow = patchY[pBelow];
+                int yAbove = patchY[pAbove];
+                float t = (float) (y - yBelow) / (float) (yAbove - yBelow);
+                cx = patchCx[pBelow] + (patchCx[pAbove] - patchCx[pBelow]) * t;
+                cz = patchCz[pBelow] + (patchCz[pAbove] - patchCz[pBelow]) * t;
+                rx = patchRx[pBelow] + (patchRx[pAbove] - patchRx[pBelow]) * t;
+                rz = patchRz[pBelow] + (patchRz[pAbove] - patchRz[pBelow]) * t;
+                ry = patchRy[pBelow] + (patchRy[pAbove] - patchRy[pBelow]) * t;
             }
-        }
-        // Target sample count from the ellipsoid volume at 85% density: solid-looking, but
-        // strictly fewer instances whenever donors are available.
-        int target = Math.round(4.18879F * rx * ry * rz * 0.85F);
-        target = Math.max(Math.min(ns, 8), Math.min(ns, target));
-        int drop = Math.min(ns - target, donors);
-        int droppedCount = 0;
-        // Deep interior first, then internal-facing; highest world rank first for determinism.
-        for (int want = 2; want >= 1 && drop > 0; want--) {
-            for (int k = ns - 1; k >= 0 && drop > 0; k--) {
-                if (lobeClass[k] != want) continue;
-                lobeClass[k] = (byte) 3; // dropped
-                droppedCount++;
-                drop--;
-            }
-        }
-        // Collect surviving (non-dropped, this-field-owned) instance slots into scratch.
-        int tCount = 0;
-        for (int k = 0; k < ns; k++) {
-            if (lobeClass[k] == 3) continue;
-            int key = patchCells[start + k];
-            int gx = (key & 0xFF) - 16, gz = (key >> 8) - 16;
-            if (planeOwner(gx, gz) != -1) continue; // neighbour field renders its own share
-            lobeQueue[tCount++] = k; // reuse flood-fill scratch as surviving-slot list
-        }
-        if (tCount <= 0) return;
 
-        // Mark every dropped donor slot so it is never uploaded at its original position.
-        for (int k = 0; k < ns; k++) {
-            if (lobeClass[k] != 3) continue;
-            int key = patchCells[start + k];
-            int gx = (key & 0xFF) - 16, gz = (key >> 8) - 16;
-            int slot = planeOwner(gx, gz) == -1
-                    ? lobeSlotOfCell[(gx & 15) + 16 * (y + 16 * (gz & 15))] : -1;
-            if (slot >= 0) lobeDropSlot[slot] = 1; // compact: never uploaded
+            levelCx[li] = cx;
+            levelCz[li] = cz;
+            levelRx[li] = rx;
+            levelRz[li] = rz;
+            levelRy[li] = ry;
+            levelArea[li] = (float) Math.PI * Math.max(0.1F, rx) * Math.max(0.1F, rz);
+            totalArea += levelArea[li];
         }
 
-        // Decide how many surviving instances go to the upward bridge vs the own cross-section.
-        int bridgeCount = 0;
-        int gap = 0;
-        if (qAbove != -1) {
-            gap = patchY[qAbove] - y;
-            if (gap >= 2) {
-                int levels = gap - 1;
-                int maxBridge = Math.min(tCount / 2, levels * 4);
-                bridgeCount = Math.max(0, Math.min(maxBridge, tCount - 2)); // keep surface visible
-            }
-        }
-        int ownCount = tCount - bridgeCount;
-
-        // ---- Own surface: golden-angle spiral on this patch's ellipsoid. ----
-        int ti = 0;
-        for (int si = 0; si < ownCount; si++) {
-            int k = lobeQueue[si];
-            int key = patchCells[start + k];
-            int gx = (key & 0xFF) - 16;
-            int gz = (key >> 8) - 16;
-            int slot = lobeSlotOfCell[(gx & 15) + 16 * (y + 16 * (gz & 15))];
-            if (slot < 0) continue;
-            float zz = 1.0F - 2.0F * (ti + 0.5F) / ownCount;
-            float rr = (float) Math.sqrt(Math.max(0.0F, 1.0F - zz * zz));
-            float th = ti * 2.39996323F;
-            float rad = (float) Math.cbrt((ti + 0.5F) / ownCount);
-            float tx = cx + rx * rad * rr * (float) Math.cos(th);
-            float ty = cy + ry * rad * zz;
-            float tz = cz + rz * rad * rr * (float) Math.sin(th);
-            writeInstance(slot, tx, ty, tz);
-            lobeMoveActive[slot] = 1;
-            lobeMoveY[slot] = patchAvgFrac[p];
-            ti++;
+        // Allocate instances to levels proportional to cross-sectional area.
+        int remaining = surviving;
+        for (int li = 0; li < numLevels; li++) {
+            if (remaining <= 0) { levelCount[li] = 0; continue; }
+            int count = Math.round(surviving * levelArea[li] / totalArea);
+            if (levelArea[li] > 0.0F) count = Math.max(1, count);
+            int minRemaining = numLevels - li - 1;
+            count = Math.min(count, remaining - minRemaining);
+            count = Math.max(0, count);
+            levelCount[li] = count;
+            remaining -= count;
         }
 
-        // ---- Upward bridge: instances placed at intermediate Y levels on interpolated
-        // ellipses between this slice and the slice above, closing the gap. ----
-        int bi = 0;
-        if (bridgeCount > 0 && qAbove != -1 && gap >= 2) {
-            float qcx = patchCx[qAbove], qcz = patchCz[qAbove];
-            float qrx = patchRx[qAbove], qrz = patchRz[qAbove], qry = patchRy[qAbove];
-            int levels = gap - 1;
-            int perLevel = bridgeCount / levels;
-            int extra = bridgeCount % levels;
-            for (int li = 1; li <= levels && bi < bridgeCount; li++) {
-                int levelCount = perLevel + (li <= extra ? 1 : 0);
-                float t = li / (float) gap;
-                float lx = cx + (qcx - cx) * t;
-                float lz = cz + (qcz - cz) * t;
-                float lrx = rx + (qrx - rx) * t;
-                float lrz = rz + (qrz - rz) * t;
-                float lry = ry + (qry - ry) * t;
-                float lcy = y + li; // intermediate level centre Y
-                for (int li2 = 0; li2 < levelCount && bi < bridgeCount; li2++, bi++) {
-                    int k = lobeQueue[ownCount + bi];
-                    int key = patchCells[start + k];
+        // ---- Phase 3: place instances at each level on the interpolated ellipse. ----
+        int slotIdx = 0;
+        for (int li = 0; li < numLevels && slotIdx < surviving; li++) {
+            int count = levelCount[li];
+            if (count <= 0) continue;
+
+            float y = minY + li;
+            float cy = y + 0.5F;
+            float cx = levelCx[li];
+            float cz = levelCz[li];
+            float rx = levelRx[li];
+            float rz = levelRz[li];
+            float ry = levelRy[li];
+
+            // Walk all patches in the chain to find surviving cells to place at this level.
+            int placed = 0;
+            for (int ci = 0; ci < chainLen && placed < count; ci++) {
+                int p = lobeQueue[ci];
+                int start = patchStart[p];
+                int ns = patchNs[p];
+                int py = patchY[p];
+                int pid = patchId[p];
+                for (int k = 0; k < ns && placed < count; k++) {
+                    int idx = start + k;
+                    if (lobeClass[idx] == 3) continue; // dropped
+                    int key = patchCells[idx];
                     int gx = (key & 0xFF) - 16;
                     int gz = (key >> 8) - 16;
-                    int slot = lobeSlotOfCell[(gx & 15) + 16 * (y + 16 * (gz & 15))];
+                    int slot = planeOwner(gx, gz) == -1
+                            ? lobeSlotOfCell[(gx & 15) + 16 * (py + 16 * (gz & 15))] : -1;
                     if (slot < 0) continue;
-                    float zz = 1.0F - 2.0F * (li2 + 0.5F) / levelCount;
+
+                    // Golden-angle spiral on this level's interpolated ellipse.
+                    float zz = 1.0F - 2.0F * (placed + 0.5F) / count;
                     float rr = (float) Math.sqrt(Math.max(0.0F, 1.0F - zz * zz));
-                    float th = bi * 2.39996323F;
-                    float rad = (float) Math.cbrt((li2 + 0.5F) / levelCount);
-                    float tx = lx + lrx * rad * rr * (float) Math.cos(th);
-                    float ty = lcy + lry * rad * zz;
-                    float tz = lz + lrz * rad * rr * (float) Math.sin(th);
+                    float th = placed * 2.39996323F;
+                    float rad = (float) Math.cbrt((placed + 0.5F) / count);
+                    float tx = cx + rx * rad * rr * (float) Math.cos(th);
+                    float ty = cy + ry * rad * zz;
+                    float tz = cz + rz * rad * rr * (float) Math.sin(th);
                     writeInstance(slot, tx, ty, tz);
                     lobeMoveActive[slot] = 1;
                     lobeMoveY[slot] = patchAvgFrac[p];
+                    placed++;
+                    slotIdx++;
+
+                    // Mark this cell as used so it isn't placed again at another level.
+                    lobeClass[idx] = 4;
                 }
+            }
+        }
+
+        // Mark every dropped donor slot so it is never uploaded at its original position.
+        for (int ci = 0; ci < chainLen; ci++) {
+            int p = lobeQueue[ci];
+            int start = patchStart[p];
+            int ns = patchNs[p];
+            int y = patchY[p];
+            for (int k = 0; k < ns; k++) {
+                int idx = start + k;
+                if (lobeClass[idx] != 3) continue;
+                int key = patchCells[idx];
+                int gx = (key & 0xFF) - 16;
+                int gz = (key >> 8) - 16;
+                int slot = planeOwner(gx, gz) == -1
+                        ? lobeSlotOfCell[(gx & 15) + 16 * (y + 16 * (gz & 15))] : -1;
+                if (slot >= 0) lobeDropSlot[slot] = 1;
             }
         }
     }
