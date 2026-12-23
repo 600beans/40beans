@@ -341,6 +341,7 @@ public abstract class VoxelBlockEntity extends BlockEntity implements FieldOwner
     @Override public BlockPos blockPos() { return getBlockPos(); }
     @Override public void markChanged() { setChanged(); }
     @Override public void wakeFromNeighbour() { wakeNeighbour(this); }
+    @Override public void clearDeferredTicks() { deferredTicks = 0; }
 
     /** Slot code for a neighbouring block: 1 empty space, 2 wall, 3 existing dust field. */
     @Override
@@ -703,6 +704,8 @@ public abstract class VoxelBlockEntity extends BlockEntity implements FieldOwner
     private static long diagExtraNs;
     private static int diagDeferMin = Integer.MAX_VALUE;
     private static int diagDeferMax = -1;
+    /** Largest repaid deferral debt this tick, capped at the 4x catch-up limit. */
+    private static int diagOwedMax;
     /** Coherent scheduling: fields that waited for a connected neighbour, epoch mismatches,
      *  and the oldest deferral seen this tick (movement debt age). */
     private static int cohesionDefers, epochMismatch, diagMaxDeferAge;
@@ -800,11 +803,12 @@ public abstract class VoxelBlockEntity extends BlockEntity implements FieldOwner
                 sleepingFieldCount, neighbourWakeUps, neighbourNotifications, moveDone, moveReq,
                 dynFieldsCreated, staggerWaitTicks, boundaryPauses);
         long lastTickNs = tickDurations[(tickDurationPos + 99) % 100];
-        line += String.format(java.util.Locale.ROOT, " coherence: linkedDefers=%d epochMismatch=%d maxDeferAge=%d mspt=%.2f",
-                cohesionDefers, epochMismatch, diagMaxDeferAge, lastTickNs / 1_000_000.0D);
+        line += String.format(java.util.Locale.ROOT, " coherence: linkedDefers=%d epochMismatch=%d maxDeferAge=%d owed=%d mspt=%.2f",
+                cohesionDefers, epochMismatch, diagMaxDeferAge, diagOwedMax, lastTickNs / 1_000_000.0D);
         cohesionDefers = 0;
         epochMismatch = 0;
         diagMaxDeferAge = 0;
+        diagOwedMax = 0;
         moveReq = 0;
         moveDone = 0;
         neighbourWakeUps = 0;
@@ -953,6 +957,10 @@ public abstract class VoxelBlockEntity extends BlockEntity implements FieldOwner
                 if (orderIndex > diagDeferMax) diagDeferMax = orderIndex;
             } else {
                 ranAtTick = tickId;
+                // Repay the gravity distance lost while deferred: up to four catch-up
+                // sub-passes on this step. Logged owed steps are capped at the same 4.
+                if (deferredTicks > diagOwedMax) diagOwedMax = Math.min(4, deferredTicks);
+                sim.fallScale = Math.min(4, deferredTicks + 1);
                 deferredTicks = 0;
                 diagRan++;
                 if (forcedStep) diagForced++;
@@ -1023,6 +1031,7 @@ public abstract class VoxelBlockEntity extends BlockEntity implements FieldOwner
                     level.sendBlockUpdated(pos, state, state, 3);
                 }
             }
+            sim.fallScale = 1;
             // ---- Diagnostic (step 3): a full water field that never sleeps ----
             if (!deferStep) {
                 int occupiedCells = sim.nonAir;

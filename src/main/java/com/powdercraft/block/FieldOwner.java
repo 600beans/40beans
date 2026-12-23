@@ -62,6 +62,8 @@ interface FieldOwner {
     void markChanged();
     /** A neighbouring field changed this field: production wakes it. */
     void wakeFromNeighbour();
+    /** Clears retained deferral debt once a linked catch-up step has repaid it. */
+    void clearDeferredTicks();
 
     boolean sealed();
     /** True when a placement/swap into this cell is forbidden (gravity anti-wells). */

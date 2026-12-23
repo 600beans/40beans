@@ -533,7 +533,7 @@ public final class VoxelSim {
         int asz = an * an * an;
         this.airScratch = new float[][]{ new float[asz], new float[asz], new float[asz], new float[asz], new float[asz] };
         this.gravCluster = new int[ssize];
-        this.passMoved = new byte[ssize];
+        this.passMoved = new short[ssize];
         this.gravHeldUntil = new int[ssize];
         this.gravSources = new int[ssize];
         // Stagger pressure work across neighbouring blocks so a crowded scene does not spike every
@@ -1172,7 +1172,7 @@ public final class VoxelSim {
         writesThisStep = 0;
         resetCounters();
         Arrays.fill(state, (byte) 0);
-        Arrays.fill(passMoved, (byte) 0);
+        Arrays.fill(passMoved, (short) 0);
         // Occupancy comes from the exact per-cell bitmap: 64 word popcounts instead of 4096 reads.
         // The layer walk itself keeps its original hashed order, which the physics is tuned around.
         int occupied = 0;
@@ -1239,7 +1239,7 @@ public final class VoxelSim {
         writesThisStep = 0;
         resetCounters();
         Arrays.fill(state, (byte) 0);
-        Arrays.fill(passMoved, (byte) 0);
+        Arrays.fill(passMoved, (short) 0);
         int occupied = 0;
         for (long w : self.occupancy()) occupied += Long.bitCount(w);
         if (occupied == 0) return;
@@ -1739,7 +1739,7 @@ public final class VoxelSim {
                 if (term == 0 && gravHeld(at)) { setFallVel(x, y, z, 0.0F); setFallFrac(x, y, z, 0.0F); }
                 // Blob cohesion: a compact body falls as one instead of shedding stragglers.
                 if (term > 0) equalizeFallVel(at, x, y, z, id);
-                int steps = term > 0 ? acceleratedSteps(at, term, false) : 0;
+                int steps = term > 0 ? acceleratedSteps(at, term, false) * fallScale : 0;
                 moveRequested += steps;
                 // Group cohesion: every member of a connected body gets the same synchronized
                 // displacement, then the column rule for cross-field neighbours.
@@ -1782,7 +1782,7 @@ public final class VoxelSim {
                         setFallFrac(cx, cy, cz, 0.0F);
                     }
                 }
-                if (cy != y) passMoved[at] = (byte) Math.min(127, y - cy);
+                if (cy != y) passMoved[at] = (short) Math.min(Short.MAX_VALUE, y - cy);
                 fallCellsPowder += y - cy;
                 moveAccepted += y - cy;
                 recordMotion(cx, cy, cz, cx - x, cy - y, cz - z);
@@ -1840,7 +1840,7 @@ public final class VoxelSim {
                 }
                 // Blob cohesion for liquids too: a falling pool stays one body.
                 if (lterm > 0) equalizeFallVel(at, x, y, z, id);
-                int lsteps = lterm > 0 ? acceleratedSteps(at, lterm, true) : 0;
+                int lsteps = lterm > 0 ? acceleratedSteps(at, lterm, true) * fallScale : 0;
                 moveRequested += lsteps;
                 liquidRequested += lsteps;
                 if (lsteps > 0) {
@@ -1899,7 +1899,7 @@ public final class VoxelSim {
                         setFallFrac(cx, cy, cz, 0.0F);
                     }
                 }
-                if (cy != y) passMoved[at] = (byte) Math.min(127, y - cy);
+                if (cy != y) passMoved[at] = (short) Math.min(Short.MAX_VALUE, y - cy);
                 fallCellsLiquid += y - cy;
                 moveAccepted += y - cy;
                 recordMotion(cx, cy, cz, cx - x, cy - y, cz - z);
@@ -1979,7 +1979,12 @@ public final class VoxelSim {
     /** Margolus block-gravity partition parity: flipped every pass so the blocks shift by one. */
     private int margolusParity;
     /** Cells a voxel left behind this pass (fall distance), so a column falls as one body. */
-    private byte[] passMoved;
+    private short[] passMoved;
+    /**
+     * Catch-up multiplier for gravity only, set from a field's retained deferral debt
+     * (1 = normal, up to 4). Reactions, heat and gas flow ignore it.
+     */
+    public int fallScale = 1;
 
     private void catchUpFall(int id, Voxels.K kind, int x, int y, int z, int at) {
         if (kind != Voxels.K.POWDER && kind != Voxels.K.LIQUID) return;
@@ -2002,7 +2007,7 @@ public final class VoxelSim {
         if (gravHeld(at)) return;
         int term = Voxels.fallSteps(id);
         if (term <= 0) return;
-        int steps = acceleratedSteps(at, term, kind == Voxels.K.LIQUID);
+        int steps = acceleratedSteps(at, term, kind == Voxels.K.LIQUID) * fallScale;
         if (steps > 0) steps = Math.min(groupCap(at, steps), columnBudget(x, y, z, id));
         if (steps <= 0) return;
         int a = anchor(x, y, z);
@@ -2034,7 +2039,7 @@ public final class VoxelSim {
         }
         if (blocked && landedOnStatic(x, cy, z)) setFallVel(x, cy, z, 0.0F);
         if (blocked) setFallFrac(x, cy, z, 0.0F);
-        if (cy != y) passMoved[at] = (byte) Math.min(127, y - cy);
+        if (cy != y) passMoved[at] = (short) Math.min(Short.MAX_VALUE, y - cy);
         recordMotion(x, cy, z, 0, cy - y, 0);
     }
 
@@ -2517,7 +2522,7 @@ public final class VoxelSim {
         // pancake (more passes at higher TPS = more slide attempts per second).
         if (local(x, y - 1, z)) {
             int below = idxI(x, y - 1, z);
-            if (self.c()[below] == me && (passMoved[below] & 0xFF) > 0) return false;
+            if (self.c()[below] == me && passMoved[below] > 0) return false;
         }
         // Interior voxels of a connected body never slide sideways either: a diagonal step
         // inside the mass is what peels a blob into horizontal sheets. Exposed boundary
@@ -5978,12 +5983,12 @@ public final class VoxelSim {
             // Never trust a neighbouring field's movement from another epoch: a deferred or
             // not-yet-stepped lower section must not let the upper section advance alone.
             if (be.sim().passEpoch != passEpoch) { stalePassMoved++; return 0; }
-            return be.sim().passMoved[li] & 0xFF;
+            return be.sim().passMoved[li];
         }
         if (!local(x, y - 1, z)) return Integer.MAX_VALUE;
         int below = idxI(x, y - 1, z);
         if (self.c()[below] != id) return Integer.MAX_VALUE;
-        return passMoved[below] & 0xFF;
+        return passMoved[below];
     }
 
     /**
@@ -6092,14 +6097,20 @@ public final class VoxelSim {
         VoxelSim bs = be.sim();
         if (bs.lastStepEpoch == passEpoch) return; // already stepped this pass
         GROUP_DEPTH.set(depth + 1);
+        int savedFallScale = bs.fallScale;
         try {
             be.wakeFromNeighbour();
+            // This linked step runs under the caller's catch-up multiplier, so the linked
+            // field's own deferral debt is being repaid now: clear it instead of paying twice.
+            be.clearDeferredTicks();
+            bs.fallScale = fallScale;
             bs.setMoveEpoch(passEpoch);
             bs.setMoveStamp(moveStamp);
             groupSteps++;
             if (steppingFull) bs.step(r);
             else bs.stepMotion(r);
         } finally {
+            bs.fallScale = savedFallScale;
             GROUP_DEPTH.set(depth);
         }
     }
@@ -6299,6 +6310,7 @@ public final class VoxelSim {
                     if (y == 0 && get(x, -1, z) == id) continue; // lower field decides
                     int cap = Math.max(1, (int) (Voxels.fallSteps(id) * Voxels.speedScale()
                             * Voxels.verticalFall()) + 1);
+                    cap = (int) Math.min(Integer.MAX_VALUE, (long) cap * fallScale);
                     int root = groupFind(i);
                     int run = groupRunBelow(id, x, y, z, cap, root);
                     if (run < groupLimit[root]) groupLimit[root] = run;

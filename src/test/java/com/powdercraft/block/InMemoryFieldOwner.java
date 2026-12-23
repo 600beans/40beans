@@ -209,6 +209,9 @@ final class InMemoryFieldOwner implements FieldOwner {
     @Override public void touch() { shapeVersion++; colorVersion++; }
     @Override public void markChanged() { /* no level to notify */ }
     @Override public void wakeFromNeighbour() { /* in-memory fields are always awake */ }
+    /** Retained deferral debt; tests set it directly and stepLinked must clear it. */
+    int deferredTicks;
+    @Override public void clearDeferredTicks() { deferredTicks = 0; }
 
     @Override public boolean sealed() { return false; }
 
