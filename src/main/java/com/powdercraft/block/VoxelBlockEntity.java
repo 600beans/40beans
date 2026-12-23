@@ -1,6 +1,7 @@
 package com.powdercraft.block;
 
 import com.powdercraft.PowderConfig;
+import com.powdercraft.registry.ModBlocks;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
@@ -14,7 +15,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
 /** A block holding a 16x16x16 grid of voxels, each with an element id and a temperature. */
-public abstract class VoxelBlockEntity extends BlockEntity {
+public abstract class VoxelBlockEntity extends BlockEntity implements FieldOwner {
     /** Read config once per reload instead of thousands of times inside the lifetime loop. */
     private record Tuning(int particleDelay, int simPasses, int motionPasses, int streamSpeed, int chemistryPasses,
                           boolean lifetime, int contactBoostTicks, float contactChance, int syncEvery,
@@ -298,6 +299,98 @@ public abstract class VoxelBlockEntity extends BlockEntity {
     public int simSize() { return sim.ssize; }
     public int idx(int x, int y, int z) { return sim.idxI(x, y, z); }
 
+    /* ------------------------------------------------------------ FieldOwner: pure delegation
+     * to this block entity's own arrays and services. No behaviour lives here beyond the
+     * neighbour/creation resolution that used to sit inline in VoxelSim.look/ensure. */
+
+    @Override public short[] c() { return c; }
+    @Override public long[] occupancy() { return occupancy; }
+    @Override public long[] gasOcc() { return gasOcc; }
+    @Override public float[] t() { return t; }
+    @Override public byte[] moved() { return moved; }
+    @Override public byte[] life() { return life; }
+    @Override public byte[] exposure() { return exposure; }
+    @Override public byte[] drops() { return drops; }
+    @Override public float[] press() { return press; }
+    @Override public byte[] src() { return src; }
+    @Override public byte[] rainbow() { return rainbow; }
+    @Override public int[] tint() { return tint; }
+    @Override public short[] anchor() { return anchor; }
+    @Override public float[] vx() { return vx; }
+    @Override public float[] vy() { return vy; }
+    @Override public float[] vz() { return vz; }
+    @Override public float[] fallVel() { return fallVel; }
+    @Override public float[] fallFrac() { return fallFrac; }
+    @Override public byte[] heading() { return heading; }
+    @Override public byte[] cameFrom() { return cameFrom; }
+    @Override public byte[] dispFlag() { return dispFlag; }
+    @Override public byte[] portalCd() { return portalCd; }
+    @Override public byte[] wet() { return wet; }
+    @Override public byte[] charge() { return charge; }
+    @Override public float[][] air() { return air; }
+    @Override public long[] faceLoose() { return faceLoose; }
+    @Override public int gravCount() { return gravCount; }
+    @Override public int gravitonCount() { return gravitonCount; }
+    @Override public int colorVersion() { return colorVersion; }
+    @Override public int srcVersion() { return srcVersion; }
+    @Override public void bumpColorVersion() { colorVersion++; }
+    @Override public void bumpSrcVersion() { srcVersion++; }
+    @Override public int occupiedCount() { return remainingVoxels(); }
+    @Override public VoxelSim sim() { return sim; }
+    @Override public Level level() { return getLevel(); }
+    @Override public BlockPos blockPos() { return getBlockPos(); }
+    @Override public void markChanged() { setChanged(); }
+    @Override public void wakeFromNeighbour() { wakeNeighbour(this); }
+
+    /** Slot code for a neighbouring block: 1 empty space, 2 wall, 3 existing dust field. */
+    @Override
+    public int neighbourState(int cx, int cy, int cz) {
+        Level lv = getLevel();
+        BlockPos p = getBlockPos().offset(cx, cy, cz);
+        if (lv == null || lv.isOutsideBuildHeight(p) || !lv.hasChunkAt(p)) return 2;
+        if (lv.getBlockEntity(p) instanceof DustBlockEntity) return 3;
+        BlockState bs = lv.getBlockState(p);
+        return (bs.isAir() || bs.is(ModBlocks.DUST.get())) ? 1 : 2;
+    }
+
+    @Override
+    public FieldOwner neighbourField(int cx, int cy, int cz) {
+        Level lv = getLevel();
+        if (lv == null) return null;
+        BlockPos p = getBlockPos().offset(cx, cy, cz);
+        return lv.getBlockEntity(p) instanceof DustBlockEntity d ? d : null;
+    }
+
+    /** Per-tick new-field creation budget (proliferation guard, see {@link #totalFieldCount}). */
+    private static long createTick = -1L;
+    private static int createCount;
+
+    /** Creates a dust field in an empty neighbouring block, subject to the proliferation caps. */
+    @Override
+    public FieldOwner ensureNeighbourField(int cx, int cy, int cz) {
+        if (totalFieldCount >= PowderConfig.MAX_DUST_FIELDS.get()) return null;
+        Level lv = getLevel();
+        if (lv == null) return null;
+        long gt = lv.getGameTime();
+        if (gt != createTick) {
+            createTick = gt;
+            createCount = 0;
+        }
+        if (createCount >= 64) return null;
+        createCount++;
+        BlockPos p = getBlockPos().offset(cx, cy, cz);
+        lv.setBlock(p, ModBlocks.DUST.get().defaultBlockState(), 3);
+        if (lv.getBlockEntity(p) instanceof DustBlockEntity d) {
+            // A particle crossing into this cell carries the original spray's range with it.
+            d.inheritOrigin(this);
+            // ...and the source field's runtime eligibility: no load stagger for fields that
+            // are created by movement rather than loaded from disk.
+            d.inheritRuntimeEligibility(this);
+            return d;
+        }
+        return null;
+    }
+
     protected int age;
     protected int idle;
     protected boolean active = true;
@@ -489,8 +582,17 @@ public abstract class VoxelBlockEntity extends BlockEntity {
         }
     }
 
+    /** Client-side: has this instance ever applied a full (non-delta) snapshot? */
+    public boolean receivedFullSnapshot() {
+        return clientReceivedFull;
+    }
+
     /** Runtime simulation-eligibility counters (overlay diagnostics). */
     public static int dynFieldsCreated, staggerWaitTicks, boundaryPauses;
+    /** Fields that reached sleep with unsynced changes (flushed immediately by the fix). */
+    public static int sleptDirty;
+    /** Fields that fell asleep while deferred (must stay 0 after the deferred-idle fix). */
+    public static int sleptAfterDefer;
 
     /**
      * A field created by voxel movement (not loaded from disk) inherits the source field's
@@ -778,6 +880,10 @@ public abstract class VoxelBlockEntity extends BlockEntity {
             return;
         }
         Tuning tune = tuning();
+        // Set when this field falls asleep in this tick: the sync gate below then flushes any
+        // pending changes immediately instead of waiting for the (possibly overload-skipped)
+        // shared clock, so a sleeping field can never keep its last changes from the client.
+        boolean sleptThisTick = false;
         // One block tick per configured delay. The old halving ("faster overall sim speed") made
         // odd delays run at a different TPS than the slider showed.
         int stepEvery = Math.max(1, particleDelay());
@@ -934,16 +1040,27 @@ public abstract class VoxelBlockEntity extends BlockEntity {
                 shapeVersion++;
             }
             if (colorVersion != colorBefore) dirty = true;
-            // Mixed-field sleep gate: count steps that produced nothing at all.
-            if (stepWrites == 0 && !stepChanged) quietSteps++;
-            else quietSteps = 0;
-            // Only real changes count: including busy here made a busy field never settle,
-            // because busy itself kept the settled gate from engaging.
-            lastStepChanged = anyChanged;
-            if (anyBusy) idle = 0;
-            // A deferred field did no work, so it counts toward idling: a quiet field can still
-            // fall asleep while it waits, shrinking the queue that keeps others deferred.
-            else if (++idle > 20) { active = false; sleptSettled = settled; sleepingFieldCount++; }
+            // A deferred field executed no passes: it must not count as a quiet step, must not
+            // advance the idle/sleep counter, and must not overwrite the last genuine step's
+            // activity. Otherwise a moving blob's field can fall asleep while waiting for budget
+            // and stop advancing entirely (the queue would also lose it).
+            if (!deferStep) {
+                // Mixed-field sleep gate: count steps that produced nothing at all.
+                if (stepWrites == 0 && !stepChanged) quietSteps++;
+                else quietSteps = 0;
+                // Only real changes count: including busy here made a busy field never settle,
+                // because busy itself kept the settled gate from engaging.
+                lastStepChanged = anyChanged;
+                if (anyBusy) idle = 0;
+                else if (++idle > 20) {
+                    active = false;
+                    sleptSettled = settled;
+                    sleepingFieldCount++;
+                    sleptThisTick = true;
+                    if (deferredTicks > 0) sleptAfterDefer++;
+                    if (dirty) sleptDirty++;
+                }
+            }
             afterStep(level, pos, state);
         }
         // Ages once every 20 ticks (one unit of life = 1 second). Slower than before, so every
@@ -954,8 +1071,8 @@ public abstract class VoxelBlockEntity extends BlockEntity {
         // Sync on the shared game clock, not each block's own age: a voxel crossing a block border
         // used to be flushed from one block several ticks before the other, so it looked like it
         // teleported. With a common clock both sides update in the same tick.
-        if (dirty && level.getGameTime() % syncEvery() == 0
-                && !(overloaded && (level.getGameTime() & 1L) == 1L)) {
+        if (dirty && (sleptThisTick || (level.getGameTime() % syncEvery() == 0
+                && !(overloaded && (level.getGameTime() & 1L) == 1L)))) {
             com.powdercraft.PerfProbe.begin();
             dirty = false;
             if (lightDirty) refreshLight(level, pos);
