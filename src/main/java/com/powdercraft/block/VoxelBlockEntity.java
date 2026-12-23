@@ -220,6 +220,12 @@ public abstract class VoxelBlockEntity extends BlockEntity implements FieldOwner
     public final float[] rateZ;
     /** True while any render offset is still gliding (renderer decays and clears it). */
     public boolean offActive;
+    /**
+     * Client render hint: the last received sync carried movement. Set only when a sync packet
+     * with displacement data arrives, cleared by a quiet sync. Never saved or sent to the server;
+     * the renderer uses it to decide whether a liquid field is airborne.
+     */
+    public boolean renderMoving;
     /** Last render-frame wall time for this field, for offset decay. */
     public long renderClockNano;
     /** Game time of the last snapshot applied, used to interpolate over the sync interval. */
@@ -1433,6 +1439,16 @@ public abstract class VoxelBlockEntity extends BlockEntity implements FieldOwner
             // keeps stale streaks from lingering after a voxel slows down.
             int[] vAt = tag.getIntArray("vAt");
             byte[] vVec = tag.getByteArray("vVec");
+            // Movement hint for the renderer: only a displaced liquid counts, so a settled pool
+            // beside moving sand keeps its settled look. A quiet snapshot clears the hint.
+            renderMoving = false;
+            for (int k = 0; k < vAt.length; k++) {
+                int vi = vAt[k];
+                if (vi >= 0 && vi < sim.ssize && Voxels.kind(c[vi]) == Voxels.K.LIQUID) {
+                    renderMoving = true;
+                    break;
+                }
+            }
             java.util.Arrays.fill(vx, 0.0F);
             java.util.Arrays.fill(vy, 0.0F);
             java.util.Arrays.fill(vz, 0.0F);

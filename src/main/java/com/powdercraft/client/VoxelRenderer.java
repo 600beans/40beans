@@ -103,8 +103,20 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         int instColorStamp = -1;
         int instColorGen;
         int[] dynSlots;
-        /** Slot indices in upload order (shell first, then interior, then leak pixels). */
+        /** Slot indices in upload order; also encodes small pixels and reconstructed proxies. */
         int[] instOrder;
+        /** Number of valid entries in {@link #instOrder}. */
+        int instCount;
+        /** True when this field contains at least one liquid slot (computed at rebuild). */
+        final boolean hasLiquid;
+        /** Last reconstruction mode (moving liquid or not) baked into the instance buffers. */
+        boolean instMoving;
+        /** Neighbour occupancy signature the current instance buffers were built against. */
+        long instNbSig;
+        /** Reconstructed proxy cells and the visible donor slot each one reuses. */
+        int[] proxyCell;
+        int[] proxyDonor;
+        int proxyCount;
         final int[] tints;
         final int[] small;
         final short[] smallIds;
@@ -153,6 +165,11 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             this.meshTime = meshTime;
             this.visible = visible;
             this.ids = ids;
+            boolean liq = false;
+            for (short id : ids) {
+                if (id > 0 && Voxels.kind(id) == Voxels.K.LIQUID) { liq = true; break; }
+            }
+            this.hasLiquid = liq;
             this.rgba = rgba;
             this.rainbow = rainbow;
             this.dynamic = dynamic;
