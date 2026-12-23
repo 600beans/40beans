@@ -334,6 +334,7 @@ final class InstancedBillboards {
         if (cache.instOrder == null || cache.instOrder.length != total) cache.instOrder = new int[total];
         if (shellFlags == null || shellFlags.length < count) shellFlags = new byte[count];
         if (neighbours == null) neighbours = neighbourFields(be);
+        scratch.clear(); // reuse: the previous upload left limit at its old write position
         for (int j = 0; j < count; j++) {
             shellFlags[j] = (byte) (exposed(be, cache.visible[j], neighbours) ? 1 : 0);
         }
