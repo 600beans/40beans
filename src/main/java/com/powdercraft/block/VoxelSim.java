@@ -2641,10 +2641,18 @@ public final class VoxelSim {
         int s = hd >= 0 && hd < 4 && r.nextFloat() < headingKeep(0.8F) ? hd : r.nextInt(4);
         for (int i = 0; i < 4; i++) {
             int dx = HX[(s + i) & 3], dz = HZ[(s + i) & 3];
-            // Both the corner cell and the diagonal target must be passable, otherwise a grain
-            // would clip through the edge of a wall. Gases count as passable, so sand and water
-            // can spill over a ledge into open air instead of only sliding down on their own kind.
-            if (can(me, x + dx, y, z + dz) && can(me, x + dx, y - 1, z + dz)
+            // The diagonal-down target must be passable (empty or lighter material).
+            // The horizontal neighbor at same Y only needs to not be a solid wall: liquid
+            // can flow past same-liquid neighbors while descending, so interior voxels of a
+            // falling column aren't frozen in place by same-liquid below and horizontally.
+            int hCell = get(x + dx, y, z + dz);
+            boolean hOk = hCell >= 0 && Voxels.kind(hCell) != Voxels.K.STATIC;
+            if (!hOk && Voxels.kind(me) == Voxels.K.LIQUID) {
+                // can() returned false for same-density liquid (sinkWeight equality), which is
+                // fine for diagonal-down movement: liquid flows around same-liquid neighbors.
+                hOk = true;
+            }
+            if (hOk && can(me, x + dx, y - 1, z + dz)
                     && tensionAllows(me, x, y, z, x + dx, y - 1, z + dz)) {
                 if (!swap(x, y, z, x + dx, y - 1, z + dz)) return false;
                 setHeading(x + dx, y - 1, z + dz, (s + i) & 3);
