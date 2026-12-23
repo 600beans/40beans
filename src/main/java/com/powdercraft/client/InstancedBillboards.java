@@ -94,6 +94,7 @@ final class InstancedBillboards {
             GL20.glBindAttribLocation(program, 5, "aOffset");
             GL20.glBindAttribLocation(program, 6, "aFrac");
             GL20.glBindAttribLocation(program, 7, "aFlags");
+            GL20.glBindAttribLocation(program, 8, "aStretch");
             GL20.glLinkProgram(program);
             GL20.glDeleteShader(vs);
             GL20.glDeleteShader(fs);
@@ -124,6 +125,7 @@ final class InstancedBillboards {
             GL20.glEnableVertexAttribArray(5);
             GL20.glEnableVertexAttribArray(6);
             GL20.glEnableVertexAttribArray(7);
+            GL20.glEnableVertexAttribArray(8);
             GL33.glVertexAttribDivisor(1, 1);
             GL33.glVertexAttribDivisor(2, 1);
             GL33.glVertexAttribDivisor(3, 1);
@@ -131,6 +133,7 @@ final class InstancedBillboards {
             GL33.glVertexAttribDivisor(5, 1);
             GL33.glVertexAttribDivisor(6, 1);
             GL33.glVertexAttribDivisor(7, 1);
+            GL33.glVertexAttribDivisor(8, 1);
             GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, prevBuf);
             GlStateManager._glBindVertexArray(prevVao);
             if (GL11.glGetError() != 0) { failed = true; return false; }
@@ -255,8 +258,8 @@ final class InstancedBillboards {
         if (cache.instColorVbo < 0) { cache.instColorVbo = GL15.glGenBuffers(); cache.instColorStamp = -1; }
         GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, cache.instVbo);
         int tex = com.powdercraft.PowderConfig.INSTANCED_TEXTURE.get();
-        // Reconstruction is render-only and only while the field is actually moving with liquid
-        // present. Settled fields take the original list, preserving the improved pool look.
+        // Stretch is render-only and only while the field is actually moving with liquid present.
+        // Settled fields take the original representation, preserving the improved pool look.
         boolean moving = be.renderMoving && cache.hasLiquid;
         VoxelBlockEntity[] nbs = moving ? neighbourFields(be) : null;
         long nbSig = moving ? neighbourSignature(nbs) : 0L;
@@ -272,11 +275,14 @@ final class InstancedBillboards {
             cache.instMoving = moving;
             cache.instNbSig = nbSig;
             cache.instColorStamp = -1;
-            cache.instDynHash = 0L; // instance order may have changed: offsets must re-upload
+            cache.instDynHash = 0L;      // instance order may have changed: offsets must re-upload
+            cache.instMotionStamp = -1; // force a motion rescan against the new order
+            cache.instDynHasData = false;
         }
-        GL20.glVertexAttribPointer(1, 3, GL11.GL_FLOAT, false, 20, 0L);
-        GL20.glVertexAttribPointer(4, 1, GL11.GL_FLOAT, false, 20, 12L);
-        GL20.glVertexAttribPointer(7, 1, GL11.GL_FLOAT, false, 20, 16L);
+        GL20.glVertexAttribPointer(1, 3, GL11.GL_FLOAT, false, 24, 0L);
+        GL20.glVertexAttribPointer(4, 1, GL11.GL_FLOAT, false, 24, 12L);
+        GL20.glVertexAttribPointer(7, 1, GL11.GL_FLOAT, false, 24, 16L);
+        GL20.glVertexAttribPointer(8, 1, GL11.GL_FLOAT, false, 24, 20L);
         GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, cache.instColorVbo);
         if (cache.instColorStamp != cache.instColorGen) {
             if (!uploadColors(cache, be)) { VoxelRenderer.instStatus = 3; return; }
@@ -311,28 +317,22 @@ final class InstancedBillboards {
     private static byte[] shellFlags;
     private static ByteBuffer colorScratch;
     private static ByteBuffer dynScratch;
-    /** Reused reconstruction scratch: candidate keys and donor keys (render thread only). */
-    private static long[] proxyCandScratch;
-    private static long[] proxyDonorScratch;
-    /** Confirmed internal-gap mask and per-cell gap priority (16^3 fields only). */
-    private static byte[] gapMask;
-    private static byte[] gapSep;
-    /** Gap cell paired with an inward-facing donor: must be filled when that donor is removed. */
-    private static short[] gapPairId;
+    /** Gravity-stretch factor per cell, rebuilt only with the instance cache (16^3 fields). */
+    private static float[] stretchByCell;
 
     /**
-     * Builds the static geometry stream (position + half-extent scale + animation flag, 20 bytes
-     * each) and the cached instance order. A moving liquid field drops deeply buried interior
-     * voxels and reuses those slots as small surface-fill proxies; every other field keeps the
-     * original shell-then-interior order, so settled pools render exactly as before.
+     * Builds the static geometry stream (position, half-extent scale, animation flag, gravity
+     * stretch; 24 bytes each) and the cached instance order. For a moving liquid field the
+     * internal vertical gaps are found in one linear column pass and existing surface instances
+     * are stretched along gravity to bridge them - no extra instances, no donor matching.
+     * Every other field keeps the original order and unit stretch.
      */
     private static boolean uploadStatic(VoxelRenderer.Cached cache, VoxelBlockEntity be,
                                         int count, float secondaryScale, float secondaryDrop,
                                         boolean moving, VoxelBlockEntity[] neighbours) {
         int smallCount = cache.small.length;
         int total = count + smallCount;
-        int proxyBase = count + smallCount;
-        int need = total * 20;
+        int need = total * 24;
         if (scratch == null || scratch.capacity() < need) {
             scratch = ByteBuffer.allocateDirect(Math.max(need, 1 << 16)).order(ByteOrder.nativeOrder());
         }
@@ -343,50 +343,20 @@ final class InstancedBillboards {
         for (int j = 0; j < count; j++) {
             shellFlags[j] = (byte) (exposed(be, cache.visible[j], neighbours) ? 1 : 0);
         }
-        cache.proxyCount = 0;
+        // Stretch data is derived from occupancy + movement and cached with this rebuild.
+        if (moving && be.simN() == 16) computeStretch(cache, be, neighbours, count);
         int w = 0;
-        if (moving && be.simN() == 16) {
-            if (cache.proxyCell == null || cache.proxyCell.length < count) {
-                cache.proxyCell = new int[count];
-                cache.proxyDonor = new int[count];
-            }
-            // A. Surface and uncertain boundary voxels stay. B/C. buildProxies detects the
-            // movement-coherent internal gaps and marks donors (buried interiors and redundant
-            // inward-facing layer surfaces) before assigning at most one proxy per donor.
-            buildProxies(cache, be, count, neighbours, shellFlags);
-            for (int pass = 0; pass < 2; pass++) {
-                for (int j = 0; j < count; j++) {
-                    if (shellFlags[j] >= 2) continue;
-                    if ((shellFlags[j] == 1) != (pass == 0)) continue;
-                    cache.instOrder[w++] = j;
-                    scratch.putFloat(cache.centers[j * 3]);
-                    scratch.putFloat(cache.centers[j * 3 + 1]);
-                    scratch.putFloat(cache.centers[j * 3 + 2]);
-                    scratch.putFloat(1.0F);
-                    scratch.putFloat(animFlags(be, cache.visible[j], cache.ids[j], neighbours));
-                }
-            }
-            for (int k = 0; k < cache.proxyCount; k++) {
-                int cell = cache.proxyCell[k];
-                cache.instOrder[w++] = proxyBase + k;
-                int lx = cell & 15, ly = (cell >> 4) & 15, lz = cell >> 8;
-                scratch.putFloat(0.5F + ((lx + 0.5F) - VoxelRenderer.FRAME_C0) * VoxelRenderer.FRAME_WX);
-                scratch.putFloat(0.5F + ((ly + 0.5F) - VoxelRenderer.FRAME_C0) * VoxelRenderer.FRAME_WY);
-                scratch.putFloat(0.5F + ((lz + 0.5F) - VoxelRenderer.FRAME_C0) * VoxelRenderer.FRAME_WZ);
+        for (int pass = 0; pass < 2; pass++) {
+            for (int j = 0; j < count; j++) {
+                if ((shellFlags[j] == 1) != (pass == 0)) continue;
+                cache.instOrder[w++] = j;
+                int cell = cache.visible[j];
+                scratch.putFloat(cache.centers[j * 3]);
+                scratch.putFloat(cache.centers[j * 3 + 1]);
+                scratch.putFloat(cache.centers[j * 3 + 2]);
                 scratch.putFloat(1.0F);
-                scratch.putFloat(animFlags(be, cell, cache.ids[cache.proxyDonor[k]], neighbours));
-            }
-        } else {
-            for (int pass = 0; pass < 2; pass++) {
-                for (int j = 0; j < count; j++) {
-                    if ((shellFlags[j] == 1) != (pass == 0)) continue;
-                    cache.instOrder[w++] = j;
-                    scratch.putFloat(cache.centers[j * 3]);
-                    scratch.putFloat(cache.centers[j * 3 + 1]);
-                    scratch.putFloat(cache.centers[j * 3 + 2]);
-                    scratch.putFloat(1.0F);
-                    scratch.putFloat(animFlags(be, cache.visible[j], cache.ids[j], neighbours));
-                }
+                scratch.putFloat(animFlags(be, cell, cache.ids[j], neighbours));
+                scratch.putFloat(moving ? stretchByCell[cell] : 1.0F);
             }
         }
         int sn = be.simN();
@@ -404,6 +374,7 @@ final class InstancedBillboards {
             scratch.putFloat(0.5F + ((lz + 0.5F) - VoxelRenderer.FRAME_C0) * VoxelRenderer.FRAME_WZ);
             scratch.putFloat(secScale);
             scratch.putFloat(0.0F);
+            scratch.putFloat(1.0F);
         }
         cache.instCount = w;
         scratch.flip();
@@ -411,26 +382,15 @@ final class InstancedBillboards {
         return GL11.glGetError() == 0;
     }
 
-    /** Opaque, ordinary liquids may take part in the moving-surface reconstruction. */
+    /** Opaque, ordinary liquids may take part in the moving-surface stretch. */
     private static boolean isReconstructableLiquid(int id) {
         if (id <= 0 || Voxels.kind(id) != Voxels.K.LIQUID) return false;
         if (id == Voxels.GRAVITY || id == Voxels.REFLECTION_GEL) return false;
         return !Voxels.isGel(id);
     }
 
-    /** True when all six face neighbours are the same exact material (cross-field). */
-    private static boolean interiorDonor(VoxelBlockEntity be, int cell, int id, VoxelBlockEntity[] nbs) {
-        int x = cell & 15, y = (cell >> 4) & 15, z = cell >> 8;
-        for (int d = 0; d < 6; d++) {
-            if (cellAt(be, nbs, x + com.powdercraft.block.VoxelSim.DX[d],
-                    y + com.powdercraft.block.VoxelSim.DY[d],
-                    z + com.powdercraft.block.VoxelSim.DZ[d]) != id) return false;
-        }
-        return true;
-    }
-
     /**
-     * Occupancy read for reconstruction: local cell, the cached neighbour field across one face,
+     * Occupancy read for gap detection: local cell, the cached neighbour field across one face,
      * 0 for empty, -2 when the neighbour is unavailable (never treated as empty).
      */
     private static int cellAt(VoxelBlockEntity be, VoxelBlockEntity[] nbs, int x, int y, int z) {
@@ -447,18 +407,22 @@ final class InstancedBillboards {
         return nv.c[(x & 15) + 16 * ((y & 15) + 16 * (z & 15))];
     }
 
+    /** Upper bound on a bridged separation (in empty voxels); longer gaps keep their look. */
+    private static final int MAX_BRIDGE_GAP = 6;
+
     /**
-     * Reconstructs internal gaps of a moving liquid body. A gap is a vertical run of empty
-     * cells bounded by the same exact liquid on both sides, with compatible movement, matching
-     * projected shape and lateral continuity - so unrelated droplets are never bridged. The
-     * fill is funded from deeply buried interior voxels first, then from redundant inward-facing
-     * layer surfaces. Deterministic: material id, support priority, then world cell.
+     * Single linear column pass over the field: for each empty vertical run bounded by the same
+     * liquid, verify movement coherence and support from neighbouring columns, then record a
+     * gravity stretch factor on the two surface cells that face the gap. No new instances.
      */
-    private static void buildProxies(VoxelRenderer.Cached cache, VoxelBlockEntity be, int count,
-                                     VoxelBlockEntity[] nbs, byte[] flags) {
+    private static void computeStretch(VoxelRenderer.Cached cache, VoxelBlockEntity be,
+                                       VoxelBlockEntity[] nbs, int count) {
+        if (stretchByCell == null) stretchByCell = new float[4096];
+        java.util.Arrays.fill(stretchByCell, 1.0F);
         int minX = 16, minY = 16, minZ = 16, maxX = -1, maxY = -1, maxZ = -1;
         for (int j = 0; j < count; j++) {
-            if (!isReconstructableLiquid(cache.ids[j])) continue;
+            int id = cache.ids[j];
+            if (!isReconstructableLiquid(id)) continue;
             int cell = cache.visible[j];
             int x = cell & 15, y = (cell >> 4) & 15, z = cell >> 8;
             if (x < minX) minX = x;
@@ -469,13 +433,6 @@ final class InstancedBillboards {
             if (z > maxZ) maxZ = z;
         }
         if (maxX < 0) return;
-        if (gapMask == null) { gapMask = new byte[4096]; gapSep = new byte[4096]; gapPairId = new short[4096]; }
-        byte[] gap = gapMask, sep = gapSep;
-        java.util.Arrays.fill(gap, (byte) 0);
-        java.util.Arrays.fill(sep, (byte) 0);
-        java.util.Arrays.fill(gapPairId, (short) 0);
-
-        // --- A. Movement-aware internal gap detection: column scan, any gap height. ---
         for (int z = minZ; z <= maxZ; z++) {
             for (int x = minX; x <= maxX; x++) {
                 int y = 0;
@@ -488,123 +445,28 @@ final class InstancedBillboards {
                     int above = cellAt(be, nbs, x, end + 1, z);
                     if (!isReconstructableLiquid(below) || below != above) continue;
                     int separation = end - start + 1;
-                    // Projected shape overlap along the movement (vertical) direction: both
-                    // opposing layers must cover the same horizontal footprint.
-                    int overlap = 0;
-                    for (int dz = -2; dz <= 2; dz++) {
-                        for (int dx = -2; dx <= 2; dx++) {
-                            if (cellAt(be, nbs, x + dx, start - 1, z + dz) == below
-                                    && cellAt(be, nbs, x + dx, end + 1, z + dz) == below) overlap++;
-                        }
-                    }
-                    if (overlap < 3) continue;
+                    if (separation > MAX_BRIDGE_GAP) continue;
                     if (!movementCompatible(be, nbs, x, start - 1, z, x, end + 1, z)) continue;
-                    // Lateral continuity at mid-gap: liquid on both opposite sides. Without it
-                    // the run is open space between unrelated droplets, not an internal gap.
-                    int mid = (start + end) >> 1;
-                    int lateral = 0;
-                    for (int d = 0; d < 6; d++) {
-                        if (com.powdercraft.block.VoxelSim.DY[d] != 0) continue;
-                        if (cellAt(be, nbs, x + com.powdercraft.block.VoxelSim.DX[d], mid,
-                                z + com.powdercraft.block.VoxelSim.DZ[d]) == below) lateral++;
-                    }
-                    if (lateral < 2) continue;
-                    // Adaptive priority: separation, overlap and lateral support, no fixed
-                    // one-voxel radius. Larger, better-supported gaps are funded first.
-                    int score = Math.min(999, separation * 40 + overlap * 4 + lateral * 6);
-                    for (int yy = start; yy <= end; yy++) {
-                        int gc = x | (yy << 4) | (z << 8);
-                        gap[gc] = 1;
-                        if ((sep[gc] & 0xFF) < score) sep[gc] = (byte) Math.min(255, score);
-                    }
-                }
-            }
-        }
-
-        // --- C. Donor pool: deeply buried interiors, then redundant inward-facing surfaces. ---
-        int donors = 0;
-        for (int j = 0; j < count; j++) {
-            int id = cache.ids[j];
-            if (!isReconstructableLiquid(id)) continue;
-            if (interiorDonor(be, cache.visible[j], id, nbs)) { flags[j] = 2; donors++; }
-        }
-        for (int j = 0; j < count; j++) {
-            if (flags[j] >= 2) continue;
-            int id = cache.ids[j];
-            if (!isReconstructableLiquid(id)) continue;
-            int pairCell = inwardGapSurface(be, nbs, cache.visible[j], id, gap);
-            // Only claim an unpaired cell: one mandatory proxy per donor, never two.
-            if (pairCell >= 0 && gapPairId[pairCell] == 0) {
-                flags[j] = 3; // inward donor: its exposed face is paired with a mandatory proxy
-                gapPairId[pairCell] = (short) id;
-                donors++;
-            }
-        }
-        if (donors == 0) return;
-
-        // --- B/E. Proxies: supported gap cells, best gaps first, bounded by donor count. ---
-        if (proxyCandScratch == null) proxyCandScratch = new long[4096];
-        long[] cand = proxyCandScratch;
-        int nc = 0;
-        for (int z = minZ; z <= maxZ; z++) {
-            for (int y = minY; y <= maxY; y++) {
-                for (int x = minX; x <= maxX; x++) {
-                    int cell = x | (y << 4) | (z << 8);
-                    if (gap[cell] == 0) continue;
-                    int pairId = gapPairId[cell] & 0xFFFF;
-                    int bestId = -1, bestSupport = 0;
-                    if (pairId != 0) {
-                        // Paired with a removed inward donor: this cell must be filled.
-                        bestId = pairId;
-                    } else {
-                        for (int d = 0; d < 6; d++) {
-                            int nid = cellAt(be, nbs, x + com.powdercraft.block.VoxelSim.DX[d],
-                                    y + com.powdercraft.block.VoxelSim.DY[d],
-                                    z + com.powdercraft.block.VoxelSim.DZ[d]);
-                            if (!isReconstructableLiquid(nid) || nid == bestId) continue;
-                            // Lateral support only: the vertical ends are already guaranteed by
-                            // the gap definition, so a ring near the walls grows the neck without
-                            // filling a large hollow interior.
-                            int support = 0;
-                            for (int dz = -1; dz <= 1; dz++) {
-                                for (int dx = -1; dx <= 1; dx++) {
-                                    if (dx == 0 && dz == 0) continue;
-                                    if (cellAt(be, nbs, x + dx, y, z + dz) == nid) support++;
-                                }
-                            }
-                            int sepScore = sep[cell] & 0xFF;
-                            int need = sepScore >= 80 ? 2 : 1; // thicker gaps need a real wall nearby
-                            if (support < need) continue;
-                            if (support > bestSupport) { bestSupport = support; bestId = nid; }
+                    // Neighbouring columns must show the same two layers: a broad formation,
+                    // not two unrelated droplets that happen to line up.
+                    int support = 0;
+                    for (int dz = -1; dz <= 1; dz++) {
+                        for (int dx = -1; dx <= 1; dx++) {
+                            if (dx == 0 && dz == 0) continue;
+                            if (cellAt(be, nbs, x + dx, start - 1, z + dz) == below
+                                    && cellAt(be, nbs, x + dx, end + 1, z + dz) == below) support++;
                         }
                     }
-                    if (bestId < 0) continue;
-                    int score = pairId != 0 ? 999 : Math.min(999, (sep[cell] & 0xFF) + bestSupport * 20);
-                    cand[nc++] = ((long) (bestId & 0xFFFF) << 26)
-                            | ((long) (999 - score) << 12) | (cell & 0xFFF);
+                    if (support < (separation >= 3 ? 3 : 2)) continue;
+                    // Symmetric anisotropic stretch: each side covers half the separation
+                    // plus a small overlap, keeping the original billboard centre.
+                    float f = Math.min(1.0F + MAX_BRIDGE_GAP + 0.5F, 1.0F + separation + 0.5F);
+                    int low = x | ((start - 1) << 4) | (z << 8);
+                    int up = x | ((end + 1) << 4) | (z << 8);
+                    if (f > stretchByCell[low]) stretchByCell[low] = f;
+                    if (f > stretchByCell[up]) stretchByCell[up] = f;
                 }
             }
-        }
-        if (nc == 0) return;
-        java.util.Arrays.sort(cand, 0, nc);
-        if (proxyDonorScratch == null) proxyDonorScratch = new long[4096];
-        long[] dk = proxyDonorScratch;
-        int d = 0;
-        for (int j = 0; j < count && d < donors; j++) {
-            if (flags[j] < 2) continue;
-            dk[d++] = ((long) (cache.ids[j] & 0xFFFF) << 24)
-                    | ((long) (cache.visible[j] & 0xFFF) << 12) | (j & 0xFFF);
-        }
-        java.util.Arrays.sort(dk, 0, d);
-        int di = 0;
-        for (int c = 0; c < nc && cache.proxyCount < donors; c++) {
-            int cid = (int) (cand[c] >>> 26);
-            while (di < d && (int) (dk[di] >>> 24) < cid) di++;
-            if (di >= d || (int) (dk[di] >>> 24) != cid) continue;
-            cache.proxyCell[cache.proxyCount] = (int) (cand[c] & 0xFFF);
-            cache.proxyDonor[cache.proxyCount] = (int) (dk[di] & 0xFFF);
-            cache.proxyCount++;
-            di++;
         }
     }
 
@@ -628,8 +490,8 @@ final class InstancedBillboards {
     }
 
     /**
-     * Movement coherence between the two sides of a gap: same vertical direction, no opposing
-     * velocity, and similar speeds. Multi-voxel gaps require both sides to actually be moving.
+     * Movement coherence between the two sides of a gap: both genuinely moving, same vertical
+     * direction, no opposing velocity and similar speeds.
      */
     private static boolean movementCompatible(VoxelBlockEntity be, VoxelBlockEntity[] nbs,
                                               int ax, int ay, int az, int bx, int by, int bz) {
@@ -639,45 +501,27 @@ final class InstancedBillboards {
                 || Float.isNaN(vbx) || Float.isNaN(vby) || Float.isNaN(vbz)) return false;
         float la = vax * vax + vay * vay + vaz * vaz;
         float lb = vbx * vbx + vby * vby + vbz * vbz;
-        if (la < 0.01F || lb < 0.01F) return false;     // both sides must be genuinely moving
+        // Displacement vectors are sparse (fast movers only), so one side may have no
+        // record. Require at least one moving end, and never accept contradictory motion.
+        if (la < 0.01F && lb < 0.01F) return false;
         if (vay * vby < 0.0F) return false;             // opposite vertical motion
-        float dot = vax * vbx + vay * vby + vaz * vbz;
-        if (dot < 0.0F) return false;
-        float da = (float) Math.sqrt(la), db = (float) Math.sqrt(lb);
-        return Math.abs(da - db) <= 0.5F * Math.max(da, db) + 0.75F;
-    }
-
-    /**
-     * A layer voxel is redundant when it has exactly one exposed face and that face looks into
-     * a confirmed internal gap: removing it cannot damage the outward silhouette.
-     */
-    private static int inwardGapSurface(VoxelBlockEntity be, VoxelBlockEntity[] nbs,
-                                        int cell, int id, byte[] gap) {
-        int x = cell & 15, y = (cell >> 4) & 15, z = cell >> 8;
-        int exposed = 0, pairCell = -1;
-        for (int d = 0; d < 6; d++) {
-            int nx = x + com.powdercraft.block.VoxelSim.DX[d];
-            int ny = y + com.powdercraft.block.VoxelSim.DY[d];
-            int nz = z + com.powdercraft.block.VoxelSim.DZ[d];
-            if (cellAt(be, nbs, nx, ny, nz) == id) continue;
-            if (++exposed > 1) return -1;               // must stay redundant
-            if (nx < 0 || nx >= 16 || ny < 0 || ny >= 16 || nz < 0 || nz >= 16) return -1;
-            if (gap[nx | (ny << 4) | (nz << 8)] == 0) return -1; // face must look into the gap
-            pairCell = nx | (ny << 4) | (nz << 8);
+        if (la > 0.01F && lb > 0.01F) {
+            float dot = vax * vbx + vay * vby + vaz * vbz;
+            if (dot < 0.0F) return false;
+            float da = (float) Math.sqrt(la), db = (float) Math.sqrt(lb);
+            if (Math.abs(da - db) > 0.5F * Math.max(da, db) + 0.75F) return false;
         }
-        return exposed == 1 ? pairCell : -1;
+        return true;
     }
 
     /**
      * Fills the colour stream (bottom/top RGBA per instance, 8 bytes) in the cached instance
-     * order, re-applying the world-coordinate brightness variation. Proxies take their donor's
-     * exact colour (texture, tint, temperature shading) at the candidate's world position.
-     * Uploaded only when the colour generation changes.
+     * order, re-applying the world-coordinate brightness variation. Uploaded only when the
+     * colour generation changes (dynamic animation, recolor, texture strength).
      */
     private static boolean uploadColors(VoxelRenderer.Cached cache, VoxelBlockEntity be) {
         int[] order = cache.instOrder;
         int count = cache.visible.length;
-        int proxyBase = count + cache.small.length;
         int n = cache.instCount;
         int need = n * 8;
         if (colorScratch == null || colorScratch.capacity() < need) {
@@ -700,22 +544,11 @@ final class InstancedBillboards {
                 int b = vary(packed & 255, f);
                 colorScratch.put((byte) VoxelRenderer.DIM[r]).put((byte) VoxelRenderer.DIM[g]).put((byte) VoxelRenderer.DIM[b]).put((byte) 255);
                 colorScratch.put((byte) VoxelRenderer.LIFT[r]).put((byte) VoxelRenderer.LIFT[g]).put((byte) VoxelRenderer.LIFT[b]).put((byte) 255);
-            } else if (ordered < proxyBase) {
+            } else {
                 int packed = cache.smallRgba[ordered - count];
                 byte r = (byte) ((packed >>> 16) & 255), g = (byte) ((packed >>> 8) & 255), b = (byte) (packed & 255);
                 colorScratch.put(r).put(g).put(b).put((byte) 255);
                 colorScratch.put(r).put(g).put(b).put((byte) 255);
-            } else {
-                int k = ordered - proxyBase;
-                int donor = cache.proxyDonor[k];
-                int cell = cache.proxyCell[k];
-                float f = brightness(worldX + (cell & 15), worldY + ((cell >> 4) & 15), worldZ + (cell >> 8), strength);
-                int packed = cache.rgba[donor];
-                int r = vary((packed >>> 16) & 255, f);
-                int g = vary((packed >>> 8) & 255, f);
-                int b = vary(packed & 255, f);
-                colorScratch.put((byte) VoxelRenderer.DIM[r]).put((byte) VoxelRenderer.DIM[g]).put((byte) VoxelRenderer.DIM[b]).put((byte) 255);
-                colorScratch.put((byte) VoxelRenderer.LIFT[r]).put((byte) VoxelRenderer.LIFT[g]).put((byte) VoxelRenderer.LIFT[b]).put((byte) 255);
             }
         }
         colorScratch.flip();
@@ -769,13 +602,19 @@ final class InstancedBillboards {
 
     /**
      * Builds the dynamic offset stream (offset xyz + sub-cell remainder per instance) in the
-     * cached instance order and uploads it only when its content actually changes. Proxies use
-     * the destination cell's context (empty: no interpolation offset).
+     * cached instance order. The scan and the upload run only when the field's motion
+     * generation changes, so an unchanged snapshot costs one integer comparison per frame.
      */
     private static boolean uploadOffsetsIfAny(VoxelRenderer.Cached cache, VoxelBlockEntity be, boolean applyOff) {
         boolean hasFrac = be.fracY.length == be.simSize();
         boolean hasOff = applyOff && be.offX.length == be.simSize();
         if (!hasFrac && !hasOff) return false;
+        int stamp = be.motionVersion * 2 + (applyOff ? 1 : 0);
+        if (cache.instMotionStamp == stamp) {
+            if (!cache.instDynHasData) return false;
+            GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, cache.instDynVbo);
+            return true;
+        }
         int count = cache.visible.length;
         int n = cache.instCount;
         int need = n * 16;
@@ -799,6 +638,8 @@ final class InstancedBillboards {
             dynScratch.putFloat(ox).putFloat(oy).putFloat(oz).putFloat(fr);
             hash = mixHash(mixHash(mixHash(mixHash(hash, ox), oy), oz), fr);
         }
+        cache.instMotionStamp = stamp;
+        cache.instDynHasData = any;
         if (!any) return false;
         dynScratch.flip();
         if (cache.instDynVbo < 0) { cache.instDynVbo = GL15.glGenBuffers(); cache.instDynHash = 0L; }

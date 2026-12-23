@@ -8,6 +8,7 @@ in float aScale;
 in vec3 aOffset;
 in float aFrac;
 in float aFlags;
+in float aStretch;
 
 uniform mat4 uProj;
 uniform mat4 uPose;
@@ -38,6 +39,18 @@ void main() {
         float stretch = 1.0 + 0.25 * clamp(speed * 16.0, 0.0, 1.0);
         float along = dot(c2, dir);
         c2 += dir * along * (stretch - 1.0);
+    }
+    // Gravity-aligned surface stretch: extend this billboard along world-down projected into
+    // the billboard plane (anisotropic scale, centred, horizontal width untouched).
+    if (aStretch > 1.0001) {
+        vec3 gW = vec3(0.0, -1.0, 0.0);
+        vec2 g2 = vec2(dot(gW, normalize(uRight)), dot(gW, normalize(uUp)));
+        float gl = length(g2);
+        if (gl > 1e-4) {
+            vec2 gd = g2 / gl;
+            float alongG = dot(c2, gd);
+            c2 += gd * alongG * (aStretch - 1.0);
+        }
     }
 
     vec3 p = aPos + mov;

@@ -226,6 +226,12 @@ public abstract class VoxelBlockEntity extends BlockEntity implements FieldOwner
      * the renderer uses it to decide whether a liquid field is airborne.
      */
     public volatile boolean renderMoving;
+    /**
+     * Generation of the rendered motion data (sub-cell remainder / previous-position offsets).
+     * Bumped whenever a snapshot applies or the renderer decays an offset; the instanced
+     * renderer re-packs its dynamic stream only when this changes.
+     */
+    public volatile int motionVersion;
     /** Last render-frame wall time for this field, for offset decay. */
     public long renderClockNano;
     /** Game time of the last snapshot applied, used to interpolate over the sync interval. */
@@ -1449,6 +1455,7 @@ public abstract class VoxelBlockEntity extends BlockEntity implements FieldOwner
                     break;
                 }
             }
+            motionVersion++; // offsets / sub-cell remainders were re-applied from this snapshot
             java.util.Arrays.fill(vx, 0.0F);
             java.util.Arrays.fill(vy, 0.0F);
             java.util.Arrays.fill(vz, 0.0F);

@@ -113,10 +113,10 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         boolean instMoving;
         /** Neighbour occupancy signature the current instance buffers were built against. */
         long instNbSig;
-        /** Reconstructed proxy cells and the visible donor slot each one reuses. */
-        int[] proxyCell;
-        int[] proxyDonor;
-        int proxyCount;
+        /** Motion-data generation baked into the dynamic offset buffer (-1 = none). */
+        int instMotionStamp = -1;
+        /** Whether the last offset scan carried any nonzero motion data. */
+        boolean instDynHasData;
         final int[] tints;
         final int[] small;
         final short[] smallIds;
@@ -555,6 +555,8 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                 InstancedBillboards.free(c.instDynVbo);
                 c.instDynVbo = -1;
                 c.instDynHash = 0L;
+                c.instMotionStamp = -1;
+                c.instDynHasData = false;
             }
         }
         CACHE.clear();
@@ -887,6 +889,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                 java.util.Arrays.fill(rz, 0.0F);
                 be.offActive = false;
             }
+            be.motionVersion++; // offset data changed this frame: let the instance stream refresh
         }
         boolean anyBloom = false;
         int wallCount = 0;
