@@ -119,6 +119,40 @@ public final class VoxelSim {
                 || Voxels.radioactive(id); // U/Pu/Po/Th must reach radioCharge() and detonate
     }
 
+    // ---- Reaction-family eligibility -------------------------------------------------
+    // A material only enters a family it actually appears in. Built once from the
+    // registered element ids; unknown ids keep the conservative full path.
+    private static final int FAM_EVERYDAY = 0, FAM_MODERN = 1, FAM_CONTACT = 2, FAM_WORLD = 3, FAM_PERIODIC = 4, FAM_COUNT = 5;
+    private static final int[][] FAMILY_IDS = {
+        // everydayReactions
+        { Voxels.ALUMINUM, Voxels.CLAY, Voxels.CLAY_DUST, Voxels.CO2, Voxels.FLAME, Voxels.ICE, Voxels.IRON, Voxels.MOLTEN_ALUMINUM, Voxels.MOLTEN_TUNGSTEN, Voxels.RUST_POWDER, Voxels.SALT, Voxels.SALTWATER, Voxels.SMOKE, Voxels.STEAM, Voxels.TUNGSTEN, Voxels.WATER_ELEMENT },
+        // modernReactions
+        { Voxels.ALUMINA, Voxels.ALUMINUM, Voxels.BROKEN_ELECTRONIC, Voxels.BUBBLE_WATER, Voxels.CARBON, Voxels.CAUS, Voxels.CLST, Voxels.CO2, Voxels.DIESEL, Voxels.DIRT, Voxels.DISTILLED_WATER, Voxels.DRY_ICE, Voxels.ELECTRON, Voxels.EXOTIC, Voxels.EXOTIC_GRAY, Voxels.FLAME, Voxels.GLUCOSE, Voxels.GRAVITON, Voxels.GRAVITY_BOMB, Voxels.GUNPOWDER, Voxels.HEAVY_WATER, Voxels.HYDROGEN, Voxels.LAVA_ELEMENT, Voxels.LIGH, Voxels.LIQUID_OXYGEN, Voxels.LITHIUM, Voxels.MOLTEN_IRON, Voxels.NEUTRON, Voxels.NITROGLYCERIN, Voxels.NOBLE_GAS, Voxels.OXYGEN, Voxels.OZONE, Voxels.PASTE, Voxels.PLANT, Voxels.PLATINUM, Voxels.PLUTONIUM, Voxels.POLONIUM, Voxels.PROTON, Voxels.REDSTONE, Voxels.RUBIDIUM, Voxels.RUST_POWDER, Voxels.SALT, Voxels.SALTWATER, Voxels.SOAP, Voxels.SODIUM, Voxels.SPONGE, Voxels.SPRK, Voxels.STEAM, Voxels.THDR, Voxels.THERMITE, Voxels.TRITIUM, Voxels.VIRUS, Voxels.WATER_ELEMENT, Voxels.WIFI },
+        // contactReactions
+        { Voxels.BLUE_PHOTON, Voxels.CO2, Voxels.COPPER, Voxels.DIRT, Voxels.DISTILLED_WATER, Voxels.DRY_ICE, Voxels.GLASS, Voxels.GLOWSTONE, Voxels.GLUCOSE, Voxels.GOLD, Voxels.ICE, Voxels.IRON, Voxels.LEAF, Voxels.MUSHROOM, Voxels.MYCELIUM, Voxels.PHOTON, Voxels.PLANT, Voxels.RED_PHOTON, Voxels.REDSTONE, Voxels.RIME, Voxels.SAWDUST, Voxels.STEAM, Voxels.STEEL, Voxels.TIN, Voxels.TRUNK, Voxels.TUNGSTEN, Voxels.WATER_ELEMENT, Voxels.WOOD, Voxels.YEST },
+        // worldChemistry
+        { Voxels.CARBON, Voxels.CO2, Voxels.DRY_ICE, Voxels.ELECTRON, Voxels.FOG, Voxels.GLASS, Voxels.GLUCOSE, Voxels.HYDROGEN, Voxels.IRON, Voxels.OIL, Voxels.OXYGEN, Voxels.OZONE, Voxels.POISON_GAS, Voxels.ROCK, Voxels.RUST_POWDER, Voxels.SAND_ELEMENT, Voxels.SPRK, Voxels.STEAM, Voxels.STONE, Voxels.WATER_ELEMENT },
+        // periodicReactions
+        { Voxels.ACID, Voxels.BASE, Voxels.BORON, Voxels.BROKEN_METAL, Voxels.CALCIUM, Voxels.CHLORINE, Voxels.COPPER, Voxels.DYST, Voxels.FLAME, Voxels.GLASS, Voxels.HYDROGEN, Voxels.IODINE, Voxels.IRON, Voxels.LEAD, Voxels.MAGNESIUM, Voxels.OXYGEN, Voxels.PHOSPHORUS, Voxels.POISON_GAS, Voxels.POTASSIUM, Voxels.SALT, Voxels.SAND_ELEMENT, Voxels.SILVER, Voxels.SODIUM, Voxels.SULFUR, Voxels.VIRUS, Voxels.WATER_ELEMENT, Voxels.ZINC },
+    };
+    /** family -> material eligibility, indexed by material id. */
+    private static final boolean[][] FAMILY_ALLOW = familyAllowTable();
+
+    private static boolean[][] familyAllowTable() {
+        boolean[][] t = new boolean[FAM_COUNT][];
+        for (int f = 0; f < FAM_COUNT; f++) {
+            t[f] = new boolean[Voxels.count()];
+            for (int id : FAMILY_IDS[f]) if (id >= 0 && id < t[f].length) t[f][id] = true;
+        }
+        return t;
+    }
+
+    /** Unknown / out-of-range materials keep the conservative full path. */
+    private static boolean familyApplies(int family, int id) {
+        boolean[] allow = FAMILY_ALLOW[family];
+        return id < 0 || id >= allow.length || allow[id];
+    }
+
     /** One config snapshot per reload; GRAV's tight loops must not hit NightConfig thousands of times. */
     private record GravTuning(boolean enabled, boolean newtonian, float strength, float power,
                               float thermalScale, double pullBlocksPerSecond, int particleDelay,
@@ -1597,6 +1631,10 @@ public final class VoxelSim {
     private void layer(int y, boolean gasPass, SimTuning tuning) {
         GravTuning gt = gravTuning();
         int plane = sn * sn;
+        long[] occ = self.occupancy();
+        long[] gas = self.gasOcc();
+        short[] cellArr = self.c();
+        byte[] movedArr = self.moved();
         // Empty-plane skip (CORRECT strided version): a Y-plane's cells are one row per z
         // (row start = y*sn + z*sn*sn), NOT a contiguous block. Test each row's occupancy
         // words; gas pass checks gasOcc, solid pass checks occupancy&~gasOcc. Planes with
@@ -1607,8 +1645,8 @@ public final class VoxelSim {
                 int rowStart = y * sn + z * plane;
                 int w0 = rowStart >> 6;
                 int w1 = (rowStart + sn - 1) >> 6;
-                for (int w = w0; w <= w1 && w < self.occupancy().length; w++) {
-                    any |= gasPass ? self.gasOcc()[w] : (self.occupancy()[w] & ~self.gasOcc()[w]);
+                for (int w = w0; w <= w1 && w < occ.length; w++) {
+                    any |= gasPass ? gas[w] : (occ[w] & ~gas[w]);
                 }
             }
             if (any == 0L) return;
@@ -1632,7 +1670,7 @@ public final class VoxelSim {
                 x = k % sn; z = k / sn;
                 at = idxI(x, y, z);
             }
-            int id = self.c()[at];
+            int id = cellArr[at];
             if (id == 0) continue;
             layerVisits++;
             boolean slSample = (layerVisits & SL_MASK) == 0; // 1 in 512 voxels
@@ -1640,7 +1678,7 @@ public final class VoxelSim {
             predExamined++;
             if ((layerVisits & PRED_MASK) == 0) predicateProbe(id, kind, x, y, z, at);
             if ((kind == Voxels.K.GAS) != gasPass) continue;
-            if (self.moved()[at] == moveStamp) continue;
+            if (movedArr[at] == moveStamp) continue;
             // Only the scheduled stripe runs the full rule set. Every other loose voxel still
             // takes its straight-down move: if a falling voxel moves while the ones above it are
             // frozen, a plume shears into detached horizontal sheets of material.
@@ -6300,44 +6338,50 @@ public final class VoxelSim {
 
     /**
      * Marks boundary faces for coherent cross-field scheduling and resolves dependency ordering.
-     * Individual particles keep their own velocity, so no union-find, velocity averaging or
-     * group travel limit is computed here any more.
+     * Only the six boundary planes are scanned (6*sn^2 cells) instead of the whole field: the
+     * masks exist solely to decide which neighbouring field must step first.
      */
     private void buildMovementGroups() {
         java.util.Arrays.fill(self.faceLoose(), 0L);
-        int plane = sn * sn;
-        boolean any = false;
+        short[] c = self.c();
+        int plane = sn * sn, last = sn - 1;
+        // Face order -X,+X,-Y,+Y,-Z,+Z matches FieldOwner.FDX/FDY/FDZ.
         for (int z = 0; z < sn; z++) {
             for (int y = 0; y < sn; y++) {
-                int row = z * plane + y * sn;
-                for (int x = 0; x < sn; x++) {
-                    int i = row + x;
-                    int id = self.c()[i];
-                    if (id == 0) continue;
-                    Voxels.K k = Voxels.kind(id);
-                    if (k != Voxels.K.POWDER && k != Voxels.K.LIQUID) continue;
-                    any = true;
-                    // Boundary presence for coherent cross-field scheduling (face order
-                    // -X,+X,-Y,+Y,-Z,+Z, matching FieldOwner.FDX/FDY/FDZ).
-                    if (x == 0 || x == sn - 1 || y == 0 || y == sn - 1 || z == 0 || z == sn - 1) {
-                        if (x == 0) markFace(0, y * sn + z);
-                        if (x == sn - 1) markFace(1, y * sn + z);
-                        if (y == 0) markFace(2, x * sn + z);
-                        if (y == sn - 1) markFace(3, x * sn + z);
-                        if (z == 0) markFace(4, x * sn + y);
-                        if (z == sn - 1) markFace(5, x * sn + y);
-                    }
-                }
+                int key = y * sn + z;
+                if (loose(c[y * sn + plane * z])) markFace(0, key);
+                if (loose(c[last + y * sn + plane * z])) markFace(1, key);
+            }
+        }
+        for (int z = 0; z < sn; z++) {
+            for (int x = 0; x < sn; x++) {
+                int key = x * sn + z;
+                if (loose(c[x + plane * z])) markFace(2, key);
+                if (loose(c[x + last * sn + plane * z])) markFace(3, key);
+            }
+        }
+        for (int y = 0; y < sn; y++) {
+            for (int x = 0; x < sn; x++) {
+                int key = x * sn + y;
+                if (loose(c[x + y * sn])) markFace(4, key);
+                if (loose(c[x + y * sn + plane * last])) markFace(5, key);
             }
         }
         // Dependency ordering uses THIS pass's fresh masks (previous-pass masks miss voxels
         // that arrived at the boundary during the last pass - exactly the crossing pass).
         // The lower field is stepped first, so particles are considered bottom-up across
         // field boundaries regardless of block-entity tick order.
-        if (any) stepBelowNeighbourIfConnected();
+        stepBelowNeighbourIfConnected();
         // Decide the symmetric upper-neighbour dependency now, before this pass moves the
         // top row away; it is executed after the pass (see stepAboveNeighbourIfConnected).
-        aboveOverlap = any && aboveNeighbourOverlaps();
+        aboveOverlap = aboveNeighbourOverlaps();
+    }
+
+    /** Loose (movable) matter only: powders and liquids. */
+    private static boolean loose(int id) {
+        if (id == 0) return false;
+        Voxels.K k = Voxels.kind(id);
+        return k == Voxels.K.POWDER || k == Voxels.K.LIQUID;
     }
 
     private int acceleratedSteps(int at, int term, boolean liquid) {        float v = self.fallVel()[at];
@@ -12020,7 +12064,7 @@ public final class VoxelSim {
 
     private boolean reactInner(int id, int x, int y, int z) {
         long pre = rxSample ? System.nanoTime() : 0L;
-        if (everydayReactions(id, x, y, z)) return true;
+        if (familyApplies(FAM_EVERYDAY, id) && everydayReactions(id, x, y, z)) return true;
         if (rxSample) { long now = System.nanoTime(); rxpNs[RXP_EVERYDAY] += now - pre; rxpN[RXP_EVERYDAY]++; pre = now; }
         // Portals are handled by the dedicated per-tick branch in step(); never let generic
         // chemistry consume or morph them.
@@ -12057,14 +12101,14 @@ public final class VoxelSim {
         }
         if (Voxels.isEnergy(id) && energyPair(id, x, y, z)) return true;
         // Direct contacts run first so older chemistry cannot consume the neighbour being tested.
-        if (contactReactions(id, x, y, z)) return true;
+        if (familyApplies(FAM_CONTACT, id) && contactReactions(id, x, y, z)) return true;
         // Structural and phosphorescent materials before the reaction tables.
         if (structuralStress(id, x, y, z)) return true;
         if (phosphorescence(id, x, y, z)) return true;
         // New chemistry is checked next so legacy tables cannot shadow the tuned reactions.
-        if (modernReactions(id, x, y, z)) return true;
-        if (worldChemistry(id, x, y, z)) return true;
-        if (periodicReactions(id, x, y, z)) return true;
+        if (familyApplies(FAM_MODERN, id) && modernReactions(id, x, y, z)) return true;
+        if (familyApplies(FAM_WORLD, id) && worldChemistry(id, x, y, z)) return true;
+        if (familyApplies(FAM_PERIODIC, id) && periodicReactions(id, x, y, z)) return true;
         if (experimentReactions(id, x, y, z)) return true;
         if (advanced(id, x, y, z)) return true;
         if (extraReactions(id, x, y, z)) return true;
