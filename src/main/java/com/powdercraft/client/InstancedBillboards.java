@@ -314,6 +314,11 @@ final class InstancedBillboards {
     /** Reused reconstruction scratch: candidate keys and donor keys (render thread only). */
     private static long[] proxyCandScratch;
     private static long[] proxyDonorScratch;
+    /** Confirmed internal-gap mask and per-cell gap priority (16^3 fields only). */
+    private static byte[] gapMask;
+    private static byte[] gapSep;
+    /** Gap cell paired with an inward-facing donor: must be filled when that donor is removed. */
+    private static short[] gapPairId;
 
     /**
      * Builds the static geometry stream (position + half-extent scale + animation flag, 20 bytes
@@ -345,20 +350,13 @@ final class InstancedBillboards {
                 cache.proxyCell = new int[count];
                 cache.proxyDonor = new int[count];
             }
-            // A. Surface and uncertain boundary voxels stay. B. A donor is fully surrounded
-            // by the same exact liquid on all six faces, read across loaded field borders.
-            int donors = 0;
-            for (int j = 0; j < count; j++) {
-                int id = cache.ids[j];
-                if (isReconstructableLiquid(id) && interiorDonor(be, cache.visible[j], id, neighbours)) {
-                    shellFlags[j] = 2; // donor marker: never emitted at its original position
-                    donors++;
-                }
-            }
-            if (donors > 0) buildProxies(cache, be, count, donors, neighbours);
+            // A. Surface and uncertain boundary voxels stay. B/C. buildProxies detects the
+            // movement-coherent internal gaps and marks donors (buried interiors and redundant
+            // inward-facing layer surfaces) before assigning at most one proxy per donor.
+            buildProxies(cache, be, count, neighbours, shellFlags);
             for (int pass = 0; pass < 2; pass++) {
                 for (int j = 0; j < count; j++) {
-                    if (shellFlags[j] == 2) continue;
+                    if (shellFlags[j] >= 2) continue;
                     if ((shellFlags[j] == 1) != (pass == 0)) continue;
                     cache.instOrder[w++] = j;
                     scratch.putFloat(cache.centers[j * 3]);
@@ -450,12 +448,14 @@ final class InstancedBillboards {
     }
 
     /**
-     * Generates small, locally supported gap candidates inside the liquid's own bounding box
-     * and assigns each at most one interior donor of the same exact material. Deterministic by
-     * material, support score and world cell - no randomness, no flicker.
+     * Reconstructs internal gaps of a moving liquid body. A gap is a vertical run of empty
+     * cells bounded by the same exact liquid on both sides, with compatible movement, matching
+     * projected shape and lateral continuity - so unrelated droplets are never bridged. The
+     * fill is funded from deeply buried interior voxels first, then from redundant inward-facing
+     * layer surfaces. Deterministic: material id, support priority, then world cell.
      */
     private static void buildProxies(VoxelRenderer.Cached cache, VoxelBlockEntity be, int count,
-                                     int donors, VoxelBlockEntity[] nbs) {
+                                     VoxelBlockEntity[] nbs, byte[] flags) {
         int minX = 16, minY = 16, minZ = 16, maxX = -1, maxY = -1, maxZ = -1;
         for (int j = 0; j < count; j++) {
             if (!isReconstructableLiquid(cache.ids[j])) continue;
@@ -469,61 +469,129 @@ final class InstancedBillboards {
             if (z > maxZ) maxZ = z;
         }
         if (maxX < 0) return;
-        int span = (maxX - minX + 1) * (maxY - minY + 1) * (maxZ - minZ + 1);
-        if (proxyCandScratch == null || proxyCandScratch.length < span) proxyCandScratch = new long[Math.max(span, 4096)];
+        if (gapMask == null) { gapMask = new byte[4096]; gapSep = new byte[4096]; gapPairId = new short[4096]; }
+        byte[] gap = gapMask, sep = gapSep;
+        java.util.Arrays.fill(gap, (byte) 0);
+        java.util.Arrays.fill(sep, (byte) 0);
+        java.util.Arrays.fill(gapPairId, (short) 0);
+
+        // --- A. Movement-aware internal gap detection: column scan, any gap height. ---
+        for (int z = minZ; z <= maxZ; z++) {
+            for (int x = minX; x <= maxX; x++) {
+                int y = 0;
+                while (y < 16) {
+                    if (be.c[x | (y << 4) | (z << 8)] != 0) { y++; continue; }
+                    int start = y;
+                    while (y < 16 && be.c[x | (y << 4) | (z << 8)] == 0) y++;
+                    int end = y - 1;
+                    int below = cellAt(be, nbs, x, start - 1, z);
+                    int above = cellAt(be, nbs, x, end + 1, z);
+                    if (!isReconstructableLiquid(below) || below != above) continue;
+                    int separation = end - start + 1;
+                    // Projected shape overlap along the movement (vertical) direction: both
+                    // opposing layers must cover the same horizontal footprint.
+                    int overlap = 0;
+                    for (int dz = -2; dz <= 2; dz++) {
+                        for (int dx = -2; dx <= 2; dx++) {
+                            if (cellAt(be, nbs, x + dx, start - 1, z + dz) == below
+                                    && cellAt(be, nbs, x + dx, end + 1, z + dz) == below) overlap++;
+                        }
+                    }
+                    if (overlap < 3) continue;
+                    if (!movementCompatible(be, nbs, x, start - 1, z, x, end + 1, z)) continue;
+                    // Lateral continuity at mid-gap: liquid on both opposite sides. Without it
+                    // the run is open space between unrelated droplets, not an internal gap.
+                    int mid = (start + end) >> 1;
+                    int lateral = 0;
+                    for (int d = 0; d < 6; d++) {
+                        if (com.powdercraft.block.VoxelSim.DY[d] != 0) continue;
+                        if (cellAt(be, nbs, x + com.powdercraft.block.VoxelSim.DX[d], mid,
+                                z + com.powdercraft.block.VoxelSim.DZ[d]) == below) lateral++;
+                    }
+                    if (lateral < 2) continue;
+                    // Adaptive priority: separation, overlap and lateral support, no fixed
+                    // one-voxel radius. Larger, better-supported gaps are funded first.
+                    int score = Math.min(999, separation * 40 + overlap * 4 + lateral * 6);
+                    for (int yy = start; yy <= end; yy++) {
+                        int gc = x | (yy << 4) | (z << 8);
+                        gap[gc] = 1;
+                        if ((sep[gc] & 0xFF) < score) sep[gc] = (byte) Math.min(255, score);
+                    }
+                }
+            }
+        }
+
+        // --- C. Donor pool: deeply buried interiors, then redundant inward-facing surfaces. ---
+        int donors = 0;
+        for (int j = 0; j < count; j++) {
+            int id = cache.ids[j];
+            if (!isReconstructableLiquid(id)) continue;
+            if (interiorDonor(be, cache.visible[j], id, nbs)) { flags[j] = 2; donors++; }
+        }
+        for (int j = 0; j < count; j++) {
+            if (flags[j] >= 2) continue;
+            int id = cache.ids[j];
+            if (!isReconstructableLiquid(id)) continue;
+            int pairCell = inwardGapSurface(be, nbs, cache.visible[j], id, gap);
+            // Only claim an unpaired cell: one mandatory proxy per donor, never two.
+            if (pairCell >= 0 && gapPairId[pairCell] == 0) {
+                flags[j] = 3; // inward donor: its exposed face is paired with a mandatory proxy
+                gapPairId[pairCell] = (short) id;
+                donors++;
+            }
+        }
+        if (donors == 0) return;
+
+        // --- B/E. Proxies: supported gap cells, best gaps first, bounded by donor count. ---
+        if (proxyCandScratch == null) proxyCandScratch = new long[4096];
         long[] cand = proxyCandScratch;
         int nc = 0;
         for (int z = minZ; z <= maxZ; z++) {
             for (int y = minY; y <= maxY; y++) {
                 for (int x = minX; x <= maxX; x++) {
                     int cell = x | (y << 4) | (z << 8);
-                    if (be.c[cell] != 0) continue; // occupied: never a candidate
-                    int bestId = -1, bestScore = -1;
-                    for (int d = 0; d < 6; d++) {
-                        int nid = cellAt(be, nbs, x + com.powdercraft.block.VoxelSim.DX[d],
-                                y + com.powdercraft.block.VoxelSim.DY[d],
-                                z + com.powdercraft.block.VoxelSim.DZ[d]);
-                        if (!isReconstructableLiquid(nid) || nid == bestId) continue;
-                        int face = 0, total = 0, axes = 0;
-                        boolean otherLiquid = false;
-                        for (int dz = -1; dz <= 1; dz++) {
-                            for (int dy = -1; dy <= 1; dy++) {
+                    if (gap[cell] == 0) continue;
+                    int pairId = gapPairId[cell] & 0xFFFF;
+                    int bestId = -1, bestSupport = 0;
+                    if (pairId != 0) {
+                        // Paired with a removed inward donor: this cell must be filled.
+                        bestId = pairId;
+                    } else {
+                        for (int d = 0; d < 6; d++) {
+                            int nid = cellAt(be, nbs, x + com.powdercraft.block.VoxelSim.DX[d],
+                                    y + com.powdercraft.block.VoxelSim.DY[d],
+                                    z + com.powdercraft.block.VoxelSim.DZ[d]);
+                            if (!isReconstructableLiquid(nid) || nid == bestId) continue;
+                            // Lateral support only: the vertical ends are already guaranteed by
+                            // the gap definition, so a ring near the walls grows the neck without
+                            // filling a large hollow interior.
+                            int support = 0;
+                            for (int dz = -1; dz <= 1; dz++) {
                                 for (int dx = -1; dx <= 1; dx++) {
-                                    if (dx == 0 && dy == 0 && dz == 0) continue;
-                                    int n = cellAt(be, nbs, x + dx, y + dy, z + dz);
-                                    int ad = Math.abs(dx) + Math.abs(dy) + Math.abs(dz);
-                                    if (n == nid) {
-                                        total++;
-                                        if (ad == 1) face++;
-                                        if (ad == 1 && dx == 0 && dz == 0) axes |= 1;
-                                        else if (ad == 1 && dy == 0) axes |= 2;
-                                        else axes |= 4;
-                                    } else if (ad == 1 && isReconstructableLiquid(n)) {
-                                        otherLiquid = true;
-                                    }
+                                    if (dx == 0 && dz == 0) continue;
+                                    if (cellAt(be, nbs, x + dx, y, z + dz) == nid) support++;
                                 }
                             }
+                            int sepScore = sep[cell] & 0xFF;
+                            int need = sepScore >= 80 ? 2 : 1; // thicker gaps need a real wall nearby
+                            if (support < need) continue;
+                            if (support > bestSupport) { bestSupport = support; bestId = nid; }
                         }
-                        // Conservative: real sandwich support, enough 3D neighbours, at least
-                        // two spatial axes, and no face contact with a different liquid.
-                        if (otherLiquid || face < 2 || total < 7 || Integer.bitCount(axes) < 2) continue;
-                        int score = face * 4 + total;
-                        if (score > bestScore) { bestScore = score; bestId = nid; }
                     }
                     if (bestId < 0) continue;
+                    int score = pairId != 0 ? 999 : Math.min(999, (sep[cell] & 0xFF) + bestSupport * 20);
                     cand[nc++] = ((long) (bestId & 0xFFFF) << 26)
-                            | ((long) (999 - Math.min(999, bestScore)) << 12)
-                            | (cell & 0xFFF);
+                            | ((long) (999 - score) << 12) | (cell & 0xFFF);
                 }
             }
         }
         if (nc == 0) return;
         java.util.Arrays.sort(cand, 0, nc);
-        if (proxyDonorScratch == null || proxyDonorScratch.length < donors) proxyDonorScratch = new long[Math.max(donors, 4096)];
+        if (proxyDonorScratch == null) proxyDonorScratch = new long[4096];
         long[] dk = proxyDonorScratch;
         int d = 0;
         for (int j = 0; j < count && d < donors; j++) {
-            if (shellFlags[j] != 2) continue;
+            if (flags[j] < 2) continue;
             dk[d++] = ((long) (cache.ids[j] & 0xFFFF) << 24)
                     | ((long) (cache.visible[j] & 0xFFF) << 12) | (j & 0xFFF);
         }
@@ -538,6 +606,66 @@ final class InstancedBillboards {
             cache.proxyCount++;
             di++;
         }
+    }
+
+    /** One movement component at (x,y,z); NaN when the owning field is unavailable. */
+    private static float velAt(VoxelBlockEntity be, VoxelBlockEntity[] nbs, int x, int y, int z, int axis) {
+        int sn = be.simN();
+        if (x >= 0 && x < sn && y >= 0 && y < sn && z >= 0 && z < sn) {
+            int i = x + sn * (y + sn * z);
+            return axis == 0 ? be.vx[i] : axis == 1 ? be.vy[i] : be.vz[i];
+        }
+        if (sn != 16) return Float.NaN;
+        int d = -1, out = 0;
+        if (x < 0) { d = 1; out++; } else if (x >= sn) { d = 0; out++; }
+        if (y < 0) { d = 3; out++; } else if (y >= sn) { d = 2; out++; }
+        if (z < 0) { d = 5; out++; } else if (z >= sn) { d = 4; out++; }
+        if (out != 1 || d < 0) return Float.NaN;
+        VoxelBlockEntity nv = nbs[d];
+        if (nv == null || nv.simN() != sn) return Float.NaN;
+        int i = (x & 15) + 16 * ((y & 15) + 16 * (z & 15));
+        return axis == 0 ? nv.vx[i] : axis == 1 ? nv.vy[i] : nv.vz[i];
+    }
+
+    /**
+     * Movement coherence between the two sides of a gap: same vertical direction, no opposing
+     * velocity, and similar speeds. Multi-voxel gaps require both sides to actually be moving.
+     */
+    private static boolean movementCompatible(VoxelBlockEntity be, VoxelBlockEntity[] nbs,
+                                              int ax, int ay, int az, int bx, int by, int bz) {
+        float vax = velAt(be, nbs, ax, ay, az, 0), vay = velAt(be, nbs, ax, ay, az, 1), vaz = velAt(be, nbs, ax, ay, az, 2);
+        float vbx = velAt(be, nbs, bx, by, bz, 0), vby = velAt(be, nbs, bx, by, bz, 1), vbz = velAt(be, nbs, bx, by, bz, 2);
+        if (Float.isNaN(vax) || Float.isNaN(vay) || Float.isNaN(vaz)
+                || Float.isNaN(vbx) || Float.isNaN(vby) || Float.isNaN(vbz)) return false;
+        float la = vax * vax + vay * vay + vaz * vaz;
+        float lb = vbx * vbx + vby * vby + vbz * vbz;
+        if (la < 0.01F || lb < 0.01F) return false;     // both sides must be genuinely moving
+        if (vay * vby < 0.0F) return false;             // opposite vertical motion
+        float dot = vax * vbx + vay * vby + vaz * vbz;
+        if (dot < 0.0F) return false;
+        float da = (float) Math.sqrt(la), db = (float) Math.sqrt(lb);
+        return Math.abs(da - db) <= 0.5F * Math.max(da, db) + 0.75F;
+    }
+
+    /**
+     * A layer voxel is redundant when it has exactly one exposed face and that face looks into
+     * a confirmed internal gap: removing it cannot damage the outward silhouette.
+     */
+    private static int inwardGapSurface(VoxelBlockEntity be, VoxelBlockEntity[] nbs,
+                                        int cell, int id, byte[] gap) {
+        int x = cell & 15, y = (cell >> 4) & 15, z = cell >> 8;
+        int exposed = 0, pairCell = -1;
+        for (int d = 0; d < 6; d++) {
+            int nx = x + com.powdercraft.block.VoxelSim.DX[d];
+            int ny = y + com.powdercraft.block.VoxelSim.DY[d];
+            int nz = z + com.powdercraft.block.VoxelSim.DZ[d];
+            if (cellAt(be, nbs, nx, ny, nz) == id) continue;
+            if (++exposed > 1) return -1;               // must stay redundant
+            if (nx < 0 || nx >= 16 || ny < 0 || ny >= 16 || nz < 0 || nz >= 16) return -1;
+            if (gap[nx | (ny << 4) | (nz << 8)] == 0) return -1; // face must look into the gap
+            pairCell = nx | (ny << 4) | (nz << 8);
+        }
+        return exposed == 1 ? pairCell : -1;
     }
 
     /**
