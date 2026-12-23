@@ -240,8 +240,8 @@ public final class VoxelSim {
         return t;
     }
 
-    private final VoxelBlockEntity self;
-    private final VoxelBlockEntity[] cells = new VoxelBlockEntity[27];
+    private final FieldOwner self;
+    private final FieldOwner[] cells = new FieldOwner[27];
     private final byte[] state = new byte[27]; // 0 unresolved, 1 empty space, 2 wall, 3 cell
 
     private int lastSlot;
@@ -439,17 +439,17 @@ public final class VoxelSim {
         // Falling: open or lighter cell below, or stored motion.
         int below = get(x, y - 1, z);
         if (below <= 0 || Voxels.sinkWeight(below) < weight) { predCatHits[PC_FALL]++; any = true; }
-        if (self.fallVel[at] != 0.0F || self.fallFrac[at] != 0.0F) { predCatHits[PC_MOTION]++; any = true; }
+        if (self.fallVel()[at] != 0.0F || self.fallFrac()[at] != 0.0F) { predCatHits[PC_MOTION]++; any = true; }
         // Spreading: a liquid can always attempt it (cooldown is not cheaply provable here).
         if (kind == Voxels.K.LIQUID) { predCatHits[PC_SPREAD]++; any = true; }
         // Air/pressure influence.
-        if (self.press[at] != 0.0F) { predCatHits[PC_AIR]++; any = true; }
+        if (self.press()[at] != 0.0F) { predCatHits[PC_AIR]++; any = true; }
         else {
             int an = airN();
             int ai = (x >> 2) + an * ((y >> 2) + an * (z >> 2));
-            if (ai >= 0 && ai < self.air[0].length
-                    && (self.air[0][ai] != 0.0F || self.air[1][ai] != 0.0F
-                        || self.air[2][ai] != 0.0F || self.air[3][ai] != 0.0F)) {
+            if (ai >= 0 && ai < self.air()[0].length
+                    && (self.air()[0][ai] != 0.0F || self.air()[1][ai] != 0.0F
+                        || self.air()[2][ai] != 0.0F || self.air()[3][ai] != 0.0F)) {
                 predCatHits[PC_AIR]++;
                 any = true;
             }
@@ -469,7 +469,7 @@ public final class VoxelSim {
         }
         // Thermal/phase: eligible when the voxel is off ambient, off the local air temperature,
         // or has a conducting neighbour with a real gradient.
-        float t = self.t[at];
+        float t = self.t()[at];
         float amb = PowderConfig.ambientTemp();
         boolean thermal = Math.abs(t - amb) > 0.5F;
         if (!thermal && Math.abs(t - airTemp(x, y, z)) > 0.01F) thermal = true;
@@ -479,13 +479,13 @@ public final class VoxelSim {
                 int nid = get(nx, ny, nz);
                 if (nid <= 0 || Math.min(Voxels.conductivity(id), Voxels.conductivity(nid)) <= 0) continue;
                 float tn = (nx >= 0 && nx < sn && ny >= 0 && ny < sn && nz >= 0 && nz < sn)
-                        ? self.t[idxI(nx, ny, nz)] : temp(nx, ny, nz);
+                        ? self.t()[idxI(nx, ny, nz)] : temp(nx, ny, nz);
                 if (Math.abs(tn - t) >= 0.05F) thermal = true;
             }
         }
         if (thermal) { predCatHits[PC_THERMAL]++; any = true; }
         // Brush cohesion still draining.
-        if (self.anchor[at] != 0) { predCatHits[PC_ANCHOR]++; any = true; }
+        if (self.anchor()[at] != 0) { predCatHits[PC_ANCHOR]++; any = true; }
         // Elements with their own law are always eligible.
         if (isGravSource(id) || PortalManager.isPortal(id) || Voxels.isGel(id) || Voxels.isEnergy(id)
                 || id == Voxels.REDSTONE || Voxels.isWormSegment(id) || id == Voxels.ANT
@@ -519,11 +519,11 @@ public final class VoxelSim {
     /** Liquid funnel: steps requested, cells crossed through verified-empty space, stops. */
     public int liquidRequested, liquidEmptySteps, liquidDispStops, liquidCollisionStops;
 
-    public VoxelSim(VoxelBlockEntity self) {
+    public VoxelSim(FieldOwner self) {
         this(self, DEFAULT_N);
     }
 
-    public VoxelSim(VoxelBlockEntity self, int n) {
+    public VoxelSim(FieldOwner self, int n) {
         this.self = self;
         this.sn = n;
         this.snMask = n - 1;
@@ -538,9 +538,9 @@ public final class VoxelSim {
         this.gravSources = new int[ssize];
         // Stagger pressure work across neighbouring blocks so a crowded scene does not spike every
         // eighth tick. BlockPos hashes mix x/y/z well enough for an even 0-7 spread.
-        this.pressureCounter = self.getBlockPos() == null ? 0 : (self.getBlockPos().hashCode() & 7);
+        this.pressureCounter = self.blockPos() == null ? 0 : (self.blockPos().hashCode() & 7);
         // Same staggering for the air solve: without it every field solves on the same tick.
-        this.airCounter = self.getBlockPos() == null ? 0 : Math.floorMod(self.getBlockPos().hashCode(), 3);
+        this.airCounter = self.blockPos() == null ? 0 : Math.floorMod(self.blockPos().hashCode(), 3);
     }
 
     private int airN() { return Math.max(1, sn / 4); }
@@ -569,13 +569,13 @@ public final class VoxelSim {
     }
 
     /** Wakes a still rainbow when its own temperature or pressure crosses the configured threshold. */
-    private static boolean activateRainbow(VoxelBlockEntity be, int i, int id, float temp, float pressure) {
-        if (!Voxels.rainbowVoxel(id) || be.rainbow[i] != RAINBOW_STATIC) return false;
+    private static boolean activateRainbow(FieldOwner be, int i, int id, float temp, float pressure) {
+        if (!Voxels.rainbowVoxel(id) || be.rainbow()[i] != RAINBOW_STATIC) return false;
         boolean hot = temp >= PowderConfig.RAINBOW_ACTIVATION_TEMP.get().floatValue();
         boolean squeezed = Math.abs(pressure) >= PowderConfig.RAINBOW_ACTIVATION_PRESSURE.get().floatValue();
         if (!hot && !squeezed) return false;
-        be.rainbow[i] = RAINBOW_ACTIVE;
-        be.colorVersion++;
+        be.rainbow()[i] = RAINBOW_ACTIVE;
+        be.bumpColorVersion();
         return true;
     }
 
@@ -604,7 +604,7 @@ public final class VoxelSim {
      * Stores an RGB override on a newly created product. The element being replaced is the best source;
      * when the product is written into an empty cell, the first touching fuel provides the colour.
      */
-    private void inheritSourceTint(VoxelBlockEntity be, int i, int x, int y, int z, int oldId, int product) {
+    private void inheritSourceTint(FieldOwner be, int i, int x, int y, int z, int oldId, int product) {
         if (!sourceColoredProduct(product)) {
             return; // keep existing tint when possible
         }
@@ -636,7 +636,7 @@ public final class VoxelSim {
         if (product == Voxels.FLAME) {
             int ft = Voxels.flameColor(source);
             if (ft != 0) {
-                be.tint[i] = VoxelBlockEntity.packTint(ft);
+                be.tint()[i] = VoxelBlockEntity.packTint(ft);
                 return;
             }
         }
@@ -645,12 +645,12 @@ public final class VoxelSim {
         if (rgb == 0) return;
         // Boost saturation/vibrancy for visible stains.
         rgb = vibrantTint(rgb);
-        int existing = VoxelBlockEntity.tintRgb(be.tint[i]);
+        int existing = VoxelBlockEntity.tintRgb(be.tint()[i]);
         if (existing != 0) {
             // Keep an existing stain dominant: products should not stack vivid colours into neon.
             rgb = mixTint(existing, rgb, 0.28F);
         }
-        be.tint[i] = VoxelBlockEntity.packTint(rgb & 0x00FFFFFF);
+        be.tint()[i] = VoxelBlockEntity.packTint(rgb & 0x00FFFFFF);
     }
 
     private static int vibrantTint(int rgb) {
@@ -687,20 +687,9 @@ public final class VoxelSim {
             } else if (self.sealed()) {
                 state[s] = 2;
             } else {
-                Level lv = self.getLevel();
-                BlockPos p = self.getBlockPos().offset(cx, cy, cz);
-                if (lv == null || lv.isOutsideBuildHeight(p) || !lv.hasChunkAt(p)) {
-                    state[s] = 2;
-                } else {
-                    BlockEntity be = lv.getBlockEntity(p);
-                    if (be instanceof DustBlockEntity d) {
-                        cells[s] = d;
-                        state[s] = 3;
-                    } else {
-                        BlockState bs = lv.getBlockState(p);
-                        state[s] = (byte) ((bs.isAir() || bs.is(ModBlocks.DUST.get())) ? 1 : 2);
-                    }
-                }
+                int st = self.neighbourState(cx, cy, cz);
+                state[s] = (byte) st;
+                if (st == 3) cells[s] = self.neighbourField(cx, cy, cz);
             }
         }
         return state[s];
@@ -708,7 +697,7 @@ public final class VoxelSim {
 
     private int get(int x, int y, int z) {
         int st = look(x, y, z);
-        if (st == 3) return cells[lastSlot].c[idxI(x & snMask, y & snMask, z & snMask)];
+        if (st == 3) return cells[lastSlot].c()[idxI(x & snMask, y & snMask, z & snMask)];
         return st == 1 ? 0 : -1;
     }
 
@@ -746,17 +735,17 @@ public final class VoxelSim {
     }
 
     private float temp(int x, int y, int z) {
-        if (look(x, y, z) == 3) return cells[lastSlot].t[idxI(x & snMask, y & snMask, z & snMask)];
+        if (look(x, y, z) == 3) return cells[lastSlot].t()[idxI(x & snMask, y & snMask, z & snMask)];
         return AMBIENT;
     }
 
     private void setTemp(int x, int y, int z, float v) {
         if (look(x, y, z) == 3) {
             int i = idxI(x & snMask, y & snMask, z & snMask);
-            if (Math.abs(cells[lastSlot].t[i] - v) > 2.0F) cells[lastSlot].colorVersion++;
+            if (Math.abs(cells[lastSlot].t()[i] - v) > 2.0F) cells[lastSlot].bumpColorVersion();
             // Flush denormal residue: repeated tiny heat exchanges otherwise leave values like
             // 1e-39 behind, and denormal arithmetic is slow on many CPUs.
-            cells[lastSlot].t[i] = nz(v);
+            cells[lastSlot].t()[i] = nz(v);
         }
     }
 
@@ -771,10 +760,10 @@ public final class VoxelSim {
         // lifetime and stay put, while the tail dims to cyan-black and then disappears.
         if (id == Voxels.WALL_ENERGY) {
             int at = idxI(x, y, z);
-            int fade = self.life[at] & 0xFF;
+            int fade = self.life()[at] & 0xFF;
             // Walls saved by an older build have no lifetime but still carry the exact Tron tint.
             // Only those age out; a player-placed energy wall with an inherited colour stays.
-            if (fade == 0 && VoxelBlockEntity.tintRgb(self.tint[at]) == (Voxels.color(Voxels.TRON) & 0xFFFFFF)) {
+            if (fade == 0 && VoxelBlockEntity.tintRgb(self.tint()[at]) == (Voxels.color(Voxels.TRON) & 0xFFFFFF)) {
                 fade = TRON_TRAIL_LIFE;
             }
             if (fade > 0) {
@@ -783,7 +772,7 @@ public final class VoxelSim {
                     put(x, y, z, 0, AMBIENT);
                     return;
                 }
-                self.life[at] = (byte) fade;
+                self.life()[at] = (byte) fade;
                 float glow = 0.30F + 0.70F * (fade / (float) TRON_TRAIL_LIFE);
                 int c = Voxels.color(Voxels.TRON);
                 int r = (int) (((c >> 16) & 0xFF) * glow);
@@ -806,16 +795,16 @@ public final class VoxelSim {
 
     /** Particle-owned pressure (-100..100), read from whichever voxel block holds this cell. */
     private float pressure(int x, int y, int z) {
-        if (look(x, y, z) == 3) return cells[lastSlot].press[idxI(x & snMask, y & snMask, z & snMask)];
+        if (look(x, y, z) == 3) return cells[lastSlot].press()[idxI(x & snMask, y & snMask, z & snMask)];
         return 0.0F;
     }
 
     private void setPressure(int x, int y, int z, float v) {
         if (look(x, y, z) == 3) {
             int i = idxI(x & snMask, y & snMask, z & snMask);
-            if (Math.abs(cells[lastSlot].press[i] - v) > 0.5F) cells[lastSlot].colorVersion++;
+            if (Math.abs(cells[lastSlot].press()[i] - v) > 0.5F) cells[lastSlot].bumpColorVersion();
             float nv = clampPressure(v);
-            cells[lastSlot].press[i] = Math.abs(nv) < DENORM ? 0.0F : nv;
+            cells[lastSlot].press()[i] = Math.abs(nv) < DENORM ? 0.0F : nv;
         }
     }
 
@@ -837,49 +826,27 @@ public final class VoxelSim {
     }
 
     private int sourceDist(int x, int y, int z) {
-        if (look(x, y, z) == 3) return cells[lastSlot].src[idxI(x & snMask, y & snMask, z & snMask)] & 0xFF;
+        if (look(x, y, z) == 3) return cells[lastSlot].src()[idxI(x & snMask, y & snMask, z & snMask)] & 0xFF;
         return 0;
     }
 
-    /** Per-tick new-field creation budget (proliferation guard, see VoxelBlockEntity.totalFieldCount). */
-    private static long createTick = -1L;
-    private static int createCount;
-
     /** The cell holding these coordinates, creating dust there if it is empty space. */
-    private VoxelBlockEntity ensure(int x, int y, int z) {
+    private FieldOwner ensure(int x, int y, int z) {
         int st = look(x, y, z);
         if (st == 3) return cells[lastSlot];
         if (st != 1) return null;
-        // Hard caps: total live fields, and creations per game tick. Beyond either, the swap/put
-        // simply aborts (callers already handle null) instead of allocating another ~250 KB field.
-        if (VoxelBlockEntity.totalFieldCount >= PowderConfig.MAX_DUST_FIELDS.get()) return null;
-        Level lv0 = self.getLevel();
-        if (lv0 != null) {
-            long gt = lv0.getGameTime();
-            if (gt != createTick) {
-                createTick = gt;
-                createCount = 0;
-            }
-            if (createCount >= 64) return null;
-            createCount++;
-        }
         int s = lastSlot;
-        Level lv = lv0;
-        BlockPos p = self.getBlockPos().offset(Math.floorDiv(x, sn), Math.floorDiv(y, sn), Math.floorDiv(z, sn));
-        lv.setBlock(p, ModBlocks.DUST.get().defaultBlockState(), 3);
-        BlockEntity be = lv.getBlockEntity(p);
-        if (be instanceof DustBlockEntity d) {
-            // A particle crossing into this cell carries the original spray's range with it.
-            d.inheritOrigin(self);
-            // ...and the source field's runtime eligibility: no load stagger for fields that
-            // are created by movement rather than loaded from disk.
-            d.inheritRuntimeEligibility(self);
-            cells[s] = d;
-            state[s] = 3;
-            return d;
+        // Hard caps (total live fields, creations per game tick) live in the owner's
+        // ensureNeighbourField; beyond them this simply aborts (callers handle null).
+        FieldOwner created = self.ensureNeighbourField(
+                Math.floorDiv(x, sn), Math.floorDiv(y, sn), Math.floorDiv(z, sn));
+        if (created == null) {
+            state[s] = 2;
+            return null;
         }
-        state[s] = 2;
-        return null;
+        cells[s] = created;
+        state[s] = 3;
+        return created;
     }
 
     /**
@@ -905,38 +872,38 @@ public final class VoxelSim {
         // Smoke is visually heavy and tends to clot: only half of the would-be smoke lands.
         if (id == Voxels.SMOKE && r != null && r.nextBoolean()) return;
         if (id == 0 && look(x, y, z) != 3) return;
-        VoxelBlockEntity be = ensure(x, y, z);
+        FieldOwner be = ensure(x, y, z);
         if (be == null) return;
         int lx = Math.floorMod(x, sn), ly = Math.floorMod(y, sn), lz = Math.floorMod(z, sn);
         int i = idxI(lx, ly, lz);
-        if (be instanceof GravityAntiWellBlockEntity gw && gw.isProtected(lx, ly, lz)) return;
-        int oldId = be.c[i];
+        if (be.isProtectedCell(lx, ly, lz)) return;
+        int oldId = be.c()[i];
         be.setCell(i, id);
         writesThisStep++;
         inheritSourceTint(be, i, x, y, z, oldId, id);
-        be.t[i] = temp;
-        be.life[i] = (byte) Voxels.lifeUnits(id);
-        be.exposure[i] = Voxels.isEnergy(id) ? (byte) 6 : (byte) 0;
-        be.drops[i] = 0;
-        be.press[i] = clampPressure(pressure);
-        be.src[i] = (byte) Math.max(0, Math.min(255, source));
-        be.srcVersion++;
-        be.rainbow[i] = rainbowState(id, temp, be.press[i], fromReaction);
-        be.anchor[i] = 0;
-        be.vx[i] = 0.0F; be.vy[i] = 0.0F; be.vz[i] = 0.0F;
-        be.fallVel[i] = 0.0F;
-        be.fallFrac[i] = 0.0F;
-        be.heading[i] = 0;
-        be.cameFrom[i] = 0; // newly placed element: no arrival history
-        be.dispFlag[i] = 0;
+        be.t()[i] = temp;
+        be.life()[i] = (byte) Voxels.lifeUnits(id);
+        be.exposure()[i] = Voxels.isEnergy(id) ? (byte) 6 : (byte) 0;
+        be.drops()[i] = 0;
+        be.press()[i] = clampPressure(pressure);
+        be.src()[i] = (byte) Math.max(0, Math.min(255, source));
+        be.bumpSrcVersion();
+        be.rainbow()[i] = rainbowState(id, temp, be.press()[i], fromReaction);
+        be.anchor()[i] = 0;
+        be.vx()[i] = 0.0F; be.vy()[i] = 0.0F; be.vz()[i] = 0.0F;
+        be.fallVel()[i] = 0.0F;
+        be.fallFrac()[i] = 0.0F;
+        be.heading()[i] = 0;
+        be.cameFrom()[i] = 0; // newly placed element: no arrival history
+        be.dispFlag()[i] = 0;
         be.touch();
         noteReactionChange(x, y, z, id);
         if (Voxels.isFireElement(id)) notePortalIgnition(be, x, y, z);
-        if (PortalManager.isPortal(id) && self.getLevel() instanceof net.minecraft.server.level.ServerLevel sl) {
-            PortalManager.registerAuto(sl, be.getBlockPos(), id);
+        if (PortalManager.isPortal(id) && self.level() instanceof net.minecraft.server.level.ServerLevel sl) {
+            PortalManager.registerAuto(sl, be.blockPos(), id);
         }
-        be.portalCd[i] = 0;
-        if (be != self) VoxelBlockEntity.wakeNeighbour(be);
+        be.portalCd()[i] = 0;
+        if (be != self) be.wakeFromNeighbour();
         changed = true;
     }
 
@@ -956,36 +923,36 @@ public final class VoxelSim {
     /** Change what a voxel is but keep its temperature. */
     private void morph(int x, int y, int z, int id) {
         if (id == Voxels.WATER_ELEMENT && skipWaterSpawn()) return;
-        VoxelBlockEntity be = ensure(x, y, z);
+        FieldOwner be = ensure(x, y, z);
         if (be == null) return;
         int lx = Math.floorMod(x, sn), ly = Math.floorMod(y, sn), lz = Math.floorMod(z, sn);
         int i = idxI(lx, ly, lz);
-        if (be instanceof GravityAntiWellBlockEntity gw && gw.isProtected(lx, ly, lz)) return;
-        int oldId = be.c[i];
-        int oldPressure = Math.round(be.press[i]);
-        int oldSource = be.src[i] & 0xFF;
+        if (be.isProtectedCell(lx, ly, lz)) return;
+        int oldId = be.c()[i];
+        int oldPressure = Math.round(be.press()[i]);
+        int oldSource = be.src()[i] & 0xFF;
         be.setCell(i, id);
         writesThisStep++;
         inheritSourceTint(be, i, x, y, z, oldId, id);
-        be.life[i] = (byte) Voxels.lifeUnits(id);
-        be.exposure[i] = Voxels.isEnergy(id) ? (byte) 6 : (byte) 0;
+        be.life()[i] = (byte) Voxels.lifeUnits(id);
+        be.exposure()[i] = Voxels.isEnergy(id) ? (byte) 6 : (byte) 0;
         // Pressure and source distance belong to the matter, so a phase/reaction keeps both.
-        be.press[i] = clampPressure(oldPressure);
-        be.src[i] = (byte) oldSource;
+        be.press()[i] = clampPressure(oldPressure);
+        be.src()[i] = (byte) oldSource;
         // A morph is a phase change or reaction, so it counts as activation for a new rainbow voxel.
-        be.rainbow[i] = rainbowState(id, be.t[i], be.press[i], true);
-        be.anchor[i] = 0;
-        be.vx[i] = 0.0F; be.vy[i] = 0.0F; be.vz[i] = 0.0F;
-        be.fallVel[i] = 0.0F;
-        be.fallFrac[i] = 0.0F;
-        be.heading[i] = 0;
-        be.cameFrom[i] = 0; // morphed element: no arrival history
-        be.dispFlag[i] = 0;
-        be.portalCd[i] = 0;
+        be.rainbow()[i] = rainbowState(id, be.t()[i], be.press()[i], true);
+        be.anchor()[i] = 0;
+        be.vx()[i] = 0.0F; be.vy()[i] = 0.0F; be.vz()[i] = 0.0F;
+        be.fallVel()[i] = 0.0F;
+        be.fallFrac()[i] = 0.0F;
+        be.heading()[i] = 0;
+        be.cameFrom()[i] = 0; // morphed element: no arrival history
+        be.dispFlag()[i] = 0;
+        be.portalCd()[i] = 0;
         be.touch();
         noteReactionChange(x, y, z, id);
         if (Voxels.isFireElement(id)) notePortalIgnition(be, x, y, z);
-        if (be != self) VoxelBlockEntity.wakeNeighbour(be);
+        if (be != self) be.wakeFromNeighbour();
         changed = true;
     }
 
@@ -993,9 +960,9 @@ public final class VoxelSim {
      * A loose fire voxel touching a vanilla-glass frame lights the portal too, not just a held fire item.
      * The check is cheap because only fire-type products call it.
      */
-    private void notePortalIgnition(VoxelBlockEntity be, int x, int y, int z) {
-        if (!(be.getLevel() instanceof ServerLevel level)) return;
-        BlockPos base = be.getBlockPos();
+    private void notePortalIgnition(FieldOwner be, int x, int y, int z) {
+        if (!(be.level() instanceof ServerLevel level)) return;
+        BlockPos base = be.blockPos();
         int wx = base.getX() * sn + Math.floorMod(x, sn);
         int wy = base.getY() * sn + Math.floorMod(y, sn);
         int wz = base.getZ() * sn + Math.floorMod(z, sn);
@@ -1009,173 +976,191 @@ public final class VoxelSim {
         }
     }
 
-    private void swap(int x, int y, int z, int tx, int ty, int tz) {
+    /** Direction of a straight multi-cell move along one axis, or -1 (jumpDown cameFrom stamps). */
+    private static int straightDir(int dx, int dy, int dz) {
+        if (dy == 0 && dz == 0 && dx != 0) return dirIndex(Integer.signum(dx), 0, 0);
+        if (dx == 0 && dz == 0 && dy != 0) return dirIndex(0, Integer.signum(dy), 0);
+        if (dx == 0 && dy == 0 && dz != 0) return dirIndex(0, 0, Integer.signum(dz));
+        return -1;
+    }
+
+    /** @return true when the two cells actually exchanged (false on any refusal). */
+    private boolean swap(int x, int y, int z, int tx, int ty, int tz) {
         swapCalls++;
-        VoxelBlockEntity a = ensure(x, y, z);
-        VoxelBlockEntity b = ensure(tx, ty, tz);
-        if (a == null || b == null) return;
+        FieldOwner a = ensure(x, y, z);
+        FieldOwner b = ensure(tx, ty, tz);
+        if (a == null || b == null) return false;
         int an = a.simN(), bn = b.simN();
         int ax = Math.floorMod(x, an), ay = Math.floorMod(y, an), az = Math.floorMod(z, an);
         int bx = Math.floorMod(tx, bn), by = Math.floorMod(ty, bn), bz = Math.floorMod(tz, bn);
         int i = a.idx(ax, ay, az);
         int j = b.idx(bx, by, bz);
-        if (a instanceof GravityAntiWellBlockEntity gw && gw.isProtected(ax, ay, az)) return;
-        if (b instanceof GravityAntiWellBlockEntity gw && gw.isProtected(bx, by, bz)) return;
-        short movedId = a.c[i];
-        boolean targetWasEmpty = b.c[j] == 0;
+        if (a.isProtectedCell(ax, ay, az)) return false;
+        if (b.isProtectedCell(bx, by, bz)) return false;
+        short movedId = a.c()[i];
+        boolean targetWasEmpty = b.c()[j] == 0;
         // Grav sources are stable wells: ordinary matter must not displace them.
         int movedInt = movedId;
-        int targetInt = b.c[j];
-        if (!isGravSource(movedInt) && isGravSource(targetInt)) return;
+        int targetInt = b.c()[j];
+        if (!isGravSource(movedInt) && isGravSource(targetInt)) return false;
         int d = dirIndex(tx - x, ty - y, tz - z);
         // Anti-oscillation (original one-refusal rule): refuse once to step straight back
         // into the empty cell we just left, then clear - the bounce breaks but flow can
         // never jam permanently, because the very next attempt proceeds.
-        if (d >= 0 && targetWasEmpty && a.cameFrom[i] == d + 1) { a.cameFrom[i] = 0; return; }
+        if (d >= 0 && targetWasEmpty && a.cameFrom()[i] == d + 1) { a.cameFrom()[i] = 0; return false; }
 
-        short tc = b.c[j]; b.setCell(j, movedId); a.setCell(i, tc);
+        short tc = b.c()[j]; b.setCell(j, movedId); a.setCell(i, tc);
         writesThisStep++;
-        float tt = b.t[j]; b.t[j] = a.t[i]; a.t[i] = tt;
-        byte tl = b.life[j]; b.life[j] = a.life[i]; a.life[i] = tl;
-        byte te = b.exposure[j]; b.exposure[j] = a.exposure[i]; a.exposure[i] = te;
-        byte td = b.drops[j]; b.drops[j] = a.drops[i]; a.drops[i] = td;
-        float tp = b.press[j]; b.press[j] = a.press[i]; a.press[i] = tp;
-        byte ts = b.src[j]; b.src[j] = a.src[i]; a.src[i] = ts;
-        byte tr = b.rainbow[j]; b.rainbow[j] = a.rainbow[i]; a.rainbow[i] = tr;
-        int ti = b.tint[j]; b.tint[j] = a.tint[i]; a.tint[i] = ti;
-        short ta = b.anchor[j]; b.anchor[j] = a.anchor[i]; a.anchor[i] = ta;
-        byte tw = b.wet[j]; b.wet[j] = a.wet[i]; a.wet[i] = tw;
-        byte tq = b.charge[j]; b.charge[j] = a.charge[i]; a.charge[i] = tq;
-        float tf = b.fallVel[j]; b.fallVel[j] = a.fallVel[i]; a.fallVel[i] = tf;
-        float tfr = b.fallFrac[j]; b.fallFrac[j] = a.fallFrac[i]; a.fallFrac[i] = tfr;
-        byte th = b.heading[j]; b.heading[j] = a.heading[i]; a.heading[i] = th;
-        byte tpc = b.portalCd[j]; b.portalCd[j] = a.portalCd[i]; a.portalCd[i] = tpc;
+        float tt = b.t()[j]; b.t()[j] = a.t()[i]; a.t()[i] = tt;
+        byte tl = b.life()[j]; b.life()[j] = a.life()[i]; a.life()[i] = tl;
+        byte te = b.exposure()[j]; b.exposure()[j] = a.exposure()[i]; a.exposure()[i] = te;
+        byte td = b.drops()[j]; b.drops()[j] = a.drops()[i]; a.drops()[i] = td;
+        float tp = b.press()[j]; b.press()[j] = a.press()[i]; a.press()[i] = tp;
+        byte ts = b.src()[j]; b.src()[j] = a.src()[i]; a.src()[i] = ts;
+        byte tr = b.rainbow()[j]; b.rainbow()[j] = a.rainbow()[i]; a.rainbow()[i] = tr;
+        int ti = b.tint()[j]; b.tint()[j] = a.tint()[i]; a.tint()[i] = ti;
+        short ta = b.anchor()[j]; b.anchor()[j] = a.anchor()[i]; a.anchor()[i] = ta;
+        byte tw = b.wet()[j]; b.wet()[j] = a.wet()[i]; a.wet()[i] = tw;
+        byte tq = b.charge()[j]; b.charge()[j] = a.charge()[i]; a.charge()[i] = tq;
+        float tf = b.fallVel()[j]; b.fallVel()[j] = a.fallVel()[i]; a.fallVel()[i] = tf;
+        float tfr = b.fallFrac()[j]; b.fallFrac()[j] = a.fallFrac()[i]; a.fallFrac()[i] = tfr;
+        byte th = b.heading()[j]; b.heading()[j] = a.heading()[i]; a.heading()[i] = th;
+        byte tpc = b.portalCd()[j]; b.portalCd()[j] = a.portalCd()[i]; a.portalCd()[i] = tpc;
         // A liquid moving into open space is one pixel farther from its source; that distance drives
         // the renderer's shrinking pool edge. Swaps through other matter do not advance the source.
         if (targetWasEmpty && Voxels.kind(movedId) == Voxels.K.LIQUID) {
-            b.src[j] = (byte) Math.min(255, (b.src[j] & 0xFF) + 1);
-            b.srcVersion++;
+            b.src()[j] = (byte) Math.min(255, (b.src()[j] & 0xFF) + 1);
+            b.bumpSrcVersion();
         } else if (targetWasEmpty && (Voxels.kind(movedId) == Voxels.K.GAS || Voxels.isEnergy(movedId))
                 && movedId != Voxels.BIRD && movedId != Voxels.FISH
                 && !Voxels.isWormSegment(movedId) && !Voxels.isAntSegment(movedId)) {
             // Reaction gases/energy track travel distance so aging can decay far-travellers faster.
-            b.src[j] = (byte) Math.min(255, (b.src[j] & 0xFF) + 1);
-            b.srcVersion++;
+            b.src()[j] = (byte) Math.min(255, (b.src()[j] & 0xFF) + 1);
+            b.bumpSrcVersion();
         } else if (!targetWasEmpty && (Voxels.kind(movedId) == Voxels.K.GAS || Voxels.isEnergy(movedId))) {
             // Swapping through other gas used to hand the traveller the destination's low
             // distance, resetting it forever - only the leading edge ever aged out, so the
             // plume piled up behind it. Keep the larger distance on the mover.
-            int carried = Math.max(b.src[j] & 0xFF, a.src[i] & 0xFF);
-            b.src[j] = (byte) carried;
-            b.srcVersion++;
+            int carried = Math.max(b.src()[j] & 0xFF, a.src()[i] & 0xFF);
+            b.src()[j] = (byte) carried;
+            b.bumpSrcVersion();
         }
         // Any displacement breaks brush cohesion; the voxel is now settling/flowing on its own.
-        if (movedId != 0) b.anchor[j] = 0;
-        if (tc != 0) a.anchor[i] = 0;
+        if (movedId != 0) b.anchor()[j] = 0;
+        if (tc != 0) a.anchor()[i] = 0;
         // Remember the displacement for the velocity colour tint. The displaced voxel knows which way
         // it travelled; when something swaps back into the old cell it gets the opposite vector.
         float mx = tx - x, my = ty - y, mz = tz - z;
-        b.vx[j] = mx; b.vy[j] = my; b.vz[j] = mz;
-        a.vx[i] = -mx; a.vy[i] = -my; a.vz[i] = -mz;
-        if (d >= 0) {
-            b.cameFrom[j] = (byte) ((d ^ 1) + 1); // mover at j came from i
-            a.cameFrom[i] = (byte) (d + 1);       // displaced voxel at i came from j
+        b.vx()[j] = mx; b.vy()[j] = my; b.vz()[j] = mz;
+        a.vx()[i] = -mx; a.vy()[i] = -my; a.vz()[i] = -mz;
+        // Multi-cell straight jumps (jumpDown) also stamp arrival direction: leaving the
+        // destination's previous cameFrom in place later triggers a spurious one-refusal
+        // for the next occupant moving the same way.
+        int sd = d >= 0 ? d : straightDir(tx - x, ty - y, tz - z);
+        if (sd >= 0) {
+            b.cameFrom()[j] = (byte) ((sd ^ 1) + 1); // mover at j came from i
+            a.cameFrom()[i] = (byte) (sd + 1);       // displaced voxel at i came from j
         }
         // Swap stamps (vx above) are velocity-tint data only and must NOT fold into render
         // offsets: a voxel that swaps +1 then -1 within one step ends at home stamped -1,
         // which the client folded as a real 1-cell excursion every sync (the sawtooth
         // bounce). Only recordMotion net displacements set dispFlag (original semantics).
-        b.dispFlag[j] = 0;
-        a.dispFlag[i] = 0;
+        b.dispFlag()[j] = 0;
+        a.dispFlag()[i] = 0;
         if (reactionNeighboursReady) {
             noteReactionChange(tx, ty, tz, movedId);
             noteReactionChange(x, y, z, tc);
         }
-        a.moved[i] = moveStamp;
+        a.moved()[i] = moveStamp;
         mvX = tx;
         mvY = ty;
         mvZ = tz;
-        b.moved[j] = moveStamp;
+        b.moved()[j] = moveStamp;
         a.touch();
         b.touch();
-        if (a != self) VoxelBlockEntity.wakeNeighbour(a);
-        if (b != self) VoxelBlockEntity.wakeNeighbour(b);
+        if (a != self) a.wakeFromNeighbour();
+        if (b != self) b.wakeFromNeighbour();
         changed = true;
+        return true;
     }
 
     /** Same swap as above, but for two cells in this field: no cache lookup, block lookup or wake call. */
-    private void swapLocal(int x, int y, int z, int tx, int ty, int tz) {
+    private boolean swapLocal(int x, int y, int z, int tx, int ty, int tz) {
         int i = idxI(x, y, z), j = idxI(tx, ty, tz);
-        short movedId = self.c[i];
+        short movedId = self.c()[i];
         // Grav wells are immovable by swaps (same guard swap() has): without it, swapLocal
         // callers (orbit, catch-up fall, pulls) could displace a grain cell-by-cell.
-        if (!isGravSource(movedId) && isGravSource(self.c[j])) return;
-        boolean targetWasEmpty = self.c[j] == 0;
+        if (!isGravSource(movedId) && isGravSource(self.c()[j])) return false;
+        boolean targetWasEmpty = self.c()[j] == 0;
         int d = dirIndex(tx - x, ty - y, tz - z);
         // Anti-oscillation (original one-refusal rule, as in swap()): refuse once to step
         // straight back into the empty cell we just left (grav-hauled matter is exempt -
         // the pull must win over churn damping), then clear so flow never jams.
-        if (d >= 0 && targetWasEmpty && self.cameFrom[i] == d + 1 && !gravHeld(i)) {
-            self.cameFrom[i] = 0;
-            return;
+        if (d >= 0 && targetWasEmpty && self.cameFrom()[i] == d + 1 && !gravHeld(i)) {
+            self.cameFrom()[i] = 0;
+            return false;
         }
 
-        short tc = self.c[j]; self.setCell(j, movedId); self.setCell(i, tc);
+        short tc = self.c()[j]; self.setCell(j, movedId); self.setCell(i, tc);
         writesThisStep++;
-        float tt = self.t[j]; self.t[j] = self.t[i]; self.t[i] = tt;
-        byte tl = self.life[j]; self.life[j] = self.life[i]; self.life[i] = tl;
-        byte te = self.exposure[j]; self.exposure[j] = self.exposure[i]; self.exposure[i] = te;
-        byte td = self.drops[j]; self.drops[j] = self.drops[i]; self.drops[i] = td;
-        float tp = self.press[j]; self.press[j] = self.press[i]; self.press[i] = tp;
-        byte ts = self.src[j]; self.src[j] = self.src[i]; self.src[i] = ts;
-        byte tr = self.rainbow[j]; self.rainbow[j] = self.rainbow[i]; self.rainbow[i] = tr;
-        int ti = self.tint[j]; self.tint[j] = self.tint[i]; self.tint[i] = ti;
-        short ta = self.anchor[j]; self.anchor[j] = self.anchor[i]; self.anchor[i] = ta;
-        byte tw = self.wet[j]; self.wet[j] = self.wet[i]; self.wet[i] = tw;
-        byte tq = self.charge[j]; self.charge[j] = self.charge[i]; self.charge[i] = tq;
-        float tf = self.fallVel[j]; self.fallVel[j] = self.fallVel[i]; self.fallVel[i] = tf;
-        float tfr = self.fallFrac[j]; self.fallFrac[j] = self.fallFrac[i]; self.fallFrac[i] = tfr;
-        byte th = self.heading[j]; self.heading[j] = self.heading[i]; self.heading[i] = th;
-        byte tpc = self.portalCd[j]; self.portalCd[j] = self.portalCd[i]; self.portalCd[i] = tpc;
+        float tt = self.t()[j]; self.t()[j] = self.t()[i]; self.t()[i] = tt;
+        byte tl = self.life()[j]; self.life()[j] = self.life()[i]; self.life()[i] = tl;
+        byte te = self.exposure()[j]; self.exposure()[j] = self.exposure()[i]; self.exposure()[i] = te;
+        byte td = self.drops()[j]; self.drops()[j] = self.drops()[i]; self.drops()[i] = td;
+        float tp = self.press()[j]; self.press()[j] = self.press()[i]; self.press()[i] = tp;
+        byte ts = self.src()[j]; self.src()[j] = self.src()[i]; self.src()[i] = ts;
+        byte tr = self.rainbow()[j]; self.rainbow()[j] = self.rainbow()[i]; self.rainbow()[i] = tr;
+        int ti = self.tint()[j]; self.tint()[j] = self.tint()[i]; self.tint()[i] = ti;
+        short ta = self.anchor()[j]; self.anchor()[j] = self.anchor()[i]; self.anchor()[i] = ta;
+        byte tw = self.wet()[j]; self.wet()[j] = self.wet()[i]; self.wet()[i] = tw;
+        byte tq = self.charge()[j]; self.charge()[j] = self.charge()[i]; self.charge()[i] = tq;
+        float tf = self.fallVel()[j]; self.fallVel()[j] = self.fallVel()[i]; self.fallVel()[i] = tf;
+        float tfr = self.fallFrac()[j]; self.fallFrac()[j] = self.fallFrac()[i]; self.fallFrac()[i] = tfr;
+        byte th = self.heading()[j]; self.heading()[j] = self.heading()[i]; self.heading()[i] = th;
+        byte tpc = self.portalCd()[j]; self.portalCd()[j] = self.portalCd()[i]; self.portalCd()[i] = tpc;
         if (targetWasEmpty && Voxels.kind(movedId) == Voxels.K.LIQUID) {
-            self.src[j] = (byte) Math.min(255, (self.src[j] & 0xFF) + 1);
-            self.srcVersion++;
+            self.src()[j] = (byte) Math.min(255, (self.src()[j] & 0xFF) + 1);
+            self.bumpSrcVersion();
         } else if (targetWasEmpty && (Voxels.kind(movedId) == Voxels.K.GAS || Voxels.isEnergy(movedId))
                 && movedId != Voxels.BIRD && movedId != Voxels.FISH
                 && !Voxels.isWormSegment(movedId) && !Voxels.isAntSegment(movedId)) {
-            self.src[j] = (byte) Math.min(255, (self.src[j] & 0xFF) + 1);
-            self.srcVersion++;
+            self.src()[j] = (byte) Math.min(255, (self.src()[j] & 0xFF) + 1);
+            self.bumpSrcVersion();
         } else if (!targetWasEmpty && (Voxels.kind(movedId) == Voxels.K.GAS || Voxels.isEnergy(movedId))) {
             // Keep the travel distance when swapping through other gas (see swap()).
-            int carried = Math.max(self.src[j] & 0xFF, self.src[i] & 0xFF);
-            self.src[j] = (byte) carried;
-            self.srcVersion++;
+            int carried = Math.max(self.src()[j] & 0xFF, self.src()[i] & 0xFF);
+            self.src()[j] = (byte) carried;
+            self.bumpSrcVersion();
         }
-        if (movedId != 0) self.anchor[j] = 0;
-        if (tc != 0) self.anchor[i] = 0;
+        if (movedId != 0) self.anchor()[j] = 0;
+        if (tc != 0) self.anchor()[i] = 0;
         float mx = tx - x, my = ty - y, mz = tz - z;
-        self.vx[j] = nz(mx); self.vy[j] = nz(my); self.vz[j] = nz(mz);
-        self.vx[i] = nz(-mx); self.vy[i] = nz(-my); self.vz[i] = nz(-mz);
-        if (d >= 0) {
-            self.cameFrom[j] = (byte) ((d ^ 1) + 1);
-            self.cameFrom[i] = (byte) (d + 1);
+        self.vx()[j] = nz(mx); self.vy()[j] = nz(my); self.vz()[j] = nz(mz);
+        self.vx()[i] = nz(-mx); self.vy()[i] = nz(-my); self.vz()[i] = nz(-mz);
+        int sd = d >= 0 ? d : straightDir(tx - x, ty - y, tz - z);
+        if (sd >= 0) {
+            self.cameFrom()[j] = (byte) ((sd ^ 1) + 1);
+            self.cameFrom()[i] = (byte) (sd + 1);
         }
-        self.dispFlag[j] = 0;
-        self.dispFlag[i] = 0; // swap stamps never fold (see swap()); recordMotion sets it
+        self.dispFlag()[j] = 0;
+        self.dispFlag()[i] = 0; // swap stamps never fold (see swap()); recordMotion sets it
         if (reactionNeighboursReady) {
             noteReactionChange(tx, ty, tz, movedId);
             noteReactionChange(x, y, z, tc);
         }
-        self.moved[i] = moveStamp;
-        self.moved[j] = moveStamp;
+        self.moved()[i] = moveStamp;
+        self.moved()[j] = moveStamp;
         self.touch();
         changed = true;
+        return true;
     }
 
     /* ------------------------------------------------------------ stepping */
 
     public void step(RandomSource rnd) {
         r = rnd;
+        if (!beginStepEpoch()) return;
+        steppingFull = true;
         changed = false;
         busy = false;
         airBusy = false;
@@ -1191,10 +1176,10 @@ public final class VoxelSim {
         // Occupancy comes from the exact per-cell bitmap: 64 word popcounts instead of 4096 reads.
         // The layer walk itself keeps its original hashed order, which the physics is tuned around.
         int occupied = 0;
-        for (long w : self.occupancy) occupied += Long.bitCount(w);
+        for (long w : self.occupancy()) occupied += Long.bitCount(w);
         nonAir = occupied;
         if (occupied == 0) return;
-        if (self.gravCount > 0) {
+        if (self.gravCount() > 0) {
             nextGravGen();       // each GRAV cluster pulls once per step
             buildGravLists();    // cluster GRAV sources so one orb pulls from its centre
         }
@@ -1234,6 +1219,7 @@ public final class VoxelSim {
         if (gravTuning().enabled) orbitStep();
         if (gravTuning().enabled) gravityPostPasses();
         com.powdercraft.PerfProbe.end(com.powdercraft.PerfProbe.GRAV);
+        stepAboveNeighbourIfConnected();
         flushCounters();
         if (changed) busy = true;
     }
@@ -1245,6 +1231,8 @@ public final class VoxelSim {
      */
     public void stepMotion(RandomSource rnd) {
         r = rnd;
+        if (!beginStepEpoch()) return;
+        steppingFull = false;
         changed = false;
         busy = false;
         airBusy = false;
@@ -1253,7 +1241,7 @@ public final class VoxelSim {
         Arrays.fill(state, (byte) 0);
         Arrays.fill(passMoved, (byte) 0);
         int occupied = 0;
-        for (long w : self.occupancy) occupied += Long.bitCount(w);
+        for (long w : self.occupancy()) occupied += Long.bitCount(w);
         if (occupied == 0) return;
         SimTuning tuning = simTuning();
         simStride = tuning.simStride;
@@ -1275,6 +1263,7 @@ public final class VoxelSim {
         margolusParity ^= 1;
         margolusPass(margolusParity);
         com.powdercraft.PerfProbe.end(com.powdercraft.PerfProbe.MARGOLUS);
+        stepAboveNeighbourIfConnected();
         flushCounters();
         if (changed) busy = true;
     }
@@ -1287,24 +1276,24 @@ public final class VoxelSim {
      * settled pile sleeps until it is painted, heated, woken or a boundary opens.
      */
     public boolean settledFullField() {
-        if (self.gravCount != 0 || self.remainingVoxels() != self.c.length) return false;
+        if (self.gravCount() != 0 || self.occupiedCount() != self.c().length) return false;
         float amb = PowderConfig.ambientTemp();
         float ambP = PowderConfig.AMBIENT_PRESSURE.get().floatValue();
         int first = -1;
-        for (int i = 0; i < self.c.length; i++) {
-            int id = self.c[i];
+        for (int i = 0; i < self.c().length; i++) {
+            int id = self.c()[i];
             if (id == 0) return false;
             if (Voxels.kind(id) == Voxels.K.GAS || isGravSource(id) || isReactiveStatic(id)) return false;
             if (first < 0) first = id;
             else if (id != first) return false;
-            if (Math.abs(self.t[i] - amb) > 8.0F) return false;   // hot/cold: chemistry must keep running
+            if (Math.abs(self.t()[i] - amb) > 8.0F) return false;   // hot/cold: chemistry must keep running
             // Stored movement state would be silently discarded by sleeping.
-            if (self.fallVel[i] != 0.0F || self.fallFrac[i] != 0.0F) return false;
-            if (self.press[i] != 0.0F) return false;               // pressure solver still has work
+            if (self.fallVel()[i] != 0.0F || self.fallFrac()[i] != 0.0F) return false;
+            if (self.press()[i] != 0.0F) return false;               // pressure solver still has work
         }
         // Active air movement (pressure offset or wind) keeps the field awake.
-        for (int ch = 0; ch < Math.min(4, self.air.length); ch++) {
-            for (float v : self.air[ch]) {
+        for (int ch = 0; ch < Math.min(4, self.air().length); ch++) {
+            for (float v : self.air()[ch]) {
                 if (ch == 0 ? Math.abs(v - ambP) > 0.01F : v != 0.0F) return false;
             }
         }
@@ -1318,22 +1307,22 @@ public final class VoxelSim {
      * the caller additionally requires many consecutive write-free steps.
      */
     public boolean settledMixedField() {
-        if (self.gravCount != 0 || self.gravitonCount != 0) return false;
+        if (self.gravCount() != 0 || self.gravitonCount() != 0) return false;
         float amb = PowderConfig.ambientTemp();
         float ambP = PowderConfig.AMBIENT_PRESSURE.get().floatValue();
-        for (int i = 0; i < self.c.length; i++) {
-            int id = self.c[i];
+        for (int i = 0; i < self.c().length; i++) {
+            int id = self.c()[i];
             if (id == 0) continue;
             if (id >= CAN_REACT.length || CAN_REACT[id]) return false; // contact chemistry could fire
             if (Voxels.kind(id) == Voxels.K.GAS) return false;         // gases drift
             if (isGravSource(id) || isReactiveStatic(id)) return false;
-            if (Math.abs(self.t[i] - amb) > 8.0F) return false;        // thermal activity
-            if (self.fallVel[i] != 0.0F || self.fallFrac[i] != 0.0F) return false; // stored motion
-            if (self.press[i] != 0.0F) return false;                   // pressure work
-            if (self.anchor[i] != 0) return false;                     // pending cohesion
+            if (Math.abs(self.t()[i] - amb) > 8.0F) return false;        // thermal activity
+            if (self.fallVel()[i] != 0.0F || self.fallFrac()[i] != 0.0F) return false; // stored motion
+            if (self.press()[i] != 0.0F) return false;                   // pressure work
+            if (self.anchor()[i] != 0) return false;                     // pending cohesion
         }
-        for (int ch = 0; ch < Math.min(4, self.air.length); ch++) {
-            for (float v : self.air[ch]) {
+        for (int ch = 0; ch < Math.min(4, self.air().length); ch++) {
+            for (float v : self.air()[ch]) {
                 if (ch == 0 ? Math.abs(v - ambP) > 0.01F : v != 0.0F) return false;
             }
         }
@@ -1347,13 +1336,13 @@ public final class VoxelSim {
      * covers them too.
      */
     private boolean boundariesClosed() {
-        Level lv = self.getLevel();
+        Level lv = self.level();
         if (lv == null) return false;
-        BlockPos base = self.getBlockPos();
+        BlockPos base = self.blockPos();
         int n = sn;
         for (int d = 0; d < 6; d++) {
             BlockPos np = base.offset(DX[d], DY[d], DZ[d]);
-            VoxelBlockEntity nv = lv.getBlockEntity(np) instanceof VoxelBlockEntity v ? v : null;
+            FieldOwner nv = lv.getBlockEntity(np) instanceof FieldOwner v ? v : null;
             if (nv == null) {
                 BlockState bs = lv.getBlockState(np);
                 if ((bs.isAir() || bs.canBeReplaced()) && faceHasOccupied(d)) return false;
@@ -1371,12 +1360,12 @@ public final class VoxelSim {
                     int ox = axis == 0 ? ourLayer : u;
                     int oy = axis == 1 ? ourLayer : (axis == 0 ? u : v);
                     int oz = axis == 2 ? ourLayer : v;
-                    int oid = self.c[ox + n * (oy + n * oz)];
+                    int oid = self.c()[ox + n * (oy + n * oz)];
                     if (oid == 0) continue;
                     int nx = axis == 0 ? nLayer : u;
                     int ny = axis == 1 ? nLayer : (axis == 0 ? u : v);
                     int nz = axis == 2 ? nLayer : v;
-                    int nid = nv.c[nx + nn * (ny + nn * nz)];
+                    int nid = nv.c()[nx + nn * (ny + nn * nz)];
                     if (nid == 0) return false;                          // empty: we could move in
                     if (Voxels.sinkWeight(nid) < Voxels.sinkWeight(oid)) return false; // lighter: we could sink
                 }
@@ -1394,7 +1383,7 @@ public final class VoxelSim {
                 int x = axis == 0 ? layer : u;
                 int y = axis == 1 ? layer : (axis == 0 ? u : v);
                 int z = axis == 2 ? layer : v;
-                if (self.c[x + sn * (y + sn * z)] != 0) return true;
+                if (self.c()[x + sn * (y + sn * z)] != 0) return true;
             }
         }
         return false;
@@ -1406,6 +1395,18 @@ public final class VoxelSim {
 
     /** Epoch (game tick * 64 + pass) this field's passMoved data belongs to. */
     public long passEpoch = -1L;
+
+    /** Last epoch this sim actually stepped (double-step guard for dependency ordering). */
+    private long lastStepEpoch = Long.MIN_VALUE;
+    /** True while this sim is running a full chemistry pass (vs movement-only). */
+    private boolean steppingFull;
+
+    /** Claims this pass epoch; false when this sim already stepped under it. */
+    private boolean beginStepEpoch() {
+        if (passEpoch == lastStepEpoch) return false;
+        lastStepEpoch = passEpoch;
+        return true;
+    }
 
     public void setMoveEpoch(long epoch) {
         passEpoch = epoch;
@@ -1483,7 +1484,7 @@ public final class VoxelSim {
 
     /** True if any voxel carries nonzero pressure (gate for the 4096x6 diffusion pass). */
     private boolean anyPressure() {
-        for (float p : self.press) if (p != 0.0F) return true;
+        for (float p : self.press()) if (p != 0.0F) return true;
         return false;
     }
 
@@ -1493,10 +1494,10 @@ public final class VoxelSim {
             for (int z = 0; z < sn; z++) {
                 for (int x = 0; x < sn; x++) {
                     int at = idxI(x, y, z);
-                    int id = self.c[at];
+                    int id = self.c()[at];
                     if (id == 0) continue;
-                    float p = self.press[at];
-                    float t = self.t[at];
+                    float p = self.press()[at];
+                    float t = self.t()[at];
                     Voxels.K kind = Voxels.kind(id);
                     float sum = 0.0F;
                     int n = 0;
@@ -1504,8 +1505,8 @@ public final class VoxelSim {
                         int nx = x + DX[d], ny = y + DY[d], nz = z + DZ[d];
                         if (nx >= 0 && nx < sn && ny >= 0 && ny < sn && nz >= 0 && nz < sn) {
                             int ni = idxI(nx, ny, nz);
-                            if (self.c[ni] <= 0) continue;
-                            sum += self.press[ni];
+                            if (self.c()[ni] <= 0) continue;
+                            sum += self.press()[ni];
                             n++;
                         } else {
                             if (get(nx, ny, nz) <= 0) continue;
@@ -1537,13 +1538,13 @@ public final class VoxelSim {
                     if (settledLiquid) next = 0.0F;
                     float change = Math.abs(next - p);
                     if (change > 0.01F) {
-                        self.press[at] = next;
-                        self.colorVersion++;
+                        self.press()[at] = next;
+                        self.bumpColorVersion();
                         if (change > 0.03F) active = true;
                     } else if (p != 0.0F && next == 0.0F) {
-                        self.press[at] = 0.0F;
+                        self.press()[at] = 0.0F;
                     }
-                    if (activateRainbow(self, at, id, self.t[at], self.press[at])) active = true;
+                    if (activateRainbow(self, at, id, self.t()[at], self.press()[at])) active = true;
                 }
             }
         }
@@ -1563,8 +1564,8 @@ public final class VoxelSim {
                 int rowStart = y * sn + z * plane;
                 int w0 = rowStart >> 6;
                 int w1 = (rowStart + sn - 1) >> 6;
-                for (int w = w0; w <= w1 && w < self.occupancy.length; w++) {
-                    any |= gasPass ? self.gasOcc[w] : (self.occupancy[w] & ~self.gasOcc[w]);
+                for (int w = w0; w <= w1 && w < self.occupancy().length; w++) {
+                    any |= gasPass ? self.gasOcc()[w] : (self.occupancy()[w] & ~self.gasOcc()[w]);
                 }
             }
             if (any == 0L) return;
@@ -1588,7 +1589,7 @@ public final class VoxelSim {
                 x = k % sn; z = k / sn;
                 at = idxI(x, y, z);
             }
-            int id = self.c[at];
+            int id = self.c()[at];
             if (id == 0) continue;
             layerVisits++;
             boolean slSample = (layerVisits & SL_MASK) == 0; // 1 in 512 voxels
@@ -1596,7 +1597,7 @@ public final class VoxelSim {
             predExamined++;
             if ((layerVisits & PRED_MASK) == 0) predicateProbe(id, kind, x, y, z, at);
             if ((kind == Voxels.K.GAS) != gasPass) continue;
-            if (self.moved[at] == moveStamp) continue;
+            if (self.moved()[at] == moveStamp) continue;
             // Only the scheduled stripe runs the full rule set. Every other loose voxel still
             // takes its straight-down move: if a falling voxel moves while the ones above it are
             // frozen, a plume shears into detached horizontal sheets of material.
@@ -1623,14 +1624,14 @@ public final class VoxelSim {
             long slTp = slSample ? System.nanoTime() : 0L;
             heat(id, x, y, z, tuning);
             if (slSample) { long now = System.nanoTime(); slHeatNs += now - slTp; slHeatN++; slTp = now; }
-            if ((stepCounter & 7) == 0 || isWaterLike(id) || self.charge[at] != 0 || self.wet[at] != 0) {
+            if ((stepCounter & 7) == 0 || isWaterLike(id) || self.charge()[at] != 0 || self.wet()[at] != 0) {
                 if (r.nextInt(isWaterLike(id) ? 4 : 10) == 0) tickWetCharge(id, x, y, z, at);
             }
             // Event-driven Mekanism handoff: fire/lava/top up a nearby evaporation plant, and steam
             // near a condenser is returned to the plant as water. Sampled rarely so a packed field
             // never scans the whole device radius every voxel every tick.
-            if (self.getLevel() instanceof ServerLevel steamLevel && r.nextInt(120) == 0) {
-                BlockPos steamPos = self.getBlockPos();
+            if (self.level() instanceof ServerLevel steamLevel && r.nextInt(120) == 0) {
+                BlockPos steamPos = self.blockPos();
                 if (id == Voxels.FLAME || id == Voxels.LAVA_ELEMENT || id == Voxels.HEATER) {
                     try { SteamLoop.heat(steamLevel, steamPos, false); } catch (Throwable ignored) {}
                 } else if (id == Voxels.STEAM
@@ -1682,12 +1683,12 @@ public final class VoxelSim {
             // (rust, slow decay). Those run at half cadence; contact chemistry needs a changed
             // neighbour and is unaffected. Out-of-field neighbours count as dirty (cross-field
             // chemistry lives at the seams).
-            boolean quiet = self.moved[at] != moveStamp;
+            boolean quiet = self.moved()[at] != moveStamp;
             if (quiet) {
                 for (int dd = 0; dd < 6; dd++) {
                     int nx = x + DX[dd], ny = y + DY[dd], nz = z + DZ[dd];
                     if (nx < 0 || nx >= sn || ny < 0 || ny >= sn || nz < 0 || nz >= sn
-                            || self.moved[idxI(nx, ny, nz)] == moveStamp) { quiet = false; break; }
+                            || self.moved()[idxI(nx, ny, nz)] == moveStamp) { quiet = false; break; }
                 }
             }
             boolean rxDue = !quiet || (((x * 73856093) ^ (y * 19349663) ^ (z * 83492791)) & 1) == 0;
@@ -2067,11 +2068,11 @@ public final class VoxelSim {
     /** Resolves the vertical pair (x,y,z)-(x,y+1,z) inside a block: the heavier voxel sinks. */
     private void margolusPair(int x, int y, int z) {
         int ai = idxI(x, y, z), bi = idxI(x, y + 1, z);
-        int a = self.c[ai], b = self.c[bi];
+        int a = self.c()[ai], b = self.c()[bi];
         if (b == 0) return;
         if (!margolusMovable(a) || !margolusMovable(b)) return;
-        if (self.moved[ai] == moveStamp || self.moved[bi] == moveStamp) return;
-        if (self.anchor[ai] != 0 || self.anchor[bi] != 0) return;
+        if (self.moved()[ai] == moveStamp || self.moved()[bi] == moveStamp) return;
+        if (self.anchor()[ai] != 0 || self.anchor()[bi] != 0) return;
         if (gravHeld(ai) || gravHeld(bi)) return;
         int wa = a == 0 ? 0 : Voxels.sinkWeight(a);
         int wb = Voxels.sinkWeight(b);
@@ -2092,7 +2093,7 @@ public final class VoxelSim {
     private void heat(int id, int x, int y, int z, SimTuning tuning) {
         if (!tuning.heatSimulation) return;
         int at = idxI(x, y, z);
-        float t = self.t[at];
+        float t = self.t()[at];
         if (id == Voxels.HEATER) t = 600.0F;
         else if (id == Voxels.FLAME) {
             // Oxy-fuel tier: flame in air floors at 700C (lossy open flame); bathing in oxygen
@@ -2112,7 +2113,7 @@ public final class VoxelSim {
         // Local-neighbour fast path: most heat exchanges stay inside the field; avoid the
         // cross-field look() in get/temp/setTemp for those.
         boolean localN = nx >= 0 && nx < sn && ny >= 0 && ny < sn && nz >= 0 && nz < sn;
-        int nid = localN ? self.c[idxI(nx, ny, nz)] : get(nx, ny, nz);
+        int nid = localN ? self.c()[idxI(nx, ny, nz)] : get(nx, ny, nz);
         if (nid > 0) {
             // Powder Toy rule: the exchange happens only when a random roll under 140 beats the
             // lower of the two conductivities, so good conductors pass heat every time and poor ones rarely
@@ -2123,13 +2124,13 @@ public final class VoxelSim {
                 // temps (and can bump colorVersion -> recolor + sync work). Skip when |tn-t| tiny.
                 if (localN) {
                     int ni = idxI(nx, ny, nz);
-                    float tn = self.t[ni];
+                    float tn = self.t()[ni];
                     if (Math.abs(tn - t) >= 0.05F) {
                         float delta = (tn - t) * k;
                         t += delta;
                         float nv = nz(tn - delta);
-                        if (Math.abs(self.t[ni] - nv) > 2.0F) self.colorVersion++;
-                        self.t[ni] = nv;
+                        if (Math.abs(self.t()[ni] - nv) > 2.0F) self.bumpColorVersion();
+                        self.t()[ni] = nv;
                     }
                 } else {
                     float tn = temp(nx, ny, nz);
@@ -2178,9 +2179,9 @@ public final class VoxelSim {
             // ... and into the air at the source, so the heat plume travels faster
             addAirHeat(x, y, z, id == Voxels.LAVA_ELEMENT ? 48.0F : (id == Voxels.HEATER ? 30.0F : 32.0F));
         }
-        if (Math.abs(self.t[at] - t) > 2.0F) self.colorVersion++;
-        self.t[at] = t;
-        activateRainbow(self, at, id, t, self.press[at]);
+        if (Math.abs(self.t()[at] - t) > 2.0F) self.bumpColorVersion();
+        self.t()[at] = t;
+        activateRainbow(self, at, id, t, self.press()[at]);
     }
 
     /** Radiates hot matter into nearby voxels with distance falloff, respecting sealed field walls. */
@@ -2203,11 +2204,11 @@ public final class VoxelSim {
 
     /** State changes driven by temperature. Returns true if the voxel changed into something else. */
     private boolean phase(int id, int at, SimTuning tuning) {
-        float t = self.t[at];
+        float t = self.t()[at];
         int to = -1;
         // Pressure belongs to the particle itself, not to a coarse air cell.
         int px = at % sn, py = (at / sn) % sn, pz = at / (sn * sn);
-        float pressure = self.press[at];
+        float pressure = self.press()[at];
         // HighPressure: explosives go off when a pressure wave reaches them
         if ((id == Voxels.TNT || id == Voxels.GUNPOWDER) && pressure >= 25.0F) {
             int wx = px, wy = py, wz = pz;
@@ -2284,7 +2285,7 @@ public final class VoxelSim {
                 // acid+base can flash water to steam at the interface).
                 put(bx, by, bz, r.nextBoolean() ? Voxels.SALTWATER : Voxels.SALT, 110.0F);
                 to = r.nextBoolean() ? Voxels.WATER_ELEMENT : Voxels.SALT;
-                self.t[at] = Math.max(self.t[at], 110.0F);
+                self.t()[at] = Math.max(self.t()[at], 110.0F);
             } else if (near(px, py, pz, Voxels.SALTWATER) && r.nextInt(12) == 0) {
                 to = Voxels.WATER_ELEMENT;
             }
@@ -2435,19 +2436,19 @@ public final class VoxelSim {
         // UP toward the same threshold. Scaled game equivalents (real water fusion ~80C/kg,
         // boiling ~540C/kg paid by the boiler rather than the steam, so boiling is exempt).
         {
-            float nt0 = self.t[at];
+            float nt0 = self.t()[at];
             if ((id == Voxels.ICE || id == Voxels.SNOW || id == Voxels.RIME) && to == Voxels.WATER_ELEMENT) {
-                self.t[at] = Math.max(0.0F, nt0 - 20.0F);
+                self.t()[at] = Math.max(0.0F, nt0 - 20.0F);
             } else if (id == Voxels.WATER_ELEMENT && to == Voxels.ICE) {
-                self.t[at] = Math.min(0.0F, nt0 + 15.0F);
+                self.t()[at] = Math.min(0.0F, nt0 + 15.0F);
             } else if (id == Voxels.STEAM && (to == Voxels.DISTILLED_WATER || to == Voxels.WATER_ELEMENT)) {
-                self.t[at] = nt0 + 10.0F;
+                self.t()[at] = nt0 + 10.0F;
             } else if (Voxels.molten(to) && !Voxels.molten(id)) {
                 float mp = Voxels.meltingPoint(id);
-                self.t[at] = mp == Float.MAX_VALUE ? nt0 - 25.0F : Math.max(mp, nt0 - 25.0F);
+                self.t()[at] = mp == Float.MAX_VALUE ? nt0 - 25.0F : Math.max(mp, nt0 - 25.0F);
             } else if (Voxels.molten(id) && !Voxels.molten(to) && to != 0) {
                 float mp = Voxels.meltingPoint(id);
-                self.t[at] = mp == Float.MAX_VALUE ? nt0 + 20.0F : Math.min(mp, nt0 + 20.0F);
+                self.t()[at] = mp == Float.MAX_VALUE ? nt0 + 20.0F : Math.min(mp, nt0 + 20.0F);
             }
         }
         self.touch();
@@ -2506,15 +2507,17 @@ public final class VoxelSim {
             }
         }
         if (can(me, x, y - 1, z)) {
-            swap(x, y, z, x, y - 1, z);
-            return true;
+            // Propagate refusal: callers advance their coordinates on a reported success,
+            // so a silently refused swap would "fall" the empty cell and record phantom
+            // passMoved distances that stall the voxels above via columnBudget.
+            return swap(x, y, z, x, y - 1, z);
         }
         // Falling-blob cohesion: when the same element below is moving this pass, the grain is
         // part of a falling body, not a pile - sliding diagonally would puff the blob into a
         // pancake (more passes at higher TPS = more slide attempts per second).
         if (local(x, y - 1, z)) {
             int below = idxI(x, y - 1, z);
-            if (self.c[below] == me && (passMoved[below] & 0xFF) > 0) return false;
+            if (self.c()[below] == me && (passMoved[below] & 0xFF) > 0) return false;
         }
         // Interior voxels of a connected body never slide sideways either: a diagonal step
         // inside the mass is what peels a blob into horizontal sheets. Exposed boundary
@@ -2532,7 +2535,7 @@ public final class VoxelSim {
             // would clip through the edge of a wall. Gases count as passable, so sand and water
             // can spill over a ledge into open air instead of only sliding down on their own kind.
             if (can(me, x + dx, y, z + dz) && can(me, x + dx, y - 1, z + dz)) {
-                swap(x, y, z, x + dx, y - 1, z + dz);
+                if (!swap(x, y, z, x + dx, y - 1, z + dz)) return false;
                 setHeading(x + dx, y - 1, z + dz, (s + i) & 3);
                 return true;
             }
@@ -2551,7 +2554,7 @@ public final class VoxelSim {
     private int anchor(int x, int y, int z) {
         int st = look(x, y, z);
         if (st != 3) return 0;
-        return cells[lastSlot].anchor[idxI(Math.floorMod(x, sn), Math.floorMod(y, sn), Math.floorMod(z, sn))];
+        return cells[lastSlot].anchor()[idxI(Math.floorMod(x, sn), Math.floorMod(y, sn), Math.floorMod(z, sn))];
     }
 
     /** Brush-placed globes keep their shape for a moment, then relax into normal physics. */
@@ -2723,18 +2726,18 @@ public final class VoxelSim {
             bridgeSpanCache.clear();
             bridgeSpanCacheStep = stepCounter;
         }
-        int gx0 = self.getBlockPos().getX() * 16 + x;
-        int gy0 = self.getBlockPos().getY() * 16 + y;
-        int gz0 = self.getBlockPos().getZ() * 16 + z;
+        int gx0 = self.blockPos().getX() * 16 + x;
+        int gy0 = self.blockPos().getY() * 16 + y;
+        int gz0 = self.blockPos().getZ() * 16 + z;
         long startKey = bridgeKey(gx0, gy0, gz0);
         Integer cached = bridgeSpanCache.get(startKey);
         if (cached != null) return cached;
 
-        int baseX = self.getBlockPos().getX() * 16;
-        int baseY = self.getBlockPos().getY() * 16;
-        int baseZ = self.getBlockPos().getZ() * 16;
+        int baseX = self.blockPos().getX() * 16;
+        int baseY = self.blockPos().getY() * 16;
+        int baseZ = self.blockPos().getZ() * 16;
         net.minecraft.server.level.ServerLevel level =
-                self.getLevel() instanceof net.minecraft.server.level.ServerLevel s ? s : null;
+                self.level() instanceof net.minecraft.server.level.ServerLevel s ? s : null;
         BridgeSupport.World world = new BridgeSupport.World() {
             @Override public int id(int wx, int wy, int wz) {
                 return level != null ? DustWorld.readVoxel(level, wx, wy, wz)
@@ -2783,8 +2786,8 @@ public final class VoxelSim {
         if (!held) {
             // Release fully so stale cohesion cannot keep neighbouring liquid piles propped up.
             int at = idxI(Math.floorMod(x, sn), Math.floorMod(y, sn), Math.floorMod(z, sn));
-            if (self.anchor[at] != 0) {
-                self.anchor[at] = 0;
+            if (self.anchor()[at] != 0) {
+                self.anchor()[at] = 0;
                 busy = true;
             }
         }
@@ -2799,7 +2802,7 @@ public final class VoxelSim {
 
     private void tickAnchor(int me, int x, int y, int z) {
         int idx = idxI(Math.floorMod(x, sn), Math.floorMod(y, sn), Math.floorMod(z, sn));
-        int a = self.anchor[idx];
+        int a = self.anchor()[idx];
         if (a <= 0) return;
         int support = 0;
         for (int i = 0; i < 6; i++) {
@@ -2811,7 +2814,7 @@ public final class VoxelSim {
             }
         }
         int next = Math.max(0, a - Math.max(1, Math.round((support >= 3 ? 4 : 8) / Voxels.passesPerTick())));
-        self.anchor[idx] = (short) next;
+        self.anchor()[idx] = (short) next;
         // Cohesion is not motion, but the field must stay awake until the anchor releases; otherwise
         // a static globe sleeps with its anchor intact and never feels weight at all.
         busy = true;
@@ -3039,7 +3042,7 @@ public final class VoxelSim {
         int dens = Voxels.density(me);
         // Prefer air-grid wind when strong (PT particles ride pressure)
         int a = (x >> 2) + airN() * ((y >> 2) + airN() * (z >> 2));
-        float vx = self.air[1][a], vy = self.air[2][a], vz = self.air[3][a];
+        float vx = self.air()[1][a], vy = self.air()[2][a], vz = self.air()[3][a];
         float sp = Math.abs(vx) + Math.abs(vy) + Math.abs(vz);
         float ownP = pressure(x, y, z);
         // Heading persistence across steps: keep last step's direction 75% of the time -
@@ -3103,8 +3106,8 @@ public final class VoxelSim {
         // pile at the border. It now ages instead, so plumes always dissipate.
         if (cx == x && cy == y && cz == z && r.nextInt(8) == 0) {
             int at = idxI(x, y, z);
-            int l = self.life[at] & 0xFF;
-            if (l > 0) self.life[at] = (byte) (l - 1);
+            int l = self.life()[at] & 0xFF;
+            if (l > 0) self.life()[at] = (byte) (l - 1);
         }
     }
 
@@ -3215,11 +3218,11 @@ public final class VoxelSim {
      * anything solid it hits - so a single photon ricochets around a sealed chamber until it fades.
      */
     private void bounce(int x, int y, int z) {
-        int me = self.c[idxI(x, y, z)];
-        int dir = self.exposure[idxI(x, y, z)] & 0xFF;
+        int me = self.c()[idxI(x, y, z)];
+        int dir = self.exposure()[idxI(x, y, z)] & 0xFF;
         if (dir >= 6) {
             dir = r.nextInt(6);
-            self.exposure[idxI(x, y, z)] = (byte) dir;
+            self.exposure()[idxI(x, y, z)] = (byte) dir;
         }
         // energy does not loiter in a ball: a knot of particles scatters apart
         int knots = 0;
@@ -3405,7 +3408,7 @@ public final class VoxelSim {
     /** Writes the travel direction into a voxel's exposure byte (energy particles only). */
     private void setExposure(int x, int y, int z, int v) {
         if (look(x, y, z) == 3) {
-            cells[lastSlot].exposure[idxI(Math.floorMod(x, sn), Math.floorMod(y, sn), Math.floorMod(z, sn))] = (byte) v;
+            cells[lastSlot].exposure()[idxI(Math.floorMod(x, sn), Math.floorMod(y, sn), Math.floorMod(z, sn))] = (byte) v;
         }
     }
 
@@ -3414,10 +3417,10 @@ public final class VoxelSim {
     /** Adds wind to the local coarse air cell, making gusts more present near fire/explosions. */
     private void addWind(int x, int y, int z, float wx, float wy, float wz) {
         int a = airIdx(x, y, z);
-        if (a < 0 || a >= self.air[1].length) return;
-        self.air[1][a] = nz(Math.max(-4.5F, Math.min(4.5F, self.air[1][a] + wx)));
-        self.air[2][a] = nz(Math.max(-4.5F, Math.min(4.5F, self.air[2][a] + wy)));
-        self.air[3][a] = nz(Math.max(-4.5F, Math.min(4.5F, self.air[3][a] + wz)));
+        if (a < 0 || a >= self.air()[1].length) return;
+        self.air()[1][a] = nz(Math.max(-4.5F, Math.min(4.5F, self.air()[1][a] + wx)));
+        self.air()[2][a] = nz(Math.max(-4.5F, Math.min(4.5F, self.air()[2][a] + wy)));
+        self.air()[3][a] = nz(Math.max(-4.5F, Math.min(4.5F, self.air()[3][a] + wz)));
         airBusy = true;
         busy = true;
     }
@@ -3441,9 +3444,9 @@ public final class VoxelSim {
         if (!applied && look(x, y, z) == 3) setPressure(x, y, z, pressure(x, y, z) + amount);
         // Mirror a share into the coarse air grid so pressure visibly drives wind/flow.
         int a = airIdx(x, y, z);
-        if (a >= 0 && a < self.air[0].length) {
-            float ap = Math.max(-450.0F, Math.min(450.0F, self.air[0][a] + amount * 1.35F));
-            self.air[0][a] = Math.abs(ap) < DENORM ? 0.0F : ap;
+        if (a >= 0 && a < self.air()[0].length) {
+            float ap = Math.max(-450.0F, Math.min(450.0F, self.air()[0][a] + amount * 1.35F));
+            self.air()[0][a] = Math.abs(ap) < DENORM ? 0.0F : ap;
             airBusy = true;
             busy = true;
         }
@@ -3457,24 +3460,24 @@ public final class VoxelSim {
         int an = airN();
         int st = look(ax * 4, ay * 4, az * 4);
         if (st == 3) {
-            VoxelBlockEntity vb = cells[lastSlot];
-            if (w < 0 || w >= vb.air.length) return fallback;
+            FieldOwner vb = cells[lastSlot];
+            if (w < 0 || w >= vb.air().length) return fallback;
             int van = Math.max(1, vb.simN() / 4);
             int lx = Math.floorMod(ax, van), ly = Math.floorMod(ay, van), lz = Math.floorMod(az, van);
             int idx = lx + van * (ly + van * lz);
-            return idx < vb.air[w].length ? vb.air[w][idx] : fallback;
+            return idx < vb.air()[w].length ? vb.air()[w][idx] : fallback;
         }
         // Cached open air (st == 1): the neighbour cache already resolved it - no world lookup.
         if (st == 1) return openAirFallback(w, fallback);
-        if (!(self.getLevel() instanceof net.minecraft.server.level.ServerLevel sl)) return fallback;
-        BlockPos p = self.getBlockPos().offset(Math.floorDiv(ax, an), Math.floorDiv(ay, an), Math.floorDiv(az, an));
+        if (!(self.level() instanceof net.minecraft.server.level.ServerLevel sl)) return fallback;
+        BlockPos p = self.blockPos().offset(Math.floorDiv(ax, an), Math.floorDiv(ay, an), Math.floorDiv(az, an));
         if (sl.isOutsideBuildHeight(p) || !sl.hasChunkAt(p)) return openAirFallback(w, fallback);
-        if (sl.getBlockEntity(p) instanceof VoxelBlockEntity vb) {
-            if (w < 0 || w >= vb.air.length) return fallback;
+        if (sl.getBlockEntity(p) instanceof FieldOwner vb) {
+            if (w < 0 || w >= vb.air().length) return fallback;
             int van = Math.max(1, vb.simN() / 4);
             int lx = Math.floorMod(ax, van), ly = Math.floorMod(ay, van), lz = Math.floorMod(az, van);
             int idx = lx + van * (ly + van * lz);
-            return idx < vb.air[w].length ? vb.air[w][idx] : fallback;
+            return idx < vb.air()[w].length ? vb.air()[w][idx] : fallback;
         }
         // Open space (no dust field): treat as a large ambient box, not a hard/random border.
         return openAirFallback(w, fallback);
@@ -3496,7 +3499,7 @@ public final class VoxelSim {
      * 4) Jacobi pressure solve, 5) project velocity to near-divergence-free.
      */
     private void airStep() {
-        float[][] src = self.air;
+        float[][] src = self.air();
         int an = Math.max(1, self.simN() / 4);
         int asz = an * an * an;
         if (airScratch == null || airScratch.length < 8 || airScratch[0].length != asz) {
@@ -3664,7 +3667,7 @@ public final class VoxelSim {
         for (int y = 0; y < sn; y++) {
             for (int z = 0; z < sn; z++) {
                 for (int x = 0; x < sn; x++) {
-                    int id = self.c[idxI(x, y, z)];
+                    int id = self.c()[idxI(x, y, z)];
                     if (id == 0 || !isWaterLike(id)) continue;
                     liquidHeight[(x >> 2) + an * ((y >> 2) + an * (z >> 2))] += 1.0F / 64.0F;
                 }
@@ -3673,7 +3676,7 @@ public final class VoxelSim {
         for (int y = 0; y < sn; y++) {
             for (int z = 0; z < sn; z++) {
                 for (int x = 0; x < sn; x++) {
-                    int id = self.c[idxI(x, y, z)];
+                    int id = self.c()[idxI(x, y, z)];
                     if (id == 0 || !isWaterLike(id)) continue;
                     int ax = x >> 2, ay = y >> 2, az = z >> 2;
                     float here = liquidHeight[ax + an * (ay + an * az)];
@@ -3737,10 +3740,10 @@ public final class VoxelSim {
 
     /** Adds moisture to local air (0..1). */
     private void addAirHumidity(int x, int y, int z, float amount) {
-        if (self.air.length <= 5) return;
+        if (self.air().length <= 5) return;
         int a = airIdx(x, y, z);
-        if (a < 0 || a >= self.air[5].length) return;
-        self.air[5][a] = Math.max(0.0F, Math.min(1.0F, self.air[5][a] + amount));
+        if (a < 0 || a >= self.air()[5].length) return;
+        self.air()[5][a] = Math.max(0.0F, Math.min(1.0F, self.air()[5][a] + amount));
         airBusy = true;
     }
 
@@ -3753,20 +3756,20 @@ public final class VoxelSim {
         if (id == 0) return;
         // Contact staining: colorful materials bleed tint into nearby stainable voxels.
         if (r.nextInt(9) == 0) {
-            int selfTint = VoxelBlockEntity.tintRgb(self.tint[at]);
+            int selfTint = VoxelBlockEntity.tintRgb(self.tint()[at]);
             int srcColor = selfTint != 0 ? selfTint : Voxels.color(id);
             if (srcColor != 0) {
                 int d = r.nextInt(6);
                 int nx = x + DX[d], ny = y + DY[d], nz = z + DZ[d];
                 if (look(nx, ny, nz) == 3) {
-                    VoxelBlockEntity vb = cells[lastSlot];
-                    int nat = vb.sim.idxI(nx & (vb.sim.sn - 1), ny & (vb.sim.sn - 1), nz & (vb.sim.sn - 1));
-                    int nid = vb.c[nat];
+                    FieldOwner vb = cells[lastSlot];
+                    int nat = vb.sim().idxI(nx & (vb.sim().sn - 1), ny & (vb.sim().sn - 1), nz & (vb.sim().sn - 1));
+                    int nid = vb.c()[nat];
                     if (nid > 0 && nid != id && sourceColoredProduct(nid)) {
-                        int nt = VoxelBlockEntity.tintRgb(vb.tint[nat]);
+                        int nt = VoxelBlockEntity.tintRgb(vb.tint()[nat]);
                         int mixed = nt == 0 ? vibrantTint(srcColor) : mixTint(nt, srcColor, 0.18F);
-                        vb.tint[nat] = VoxelBlockEntity.packTint(mixed & 0x00FFFFFF);
-                        vb.colorVersion++;
+                        vb.tint()[nat] = VoxelBlockEntity.packTint(mixed & 0x00FFFFFF);
+                        vb.bumpColorVersion();
                         vb.touch();
                     }
                 }
@@ -3774,38 +3777,38 @@ public final class VoxelSim {
         }
         // Water-like liquids are fully wet and humidify air.
         if (isWaterLike(id) || id == Voxels.ICE || id == Voxels.SNOW) {
-            if (self.wet[at] != (byte) 255) self.wet[at] = (byte) 255;
+            if (self.wet()[at] != (byte) 255) self.wet()[at] = (byte) 255;
             if (isWaterLike(id) && r.nextInt(24) == 0) addAirHumidity(x, y, z, 0.01F);
             if (r.nextInt(10) == 0) {
                 int d = r.nextInt(6);
                 int nx = x + DX[d], ny = y + DY[d], nz = z + DZ[d];
                 if (look(nx, ny, nz) == 3) {
-                    VoxelBlockEntity vb = cells[lastSlot];
-                    int nat = vb.sim.idxI(nx & (vb.sim.sn - 1), ny & (vb.sim.sn - 1), nz & (vb.sim.sn - 1));
-                    int nid = vb.c[nat];
+                    FieldOwner vb = cells[lastSlot];
+                    int nat = vb.sim().idxI(nx & (vb.sim().sn - 1), ny & (vb.sim().sn - 1), nz & (vb.sim().sn - 1));
+                    int nid = vb.c()[nat];
                     if (nid != 0 && !isWaterLike(nid) && Voxels.kind(nid) != Voxels.K.GAS) {
-                        int nw = vb.wet[nat] & 0xFF;
-                        if (nw < 180) { vb.wet[nat] = (byte) Math.min(255, nw + 24); vb.touch(); }
+                        int nw = vb.wet()[nat] & 0xFF;
+                        if (nw < 180) { vb.wet()[nat] = (byte) Math.min(255, nw + 24); vb.touch(); }
                     }
                 }
             }
         } else {
-            int wet = self.wet[at] & 0xFF;
+            int wet = self.wet()[at] & 0xFF;
             if (wet > 0) {
-                float temp = self.t[at];
+                float temp = self.t()[at];
                 float hum = airHumidity(x, y, z);
                 if (temp > 100.0F && r.nextInt(8) == 0) {
-                    self.wet[at] = (byte) Math.max(0, wet - 12);
+                    self.wet()[at] = (byte) Math.max(0, wet - 12);
                     addAirHumidity(x, y, z, 0.01F);
                 } else if (temp > 40.0F && hum < 0.4F && r.nextInt(24) == 0) {
-                    self.wet[at] = (byte) (wet - 1);
+                    self.wet()[at] = (byte) (wet - 1);
                 } else if (hum < 0.15F && r.nextInt(120) == 0) {
-                    self.wet[at] = (byte) (wet - 1);
+                    self.wet()[at] = (byte) (wet - 1);
                 }
             }
         }
 
-        int ch = self.charge[at];
+        int ch = self.charge()[at];
         if (ch != 0) {
             // Charge dissipates, faster in water/metal.
             boolean metal = id == Voxels.IRON || id == Voxels.STEEL || id == Voxels.COPPER || id == Voxels.GOLD
@@ -3813,22 +3816,22 @@ public final class VoxelSim {
                     || id == Voxels.REFINED_OBSIDIAN || id == Voxels.MOLTEN_IRON || id == Voxels.MOLTEN_COPPER
                     || id == Voxels.MOLTEN_GOLD || id == Voxels.MOLTEN_TUNGSTEN || id == Voxels.MOLTEN_ALUMINUM;
             int cond = (isWaterLike(id) || metal) ? 2 : 12;
-            if (r.nextInt(cond) == 0) self.charge[at] = (byte) (ch > 0 ? ch - 1 : ch + 1);
+            if (r.nextInt(cond) == 0) self.charge()[at] = (byte) (ch > 0 ? ch - 1 : ch + 1);
             // Occasional discharge to a neighbor conductor.
             if (Math.abs(ch) > 20 && r.nextInt(20) == 0) {
                 int d = r.nextInt(6);
                 int nx = x + DX[d], ny = y + DY[d], nz = z + DZ[d];
                 if (look(nx, ny, nz) == 3) {
-                    VoxelBlockEntity vb = cells[lastSlot];
-                    int nat = vb.sim.idxI(nx & (vb.sim.sn - 1), ny & (vb.sim.sn - 1), nz & (vb.sim.sn - 1));
-                    int nid = vb.c[nat];
+                    FieldOwner vb = cells[lastSlot];
+                    int nat = vb.sim().idxI(nx & (vb.sim().sn - 1), ny & (vb.sim().sn - 1), nz & (vb.sim().sn - 1));
+                    int nid = vb.c()[nat];
                     boolean nmetal = nid == Voxels.IRON || nid == Voxels.STEEL || nid == Voxels.COPPER || nid == Voxels.GOLD
                             || nid == Voxels.TIN || nid == Voxels.TUNGSTEN || nid == Voxels.OSMIUM || nid == Voxels.ALUMINUM;
                     if (nid != 0 && (nmetal || isWaterLike(nid))) {
-                        int nc = vb.charge[nat];
+                        int nc = vb.charge()[nat];
                         int delta = ch > 0 ? 1 : -1;
-                        vb.charge[nat] = (byte) Math.max(-127, Math.min(127, nc + delta));
-                        self.charge[at] = (byte) (ch - delta);
+                        vb.charge()[nat] = (byte) Math.max(-127, Math.min(127, nc + delta));
+                        self.charge()[at] = (byte) (ch - delta);
                         vb.touch();
                     }
                 }
@@ -3847,10 +3850,10 @@ public final class VoxelSim {
     /** Adds (or removes) heat from the local air cell. */
     private void addAirHeat(int x, int y, int z, float amount) {
         int a = airIdx(x, y, z);
-        if (a >= 0 && a < self.air[4].length) {
-            float nt = Math.max(-150.0F, Math.min(4000.0F, self.air[4][a] + amount));
+        if (a >= 0 && a < self.air()[4].length) {
+            float nt = Math.max(-150.0F, Math.min(4000.0F, self.air()[4][a] + amount));
             float amb = simTuning().ambientTemp;
-            self.air[4][a] = Math.abs(nt - amb) < DENORM ? amb : nt;
+            self.air()[4][a] = Math.abs(nt - amb) < DENORM ? amb : nt;
         }
     }
 
@@ -3859,8 +3862,8 @@ public final class VoxelSim {
         if (Voxels.kind(id) == Voxels.K.STATIC) return false; // stationary elements like gravity resist wind
         if (id == Voxels.GLUCOSE) return false; // glucose grains are food/dust, not aerodynamics
         int a = airIdx(x, y, z);
-        if (a < 0 || a >= self.air[1].length) return false;
-        float vx = self.air[1][a], vy = self.air[2][a], vz = self.air[3][a];
+        if (a < 0 || a >= self.air()[1].length) return false;
+        float vx = self.air()[1][a], vy = self.air()[2][a], vz = self.air()[3][a];
         float sp = Math.max(Math.abs(vx), Math.max(Math.abs(vy), Math.abs(vz)));
         int sw = Voxels.sinkWeight(id);
         // Per-element wind resistance: heavier/rougher elements need stronger gusts.
@@ -3913,14 +3916,14 @@ public final class VoxelSim {
      * cyan Cherenkov glow...), with heat only nudging that hue rather than replacing it.
      */
     private void sparkReaction(int id, int x, int y, int z) {
-        Level lv = self.getLevel();
+        Level lv = self.level();
         if (!(lv instanceof ServerLevel sl)) return;
         ReactionFxTuning fx = reactionFx();
         if (r.nextFloat() >= fx.sparkChance) return;
         float t = temp(x, y, z);
         int other = nearestPartner(id, x, y, z);
         int rgb = reactionColor(id, t, other);
-        BlockPos base = self.getBlockPos();
+        BlockPos base = self.blockPos();
         double wx = base.getX() + (x + 0.5D) / 16.0D;
         double wy = base.getY() + (y + 0.5D) / 16.0D;
         double wz = base.getZ() + (z + 0.5D) / 16.0D;
@@ -3989,7 +3992,7 @@ public final class VoxelSim {
         int partner = partnerIsTritium ? randomNeighbourAny(x, y, z, Voxels.TRITIUM, Voxels.TRITIUM_COND)
                 : randomNeighbourAny(x, y, z, Voxels.DEUTERIUM, Voxels.DEUT_COND);
         if (partner < 0) return false;
-        boolean heat = burn || self.t[idxI(x, y, z)] > 180.0F || nearHeatVoxel(x, y, z)
+        boolean heat = burn || self.t()[idxI(x, y, z)] > 180.0F || nearHeatVoxel(x, y, z)
                 || hot(x, y, z) || cooking(x, y, z);
         if (!heat) return false;
         float chance = Math.max(0.08F, PowderConfig.RADIO_TRITIUM_FUSION_CHANCE.get().floatValue() * 12.0F);
@@ -4056,8 +4059,8 @@ public final class VoxelSim {
     private void universalDrop(ItemStack stack, float chance, int cap) {
         if (stack.isEmpty() || r.nextFloat() >= chance * 0.5F * PowderConfig.dropScale()) return;
         if (!takeDropBudget(stack, cap)) return;
-        if (!DropLimiter.allow(self.getLevel())) return;
-        BlockPos bp = self.getBlockPos();
+        if (!DropLimiter.allow(self.level())) return;
+        BlockPos bp = self.blockPos();
         spawnDrop(bp.getX() + (curX + 0.5D) / 16.0D,
                 bp.getY() + (curY + 0.5D) / 16.0D,
                 bp.getZ() + (curZ + 0.5D) / 16.0D, stack);
@@ -4083,8 +4086,8 @@ public final class VoxelSim {
     /** Movement speed of a voxel in voxels/step, used by high-velocity cutting reactions. */
     private float speedAt(int x, int y, int z) {
         int i = idxI(x, y, z);
-        return (float) Math.sqrt(self.vx[i] * self.vx[i] + self.vy[i] * self.vy[i]
-                + self.vz[i] * self.vz[i]);
+        return (float) Math.sqrt(self.vx()[i] * self.vx()[i] + self.vy()[i] * self.vy()[i]
+                + self.vz()[i] * self.vz()[i]);
     }
 
     private boolean burning(int id, int x, int y, int z) {
@@ -4092,7 +4095,7 @@ public final class VoxelSim {
         if (ig <= 0) return false;
         boolean gas = Voxels.kind(id) == Voxels.K.GAS;
         float scale = gas ? Math.max(0.1F, PowderConfig.GAS_IGNITION_TEMP_SCALE.get().floatValue()) : 1.0F;
-        if (self.t[idxI(x, y, z)] >= ig * scale) return true;
+        if (self.t()[idxI(x, y, z)] >= ig * scale) return true;
         if (hot(x, y, z)) {
             // Flammable gases catch from a nearby flame probabilistically; solids and liquids still
             // ignite immediately, so this only softens gas clouds without changing normal fires.
@@ -4172,19 +4175,19 @@ public final class VoxelSim {
     /** The vanilla block next to a voxel that crosses the edge of this dust cell, or null. */
     private BlockState worldNeighbor(int x, int y, int z, int d) {
         BlockPos p = worldNeighborPos(x, y, z, d);
-        Level lv = self.getLevel();
+        Level lv = self.level();
         if (p == null || lv == null) return null;
         BlockState s = lv.getBlockState(p);
         return s.is(ModBlocks.DUST.get()) ? null : s;
     }
 
     private BlockPos worldNeighborPos(int x, int y, int z, int d) {
-        Level lv = self.getLevel();
+        Level lv = self.level();
         if (lv == null) return null;
         int nx = x + DX[d], ny = y + DY[d], nz = z + DZ[d];
         int bx = Math.floorDiv(nx, sn), by = Math.floorDiv(ny, sn), bz = Math.floorDiv(nz, sn);
         if ((bx | by | bz) == 0) return null; // still inside this dust block
-        BlockPos p = self.getBlockPos().offset(bx, by, bz);
+        BlockPos p = self.blockPos().offset(bx, by, bz);
         if (lv.isOutsideBuildHeight(p) || !lv.hasChunkAt(p)) return null;
         return p;
     }
@@ -4219,7 +4222,7 @@ public final class VoxelSim {
     }
 
     private void spawnDrop(double wx, double wy, double wz, ItemStack stack) {
-        if (stack.isEmpty() || !(self.getLevel() instanceof net.minecraft.server.level.ServerLevel level)) return;
+        if (stack.isEmpty() || !(self.level() instanceof net.minecraft.server.level.ServerLevel level)) return;
         ItemEntity item = new ItemEntity(level, wx, wy, wz, stack);
         item.setDeltaMovement((r.nextDouble() - 0.5D) * 0.08D, 0.12D, (r.nextDouble() - 0.5D) * 0.08D);
         item.setPickUpDelay(15);
@@ -4242,11 +4245,11 @@ public final class VoxelSim {
     }
 
     private boolean takeDropBudget(ItemStack stack, int cap) {
-        VoxelBlockEntity be = ensure(curX, curY, curZ);
+        FieldOwner be = ensure(curX, curY, curZ);
         if (be == null) return false;
         int i = idxI(Math.floorMod(curX, sn), Math.floorMod(curY, sn), Math.floorMod(curZ, sn));
-        if ((be.drops[i] & 0xFF) >= cap) return false;
-        be.drops[i]++;
+        if ((be.drops()[i] & 0xFF) >= cap) return false;
+        be.drops()[i]++;
         return true;
     }
 
@@ -4254,15 +4257,15 @@ public final class VoxelSim {
     private void compatDrop(String key, float chance) {
         if (r.nextFloat() >= chance * 0.5F * PowderConfig.dropChance() * 1.5F) return;
         if (!takeDropBudget(ItemStack.EMPTY, 5)) return;
-        if (!DropLimiter.allow(self.getLevel())) return;
-        MekanismCompat.dropFromReaction(self.getLevel(), self.getBlockPos(), key, 1.0F);
+        if (!DropLimiter.allow(self.level())) return;
+        MekanismCompat.dropFromReaction(self.level(), self.blockPos(), key, 1.0F);
     }
 
     private void dropVanilla(BlockPos at, ItemStack stack, float chance) {
         float c = chance * 0.5F * PowderConfig.dropChance();
         if (r.nextFloat() >= c) return;
         if (!takeDropBudget(stack)) return;
-        if (!DropLimiter.allow(self.getLevel())) return;
+        if (!DropLimiter.allow(self.level())) return;
         spawnDrop(at.getX() + 0.5D, at.getY() + 0.5D, at.getZ() + 0.5D, stack);
     }
 
@@ -4273,8 +4276,8 @@ public final class VoxelSim {
     private void quenchDrop(int x, int y, int z) {
         // Cobble generators pay out very rarely now: 1 in 256 quenches leaves a cobblestone behind.
         if (r.nextFloat() >= (1.0F / 256.0F)) return;
-        if (!DropLimiter.allow(self.getLevel())) return;
-        BlockPos bp = self.getBlockPos();
+        if (!DropLimiter.allow(self.level())) return;
+        BlockPos bp = self.blockPos();
         spawnDrop(bp.getX() + (x + 0.5D) / 16.0D,
                 bp.getY() + (y + 0.5D) / 16.0D,
                 bp.getZ() + (z + 0.5D) / 16.0D,
@@ -4293,20 +4296,20 @@ public final class VoxelSim {
         if (r.nextFloat() >= chance) return false;
 
         boolean dropped = false;
-        BlockPos bp = self.getBlockPos();
+        BlockPos bp = self.blockPos();
         double wx = bp.getX() + (x + 0.5D) / 16.0D;
         double wy = bp.getY() + (y + 0.5D) / 16.0D;
         double wz = bp.getZ() + (z + 0.5D) / 16.0D;
 
         // Vanilla item is the primary reward; the element item is a 20x rarer keepsake.
         ItemStack vanilla = ReactionDrops.generalDrop(product, product);
-        if (!vanilla.isEmpty() && takeDropBudget(vanilla) && DropLimiter.allow(self.getLevel())) {
+        if (!vanilla.isEmpty() && takeDropBudget(vanilla) && DropLimiter.allow(self.level())) {
             spawnDrop(wx, wy, wz, vanilla);
             dropped = true;
         }
         ItemStack own = Voxels.itemFor(product);
         if (!own.isEmpty() && r.nextFloat() < chance * 0.05F
-                && takeDropBudget(own, 1) && DropLimiter.allow(self.getLevel())) {
+                && takeDropBudget(own, 1) && DropLimiter.allow(self.level())) {
             spawnDrop(wx, wy, wz, own);
             dropped = true;
         }
@@ -4510,7 +4513,7 @@ public final class VoxelSim {
     /** A few reactions happen against real Minecraft blocks (wood, iron, gold) at the cell edge. */
     private void worldReactions(int id, int x, int y, int z) {
         if (r.nextInt(8) != 0) return;
-        Level lv = self.getLevel();
+        Level lv = self.level();
         if (lv == null || lv.isClientSide) return;
         for (int d = 0; d < 6; d++) {
             BlockState ns = worldNeighbor(x, y, z, d);
@@ -4632,7 +4635,7 @@ public final class VoxelSim {
 
     /** True if this tick still has fire budget; call before turning fuel into FLAME. */
     private boolean allowIgnition() {
-        Level lv = self.getLevel();
+        Level lv = self.level();
         int now = lv == null ? 0 : (int) lv.getGameTime();
         if (now != fireTick) {
             fireTick = now;
@@ -4656,16 +4659,16 @@ public final class VoxelSim {
         rad = Math.max(1, Math.min(Math.round(rad * multiplier),
                 Math.max(1, PowderConfig.MAX_EXPLOSION_RADIUS_VOXELS.get())));
         // Too many detonations this tick: heat and shove, but skip the show and the terrain rewrite.
-        if (!allowBlast(self.getLevel())) {
+        if (!allowBlast(self.level())) {
             addPressure(x, y, z, rad * 20.0F);
             addAirHeat(x, y, z, rad * 60.0F);
             return;
         }
         // PT-style blast: pressure spike + outward wind + heat + debris + coloured flash
         addPressure(x, y, z, rad * 45.0F);
-        if (self.getLevel() instanceof ServerLevel sl) {
+        if (self.level() instanceof ServerLevel sl) {
             float ambient = temp(x, y, z);
-            BlockPos parent = self.getBlockPos();
+            BlockPos parent = self.blockPos();
             // x/y/z are voxel indices inside this 16ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¾ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â³ field, never whole-block offsets. Anchoring the
             // flash to the exact sub-voxel centre keeps uranium and every other quick blast at home,
             // including when the field sits inside Tiny World.
@@ -4685,11 +4688,11 @@ public final class VoxelSim {
             }
         }
         int a = airIdx(x, y, z);
-        if (a >= 0 && a < self.air[1].length) {
+        if (a >= 0 && a < self.air()[1].length) {
             // radial wind kick on air grid - stronger for more visible blast wind
-            self.air[1][a] += (r.nextFloat() - 0.5F) * rad * 6.0F;
-            self.air[2][a] += rad * 3.0F;
-            self.air[3][a] += (r.nextFloat() - 0.5F) * rad * 6.0F;
+            self.air()[1][a] += (r.nextFloat() - 0.5F) * rad * 6.0F;
+            self.air()[2][a] += rad * 3.0F;
+            self.air()[3][a] += (r.nextFloat() - 0.5F) * rad * 6.0F;
             airBusy = true;
         }
         // Radioactive blasts rise as a mushroom column; chemical blasts tear a ragged crater.
@@ -4752,10 +4755,10 @@ public final class VoxelSim {
                         float power = Math.max(10.0F, rad * 6.0F) * (1.0F - Math.min(1.0F, len / Math.max(1.0F, rad)));
                         if (gravPulled) power *= 2.2F;
                         int i = idxI(tx, ty, tz);
-                        self.vx[i] = clampVel(self.vx[i] + (fx / len) * power);
-                        self.vy[i] = clampVel(self.vy[i] + (fy / len) * power * 0.85F + 0.8F * rad);
-                        self.vz[i] = clampVel(self.vz[i] + (fz / len) * power);
-                        self.t[i] = Math.min(2500.0F, self.t[i] + 120.0F + rad * 10.0F);
+                        self.vx()[i] = clampVel(self.vx()[i] + (fx / len) * power);
+                        self.vy()[i] = clampVel(self.vy()[i] + (fy / len) * power * 0.85F + 0.8F * rad);
+                        self.vz()[i] = clampVel(self.vz()[i] + (fz / len) * power);
+                        self.t()[i] = Math.min(2500.0F, self.t()[i] + 120.0F + rad * 10.0F);
                         // Push the voxel outward hard now (strong immediate blast), then let
                         // normal gravity/velocity pull it back for an implosion feel.
                         int steps = Math.max(6, Math.min(rad * 6 + 14, 96));
@@ -4866,7 +4869,7 @@ public final class VoxelSim {
     /** Give blast debris outward velocity so powerful explosions overpower grav pull briefly. */
     private void blastKick(int x, int y, int z, int dx, int dy, int dz, int rad) {
         if (look(x, y, z) != 3) return;
-        VoxelBlockEntity be = cells[lastSlot];
+        FieldOwner be = cells[lastSlot];
         int bi = idxI(Math.floorMod(x, sn), Math.floorMod(y, sn), Math.floorMod(z, sn));
         float d = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
         if (d < 0.5F) d = 1.0F;
@@ -4877,10 +4880,10 @@ public final class VoxelSim {
         float jx = (r.nextFloat() - 0.5F) * 0.9F;
         float jy = (r.nextFloat() - 0.5F) * 0.7F;
         float jz = (r.nextFloat() - 0.5F) * 0.9F;
-        be.vx[bi] = nz((dx / d) * v + jx);
-        be.vy[bi] = nz((dy / d) * v * 0.7F + 0.4F + jy);
-        be.vz[bi] = nz((dz / d) * v + jz);
-        be.drops[bi] = 5; // explosion voxel: can dye a neighbor once
+        be.vx()[bi] = nz((dx / d) * v + jx);
+        be.vy()[bi] = nz((dy / d) * v * 0.7F + 0.4F + jy);
+        be.vz()[bi] = nz((dz / d) * v + jz);
+        be.drops()[bi] = 5; // explosion voxel: can dye a neighbor once
     }
     /**
      * Bounded cross-block scorching. A strong blast can reach past its own 16ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¾ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¾ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¾ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â³ field, but every write
@@ -4889,12 +4892,12 @@ public final class VoxelSim {
     private void blastSpill(int x, int y, int z, int rad, boolean mushroom) {
         int spillBlocks = Math.max(0, PowderConfig.BLAST_SPILL_BLOCKS.get());
         int budget = Math.max(0, PowderConfig.BLAST_SPILL_WRITES.get());
-        if (spillBlocks == 0 || budget == 0 || !(self.getLevel() instanceof ServerLevel sl)) return;
+        if (spillBlocks == 0 || budget == 0 || !(self.level() instanceof ServerLevel sl)) return;
         Vec3 centre = self.voxelCenter(x, y, z);
         int cx = (int) Math.floor(centre.x * 16.0D);
         int cy = (int) Math.floor(centre.y * 16.0D);
         int cz = (int) Math.floor(centre.z * 16.0D);
-        BlockPos parent = self.getBlockPos();
+        BlockPos parent = self.blockPos();
         int reach = rad + spillBlocks * 16;
         int attempts = budget * 8;
         int written = 0;
@@ -4940,9 +4943,9 @@ public final class VoxelSim {
             }
             int a = (x >> 2) + airN() * ((y >> 2) + airN() * (z >> 2));
             if (a >= 0 && a < 64) {
-                self.air[1][a] += (float) dirX * rad * 4.0F;
-                self.air[2][a] += (float) dirY * rad * 3.0F;
-                self.air[3][a] += (float) dirZ * rad * 4.0F;
+                self.air()[1][a] += (float) dirX * rad * 4.0F;
+                self.air()[2][a] += (float) dirY * rad * 3.0F;
+                self.air()[3][a] += (float) dirZ * rad * 4.0F;
             }
         }
         // ground ring of dust, only for low air-burst chemical blasts
@@ -4995,8 +4998,8 @@ public final class VoxelSim {
      */
     private boolean radioCharge(int id, int x, int y, int z) {
         int at = idxI(x, y, z);
-        int e = self.exposure[at] & 0xFF;
-        float t = self.t[at];
+        int e = self.exposure()[at] & 0xFF;
+        float t = self.t()[at];
 
         boolean lavaContact = nearElementWithin(Voxels.LAVA_ELEMENT, x, y, z, 2);
         boolean touchedByFire = near(x, y, z, Voxels.FLAME) || lavaContact;
@@ -5030,11 +5033,11 @@ public final class VoxelSim {
         } else if (e > 0 && r.nextInt(6) == 0) {
             e--;                                      // no more heat: the charge bleeds away
         }
-        self.exposure[at] = (byte) e;
+        self.exposure()[at] = (byte) e;
         float charge = (float) e / cap;
         if (gain > 0) sparkReaction(id, x, y, z);   // radioactive charging now has visible colour feedback
         // heat rises with stored energy: a nearly critical isotope glows at ~1400 ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¾ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¾ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¾ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â°C
-        setTemp(x, y, z, Math.max(self.t[at], 40.0F + charge * 1400.0F));
+        setTemp(x, y, z, Math.max(self.t()[at], 40.0F + charge * 1400.0F));
         // Note: deliberately no unconditional busy flag here. Charging used to keep every block holding
         // an isotope awake forever, which meant a full 4096-voxel pass twice a second for a dormant
         // pile. The block sleeps unless something nearby is actually happening.
@@ -5047,7 +5050,7 @@ public final class VoxelSim {
         }
 
         if (mayExplode && e >= cap) {
-            self.exposure[at] = 0;
+            self.exposure()[at] = 0;
             put(x, y, z, 0, AMBIENT);
             int rad = id == Voxels.PLUTONIUM || id == Voxels.POLONIUM ? 4 : 3;
             int blastColor = Voxels.color(id);
@@ -5217,7 +5220,7 @@ public final class VoxelSim {
      * It is never consumed ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¾ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¾ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¾ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¾ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â it just starts charging again.
      */
     private void vibraniumStep(int x, int y, int z, int at) {
-        int charge = self.exposure[at] & 0xFF;
+        int charge = self.exposure()[at] & 0xFF;
         int gain = 0;
         // absorbs energy particles that touch it
         int d = randomNeighbour(x, y, z, Voxels.PHOTON);
@@ -5228,20 +5231,20 @@ public final class VoxelSim {
             put(x + DX[d], y + DY[d], z + DZ[d], 0, AMBIENT);
             gain += 26;
         }
-        float t = self.t[at];
+        float t = self.t()[at];
         if (t > 300.0F) gain += 4;
         if (near(x, y, z, Voxels.FLAME) || near(x, y, z, Voxels.LAVA_ELEMENT)) gain += 3;
         if (gain > 0) {
             charge = Math.min(255, charge + gain);
-            self.exposure[at] = (byte) charge;
+            self.exposure()[at] = (byte) charge;
         }
         if (charge >= 240) {
             // full: release everything
-            self.exposure[at] = 0;
+            self.exposure()[at] = 0;
             addPressure(x, y, z, 70.0F);
             addAirHeat(x, y, z, 300.0F);
-            if (self.getLevel() instanceof ServerLevel sl) {
-                Boom.later(sl, self.getBlockPos(), 2.0F, Boom.Kind.FUSION, 500.0F);
+            if (self.level() instanceof ServerLevel sl) {
+                Boom.later(sl, self.blockPos(), 2.0F, Boom.Kind.FUSION, 500.0F);
             }
             for (int i = 0; i < 6; i++) {
                 int tx = x + DX[i], ty = y + DY[i], tz = z + DZ[i];
@@ -5249,14 +5252,14 @@ public final class VoxelSim {
                 if (neighbour == Voxels.URANIUM) {
                     // A voxel fusion flash has no fire block, so charge the uranium directly. It
                     // detonates on its next uranium step using the normal fission logic.
-                    VoxelBlockEntity target = ensure(tx, ty, tz);
+                    FieldOwner target = ensure(tx, ty, tz);
                     if (target != null) {
                         int j = idxI(Math.floorMod(tx, sn), Math.floorMod(ty, sn), Math.floorMod(tz, sn));
-                        target.exposure[j] = (byte) Math.max(target.exposure[j] & 0xFF,
+                        target.exposure()[j] = (byte) Math.max(target.exposure()[j] & 0xFF,
                                 radioCap(Voxels.URANIUM));
                         target.touch();
-                        VoxelBlockEntity.wakeNeighbour(target);
-                        target.setChanged();
+                        target.wakeFromNeighbour();
+                        target.markChanged();
                     }
                 } else if (neighbour == 0) {
                     put(tx, ty, tz, r.nextBoolean() ? Voxels.PHOTON : Voxels.ELECTRON, AMBIENT);
@@ -5271,7 +5274,7 @@ public final class VoxelSim {
             int d2 = r.nextInt(6);
             if (get(x + DX[d2], y + DY[d2], z + DZ[d2]) == 0) {
                 put(x + DX[d2], y + DY[d2], z + DZ[d2], Voxels.PHOTON, AMBIENT);
-                self.exposure[at] = (byte) Math.max(0, charge - 40);
+                self.exposure()[at] = (byte) Math.max(0, charge - 40);
                 busy = true;
             }
         }
@@ -5397,11 +5400,11 @@ public final class VoxelSim {
     private final float[] orbitVel = new float[ORBIT_MAX_PARTICLES * 3];
 
     private void orbitStep() {
-        if (self.gravitonCount < 2) return; // maintained count: skip the full-field scan entirely
+        if (self.gravitonCount() < 2) return; // maintained count: skip the full-field scan entirely
         int[] at = orbitAt;
         int n = 0;
-        for (int i = 0; i < self.c.length && n < at.length; i++) {
-            if ((self.c[i]) == Voxels.GRAVITON) at[n++] = i;
+        for (int i = 0; i < self.c().length && n < at.length; i++) {
+            if ((self.c()[i]) == Voxels.GRAVITON) at[n++] = i;
         }
         if (n < 2) return;
         // Velocities are read up front because swapping cells overwrites the stored vectors.
@@ -5418,7 +5421,7 @@ public final class VoxelSim {
                 float k = ORBIT_PULL / (d2 * (float) Math.sqrt(d2));
                 ax += dx * k; ay += dy * k; az += dz * k;
             }
-            float vx = self.vx[i], vy = self.vy[i], vz = self.vz[i];
+            float vx = self.vx()[i], vy = self.vy()[i], vz = self.vz()[i];
             if (vx * vx + vy * vy + vz * vz < 0.01F) {
                 // Starting from rest would just collapse: give a sideways kick so it orbits.
                 vx = -az + ay; vy = -ax + az; vz = -ay + ax;
@@ -5464,7 +5467,7 @@ public final class VoxelSim {
         }
         for (int p = 0; p < n; p++) {
             int i = at[p];
-            self.vx[i] = nz(v[p * 3]); self.vy[i] = nz(v[p * 3 + 1]); self.vz[i] = nz(v[p * 3 + 2]);
+            self.vx()[i] = nz(v[p * 3]); self.vy()[i] = nz(v[p * 3 + 1]); self.vz()[i] = nz(v[p * 3 + 2]);
         }
         busy = true;
         changed = true;
@@ -5478,11 +5481,11 @@ public final class VoxelSim {
      */
     private void buildGravLists() {
         gravClusterCount = 0;
-        if (self.gravCount <= 0) return;
+        if (self.gravCount() <= 0) return;
         Arrays.fill(gravCluster, -1);
         int[] queue = gravSources;
-        for (int i = 0; i < self.c.length; i++) {
-            int id = self.c[i];
+        for (int i = 0; i < self.c().length; i++) {
+            int id = self.c()[i];
             if (id == 0 || gravCluster[i] >= 0 || !isGravSource(id)) continue;
             int cl = gravClusterCount++;
             int head = 0, tail = 0;
@@ -5509,7 +5512,7 @@ public final class VoxelSim {
                     int nx = x + DX[d], ny = y + DY[d], nz = z + DZ[d];
                     if (local(nx, ny, nz)) {
                         int ni = idxI(nx, ny, nz);
-                        if (gravCluster[ni] >= 0 || !isGravSource(self.c[ni])) continue;
+                        if (gravCluster[ni] >= 0 || !isGravSource(self.c()[ni])) continue;
                         gravCluster[ni] = cl;
                         if (tail < queue.length) queue[tail++] = packCell(nx, ny, nz);
                     } else {
@@ -5572,11 +5575,11 @@ public final class VoxelSim {
     }
 
     private int localId(int x, int y, int z) {
-        return self.c[idxI(x, y, z)];
+        return self.c()[idxI(x, y, z)];
     }
 
     private int localAnchor(int x, int y, int z) {
-        return self.anchor[idxI(x, y, z)];
+        return self.anchor()[idxI(x, y, z)];
     }
 
     /**
@@ -5658,9 +5661,9 @@ public final class VoxelSim {
             // Sparkles are cosmetic. Send at most a couple per step, never one per moved voxel, or a
             // violent well floods the particle engine and pins the GPU.
             if (gravParticlesThisStep < 2
-                    && self.getLevel() instanceof ServerLevel sl && r.nextInt(10) == 0) {
+                    && self.level() instanceof ServerLevel sl && r.nextInt(10) == 0) {
                 gravParticlesThisStep++;
-                BlockPos bp = self.getBlockPos();
+                BlockPos bp = self.blockPos();
                 sl.sendParticles(com.powdercraft.PlusParticleOptions.color(0x66AAFF, 0.55F, 0.02F),
                         bp.getX() + (gx + 0.5D) / sn,
                         bp.getY() + (gy + 0.5D) / sn,
@@ -5681,12 +5684,12 @@ public final class VoxelSim {
         // Fast matter is grabbed too: falling liquids used to outrun the pull and drop straight
         // through a GRAV shell. High velocity is only damped, never used as a reason to skip.
         if (look(sx, sy, sz) == 3) {
-            VoxelBlockEntity be = cells[lastSlot];
+            FieldOwner be = cells[lastSlot];
             int bi = idxI(Math.floorMod(sx, sn), Math.floorMod(sy, sn), Math.floorMod(sz, sn));
-            float sp2 = be.vx[bi] * be.vx[bi] + be.vy[bi] * be.vy[bi] + be.vz[bi] * be.vz[bi];
+            float sp2 = be.vx()[bi] * be.vx()[bi] + be.vy()[bi] * be.vy()[bi] + be.vz()[bi] * be.vz()[bi];
             if (sp2 > 2.25F) {
                 float damp = gravHeld(bi) ? 0.94F : 0.88F;
-                be.vx[bi] *= damp; be.vy[bi] *= damp; be.vz[bi] *= damp;
+                be.vx()[bi] *= damp; be.vy()[bi] *= damp; be.vz()[bi] *= damp;
             }
         }
         int cx = sx, cy = sy, cz = sz;
@@ -5826,7 +5829,7 @@ public final class VoxelSim {
 
     private void gravityPostPasses() {
         GravTuning gt = gravTuning();
-        if (nonAir <= 0 || self.gravCount == 0) return; // maintained count: skip per-pass source scans
+        if (nonAir <= 0 || self.gravCount() == 0) return; // maintained count: skip per-pass source scans
         int passes = gt.pullPasses;
         int maxSources = 8;
         // Sources never move during pulls, so the cluster geometry is built once per step.
@@ -5915,12 +5918,12 @@ public final class VoxelSim {
      * 6-neighbourhood only - the 12 passes per tick converge it quickly.
      */
     private void equalizeFallVel(int at, int x, int y, int z, int id) {
-        float sum = self.fallVel[at];
-        float fracSum = self.fallFrac[at];
+        float sum = self.fallVel()[at];
+        float fracSum = self.fallFrac()[at];
         int n = 1;
         for (int i = 0; i < 6; i++) {
             int nx = x + DX[i], ny = y + DY[i], nz = z + DZ[i];
-            VoxelBlockEntity nb = self;
+            FieldOwner nb = self;
             int ni;
             if (nx < 0 || nx >= sn || ny < 0 || ny >= sn || nz < 0 || nz >= sn) {
                 // Cross-field neighbours average too: a blob straddling a field boundary
@@ -5931,19 +5934,19 @@ public final class VoxelSim {
             } else {
                 ni = idxI(nx, ny, nz);
             }
-            if (nb.c[ni] != id) continue;
-            sum += nb.fallVel[ni];
-            fracSum += nb.fallFrac[ni];
+            if (nb.c()[ni] != id) continue;
+            sum += nb.fallVel()[ni];
+            fracSum += nb.fallFrac()[ni];
             n++;
         }
         if (n <= 1) return;
         float avg = sum / n;
         float fracAvg = fracSum / n;
-        self.fallVel[at] = avg;
-        self.fallFrac[at] = fracAvg;
+        self.fallVel()[at] = avg;
+        self.fallFrac()[at] = fracAvg;
         for (int i = 0; i < 6; i++) {
             int nx = x + DX[i], ny = y + DY[i], nz = z + DZ[i];
-            VoxelBlockEntity nb = self;
+            FieldOwner nb = self;
             int ni;
             if (nx < 0 || nx >= sn || ny < 0 || ny >= sn || nz < 0 || nz >= sn) {
                 if (look(nx, ny, nz) != 3) continue;
@@ -5952,9 +5955,9 @@ public final class VoxelSim {
             } else {
                 ni = idxI(nx, ny, nz);
             }
-            if (nb.c[ni] != id) continue;
-            nb.fallVel[ni] = avg;
-            nb.fallFrac[ni] = fracAvg;
+            if (nb.c()[ni] != id) continue;
+            nb.fallVel()[ni] = avg;
+            nb.fallFrac()[ni] = fracAvg;
         }
     }
 
@@ -5969,17 +5972,17 @@ public final class VoxelSim {
             // The voxel below lives in the neighbouring field: read its pass distance there too,
             // otherwise the two halves of a border-straddling blob fall apart into pancakes.
             if (look(x, -1, z) != 3) return Integer.MAX_VALUE;
-            VoxelBlockEntity be = cells[lastSlot];
-            int li = be.sim.idxI(Math.floorMod(x, sn), sn - 1, Math.floorMod(z, sn));
-            if (be.c[li] != id) return Integer.MAX_VALUE;
+            FieldOwner be = cells[lastSlot];
+            int li = be.sim().idxI(Math.floorMod(x, sn), sn - 1, Math.floorMod(z, sn));
+            if (be.c()[li] != id) return Integer.MAX_VALUE;
             // Never trust a neighbouring field's movement from another epoch: a deferred or
             // not-yet-stepped lower section must not let the upper section advance alone.
-            if (be.sim.passEpoch != passEpoch) { stalePassMoved++; return 0; }
-            return be.sim.passMoved[li] & 0xFF;
+            if (be.sim().passEpoch != passEpoch) { stalePassMoved++; return 0; }
+            return be.sim().passMoved[li] & 0xFF;
         }
         if (!local(x, y - 1, z)) return Integer.MAX_VALUE;
         int below = idxI(x, y - 1, z);
-        if (self.c[below] != id) return Integer.MAX_VALUE;
+        if (self.c()[below] != id) return Integer.MAX_VALUE;
         return passMoved[below] & 0xFF;
     }
 
@@ -5992,7 +5995,7 @@ public final class VoxelSim {
      */
     private int emptyRunBelow(int x, int y, int z, int max) {
         if (max <= 0) return 0;
-        VoxelBlockEntity owner = self;
+        FieldOwner owner = self;
         if (!local(x, y, z)) {
             if (look(x, y, z) != 3) return 0;
             owner = cells[lastSlot];
@@ -6002,7 +6005,7 @@ public final class VoxelSim {
         int run = 0, yy = y - 1;
         while (run < max && yy >= base) {
             int i = owner.idx(lx, Math.floorMod(yy, sn), lz);
-            if ((owner.occupancy[i >> 6] & (1L << (i & 63))) != 0L) break;
+            if ((owner.occupancy()[i >> 6] & (1L << (i & 63))) != 0L) break;
             run++;
             yy--;
         }
@@ -6029,8 +6032,8 @@ public final class VoxelSim {
         if (Voxels.kind(id) == Voxels.K.LIQUID) {
             if (local(x, ty, z)) {
                 int j = idxI(x, ty, z);
-                self.src[j] = (byte) Math.min(255, (self.src[j] & 0xFF) + (run - 1));
-                self.srcVersion++;
+                self.src()[j] = (byte) Math.min(255, (self.src()[j] & 0xFF) + (run - 1));
+                self.bumpSrcVersion();
             } else {
                 addSourceDistance(x, ty, z, run - 1);
             }
@@ -6040,14 +6043,14 @@ public final class VoxelSim {
 
     /** Adds travel distance to the liquid/energy at (x,y,z), in whichever field now owns it. */
     private void addSourceDistance(int x, int y, int z, int extra) {
-        VoxelBlockEntity owner = self;
+        FieldOwner owner = self;
         if (!local(x, y, z)) {
             if (look(x, y, z) != 3) return;
             owner = cells[lastSlot];
         }
         int i = owner.idx(Math.floorMod(x, sn), Math.floorMod(y, sn), Math.floorMod(z, sn));
-        owner.src[i] = (byte) Math.min(255, (owner.src[i] & 0xFF) + extra);
-        owner.srcVersion++;
+        owner.src()[i] = (byte) Math.min(255, (owner.src()[i] & 0xFF) + extra);
+        owner.bumpSrcVersion();
     }
 
     /* ------------------------------------------------------ movement groups */
@@ -6061,11 +6064,15 @@ public final class VoxelSim {
      */
     private int[] groupParent; // 0 = unlabeled, > 0 = root size, < 0 = -(parent index + 1)
     private int[] groupLimit;  // per root: cells the group may safely descend this pass
+    /** Pass-start decision: the field above overlaps us with loose matter (see aboveNeighbourOverlaps). */
+    private boolean aboveOverlap;
+    /** The upper neighbour captured at pass start (cells[lastSlot] is not stable across a pass). */
+    private FieldOwner aboveNeighbour;
     private int groupCounted, groupAllowedCells;
 
     /** Sets one bit of a boundary face's loose-material mask. */
     private void markFace(int face, int key) {
-        self.faceLoose[face * 4 + (key >> 6)] |= 1L << (key & 63);
+        self.faceLoose()[face * 4 + (key >> 6)] |= 1L << (key & 63);
     }
 
     private int groupFind(int i) {
@@ -6089,6 +6096,104 @@ public final class VoxelSim {
         p[rb] = -(ra + 1);
     }
 
+    /**
+     * Dependency-ordered stepping: when this field has loose matter on its bottom face that
+     * aligns with loose matter on the top face of the field below (previous pass's masks),
+     * step that neighbour first (same stamp/epoch, same pass kind) so cross-field
+     * passMoved reads see this pass's actual travel regardless of ticker order. Without
+     * this, an upper field processed first pins its boundary voxels (epoch-stale
+     * columnBudget) while the lower field falls on, opening a one-field gap that persists
+     * as horizontal banding. Recursion terminates at the bottom of the connected stack;
+     * the epoch guard in step/stepMotion prevents double-stepping when the ticker later
+     * reaches the neighbour.
+     */
+    private void stepBelowNeighbourIfConnected() {
+        boolean anyBottom = false;
+        for (int w = 8; w < 12; w++) if (self.faceLoose()[w] != 0L) { anyBottom = true; break; }
+        if (!anyBottom) return;
+        if (look(0, -1, 0) != 3) return;
+        FieldOwner be = cells[lastSlot];
+        if (be.simN() != sn) return;
+        // Overlap checked against the neighbour's CURRENT top row (its faceLoose mask may
+        // be stale/empty when it was created by movement during the previous pass and has
+        // not stepped yet - exactly the crossing case that needs ordering).
+        boolean overlap = false;
+        for (int z = 0; z < sn && !overlap; z++) {
+            for (int x = 0; x < sn; x++) {
+                int bottomId = self.c()[idxI(x, 0, z)];
+                if (bottomId == 0) continue;
+                Voxels.K bk = Voxels.kind(bottomId);
+                if (bk != Voxels.K.POWDER && bk != Voxels.K.LIQUID) continue;
+                int topId = be.c()[be.idx(x, sn - 1, z)];
+                if (topId == 0) continue;
+                Voxels.K tk = Voxels.kind(topId);
+                if (tk == Voxels.K.POWDER || tk == Voxels.K.LIQUID) { overlap = true; break; }
+            }
+        }
+        if (!overlap) return;
+        VoxelSim bs = be.sim();
+        if (bs.lastStepEpoch == passEpoch) return; // already stepped this pass
+        be.wakeFromNeighbour();
+        bs.setMoveEpoch(passEpoch);
+        bs.setMoveStamp(moveStamp);
+        if (steppingFull) bs.step(r);
+        else bs.stepMotion(r);
+    }
+
+    /**
+     * Symmetric dependency ordering for the UPPER neighbour, run after this field's pass
+     * completes: when loose matter on our top face aligns with loose matter on the bottom
+     * face of the field above, step it now (same stamp/epoch). Its columnBudget then reads
+     * this pass's actual travel, so a deferred or not-yet-ticked upper section cannot be
+     * left behind when the lower section runs (which sheared a gap at the boundary). The
+     * epoch guard in step/stepMotion prevents double-stepping when the ticker later
+     * reaches the neighbour; recursion terminates at the top of the connected stack.
+     */
+    private void stepAboveNeighbourIfConnected() {
+        if (!aboveOverlap) return;
+        aboveOverlap = false;
+        FieldOwner be = aboveNeighbour;
+        aboveNeighbour = null;
+        if (be == null) return;
+        VoxelSim bs = be.sim();
+        if (bs.lastStepEpoch == passEpoch) return; // already stepped this pass
+        be.wakeFromNeighbour();
+        bs.setMoveEpoch(passEpoch);
+        bs.setMoveStamp(moveStamp);
+        if (steppingFull) bs.step(r);
+        else bs.stepMotion(r);
+    }
+
+    /**
+     * Pass-start test for {@link #stepAboveNeighbourIfConnected}: loose matter on our top
+     * row aligns with loose matter on the bottom row of the field above. Must run before
+     * this pass moves anything (the top row vacates during the pass).
+     */
+    private boolean aboveNeighbourOverlaps() {
+        boolean anyTop = false;
+        for (int w = 12; w < 16; w++) if (self.faceLoose()[w] != 0L) { anyTop = true; break; }
+        if (!anyTop) return false;
+        if (look(0, sn, 0) != 3) return false; // one full block up (y=1 is still inside this field)
+        FieldOwner be = cells[lastSlot];
+        if (be.simN() != sn) return false;
+        for (int z = 0; z < sn; z++) {
+            for (int x = 0; x < sn; x++) {
+                int topId = self.c()[idxI(x, sn - 1, z)];
+                if (topId == 0) continue;
+                Voxels.K tk = Voxels.kind(topId);
+                if (tk != Voxels.K.POWDER && tk != Voxels.K.LIQUID) continue;
+                int bottomId = be.c()[be.idx(x, 0, z)];
+                if (bottomId == 0) continue;
+                Voxels.K bk = Voxels.kind(bottomId);
+                if (bk == Voxels.K.POWDER || bk == Voxels.K.LIQUID) {
+                    aboveNeighbour = be;
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     /** Labels movement groups for this pass, averages their velocity, resolves their travel. */
     private void buildMovementGroups() {
         int n = sn * sn * sn;
@@ -6098,7 +6203,7 @@ public final class VoxelSim {
         }
         java.util.Arrays.fill(groupParent, 0);
         java.util.Arrays.fill(groupLimit, Integer.MAX_VALUE);
-        java.util.Arrays.fill(self.faceLoose, 0L);
+        java.util.Arrays.fill(self.faceLoose(), 0L);
         int plane = sn * sn;
         boolean any = false;
         // Label face-connected loose voxels of one element (each pair once).
@@ -6107,14 +6212,14 @@ public final class VoxelSim {
                 int row = z * plane + y * sn;
                 for (int x = 0; x < sn; x++) {
                     int i = row + x;
-                    int id = self.c[i];
+                    int id = self.c()[i];
                     if (id == 0) continue;
                     Voxels.K k = Voxels.kind(id);
                     if (k != Voxels.K.POWDER && k != Voxels.K.LIQUID) continue;
                     any = true;
                     if (groupParent[i] == 0) groupParent[i] = 1;
                     // Boundary presence for coherent cross-field scheduling (face order
-                    // -X,+X,-Y,+Y,-Z,+Z, matching VoxelBlockEntity.FDX/FDY/FDZ).
+                    // -X,+X,-Y,+Y,-Z,+Z, matching FieldOwner.FDX/FDY/FDZ).
                     if (x == 0 || x == sn - 1 || y == 0 || y == sn - 1 || z == 0 || z == sn - 1) {
                         if (x == 0) markFace(0, y * sn + z);
                         if (x == sn - 1) markFace(1, y * sn + z);
@@ -6123,33 +6228,39 @@ public final class VoxelSim {
                         if (z == 0) markFace(4, x * sn + y);
                         if (z == sn - 1) markFace(5, x * sn + y);
                     }
-                    if (x > 0 && self.c[i - 1] == id) groupUnion(i, i - 1);
-                    if (y > 0 && self.c[i - sn] == id) groupUnion(i, i - sn);
-                    if (z > 0 && self.c[i - plane] == id) groupUnion(i, i - plane);
+                    if (x > 0 && self.c()[i - 1] == id) groupUnion(i, i - 1);
+                    if (y > 0 && self.c()[i - sn] == id) groupUnion(i, i - sn);
+                    if (z > 0 && self.c()[i - plane] == id) groupUnion(i, i - plane);
                 }
             }
         }
+        // Dependency ordering uses THIS pass's fresh masks (previous-pass masks miss voxels
+        // that arrived at the boundary during the last pass - exactly the crossing pass).
+        if (any) stepBelowNeighbourIfConnected();
+        // Decide the symmetric upper-neighbour dependency now, before this pass moves the
+        // top row away; it is executed after the pass (see stepAboveNeighbourIfConnected).
+        aboveOverlap = any && aboveNeighbourOverlaps();
         // Averaged velocity and remainder: sum every member into its root, then divide once.
         if (!any) { groupCounted = 0; groupAllowedCells = 0; return; }
         for (int i = 0; i < n; i++) {
             if (groupParent[i] == 0) continue;
             int root = groupFind(i);
             if (root != i) {
-                self.fallVel[root] += self.fallVel[i];
-                self.fallFrac[root] += self.fallFrac[i];
+                self.fallVel()[root] += self.fallVel()[i];
+                self.fallFrac()[root] += self.fallFrac()[i];
             }
         }
         for (int i = 0; i < n; i++) {
             if (groupParent[i] <= 0) continue; // roots only
             int size = groupParent[i];
-            self.fallVel[i] /= size;
-            self.fallFrac[i] /= size;
+            self.fallVel()[i] /= size;
+            self.fallFrac()[i] /= size;
         }
         for (int i = 0; i < n; i++) {
             if (groupParent[i] == 0 || groupParent[i] > 0) continue; // members only
             int root = groupFind(i);
-            self.fallVel[i] = self.fallVel[root];
-            self.fallFrac[i] = self.fallFrac[root];
+            self.fallVel()[i] = self.fallVel()[root];
+            self.fallFrac()[i] = self.fallFrac()[root];
         }
         // Safe travel: only a group's bottom members decide it - every layer above moves into
         // the cells they vacate, so layers can never diverge by traversal order.
@@ -6158,11 +6269,11 @@ public final class VoxelSim {
                 int row = z * plane + y * sn;
                 for (int x = 0; x < sn; x++) {
                     int i = row + x;
-                    int id = self.c[i];
+                    int id = self.c()[i];
                     if (id == 0) continue;
                     Voxels.K k = Voxels.kind(id);
                     if (k != Voxels.K.POWDER && k != Voxels.K.LIQUID) continue;
-                    if (y > 0 && self.c[i - sn] == id) continue;
+                    if (y > 0 && self.c()[i - sn] == id) continue;
                     if (y == 0 && get(x, -1, z) == id) continue; // lower field decides
                     int cap = Math.max(1, (int) (Voxels.fallSteps(id) * Voxels.speedScale()
                             * Voxels.verticalFall()) + 1);
@@ -6197,7 +6308,7 @@ public final class VoxelSim {
                 int row = z * sn * sn + y * sn;
                 for (int x = 0; x < sn && budget > 0 && attempts > 0; x++) {
                     int i = row + x;
-                    int id = self.c[i];
+                    int id = self.c()[i];
                     if (id == 0) continue;
                     Voxels.K k = Voxels.kind(id);
                     if (k != Voxels.K.POWDER && k != Voxels.K.LIQUID) continue;
@@ -6210,8 +6321,8 @@ public final class VoxelSim {
                     // local): all six face neighbours must be the same element.
                     if (x == 0 || x == sn - 1 || y == 0 || y == sn - 1 || z == 0 || z == sn - 1) continue;
                     int plane = sn * sn;
-                    if (self.c[i - 1] != id || self.c[i + 1] != id || self.c[i - sn] != id
-                            || self.c[i + sn] != id || self.c[i - plane] != id || self.c[i + plane] != id) continue;
+                    if (self.c()[i - 1] != id || self.c()[i + 1] != id || self.c()[i - sn] != id
+                            || self.c()[i + sn] != id || self.c()[i - plane] != id || self.c()[i + plane] != id) continue;
                     if (get(x, y - 1, z) != id) continue;
                     attempts--; // from here the layer-centre scan is the cost
                     // Exact centre of this Y layer (bounded: at most 16 candidates per pass).
@@ -6219,7 +6330,7 @@ public final class VoxelSim {
                     for (int zz = 0; zz < sn; zz++) {
                         int base = zz * sn * sn + y * sn;
                         for (int xx = 0; xx < sn; xx++) {
-                            if (self.c[base + xx] == id) { cx2 += xx; cz2 += zz; cnt++; }
+                            if (self.c()[base + xx] == id) { cx2 += xx; cz2 += zz; cnt++; }
                         }
                     }
                     if (cnt < 8) continue; // sparse layer: no redistribution
@@ -6230,7 +6341,7 @@ public final class VoxelSim {
                     for (int rr = 1; rr <= 4; rr++) {
                         int ax = x + dx * rr, az = z + dz * rr;
                         if (ax < 0 || ax >= sn || az < 0 || az >= sn) break;
-                        if (self.c[idxI(ax, y, az)] != 0) continue;      // never overwrite
+                        if (self.c()[idxI(ax, y, az)] != 0) continue;      // never overwrite
                         if (sameFaceNeighbours(ax, y, az, id) == 0) continue; // stay connected
                         if (get(ax, y - 1, az) == 0) { bestX = ax; bestZ = az; bestR = rr; break; }
                         if (fallbackX < 0) { fallbackX = ax; fallbackZ = az; fallbackR = rr; }
@@ -6240,7 +6351,7 @@ public final class VoxelSim {
                     boolean opensDown = get(bestX, y - 1, bestZ) == 0;
                     // swapLocal carries fallVel/fallFrac with the voxel: velocity is preserved.
                     swapLocal(x, y, z, bestX, y, bestZ);
-                    if (self.c[idxI(bestX, y, bestZ)] != id) { redistFailed++; continue; } // refused
+                    if (self.c()[idxI(bestX, y, bestZ)] != id) { redistFailed++; continue; } // refused
                     redistributedCells++;
                     radialGained += bestR;
                     if (opensDown) downwardGained++;
@@ -6267,7 +6378,7 @@ public final class VoxelSim {
     private int groupRunBelow(int id, int x, int y, int z, int max, int root) {
         int run = 0, yy = y - 1;
         while (run < max) {
-            VoxelBlockEntity owner = self;
+            FieldOwner owner = self;
             if (!local(x, yy, z)) {
                 int st = look(x, yy, z);
                 if (st == 1) { run++; break; } // empty air, no field below to scan yet
@@ -6275,8 +6386,8 @@ public final class VoxelSim {
                 owner = cells[lastSlot];
             }
             int i = owner.idx(Math.floorMod(x, sn), Math.floorMod(yy, sn), Math.floorMod(z, sn));
-            if ((owner.occupancy[i >> 6] & (1L << (i & 63))) == 0L) { run++; yy--; continue; }
-            int oid = owner.c[i];
+            if ((owner.occupancy()[i >> 6] & (1L << (i & 63))) == 0L) { run++; yy--; continue; }
+            int oid = owner.c()[i];
             if (oid == id) {
                 // Same material counts as traversable only when it is guaranteed to move in
                 // the same transaction: same field, same connected component. A lower group
@@ -6308,7 +6419,7 @@ public final class VoxelSim {
         return gl < steps ? gl : steps;
     }
 
-    private int acceleratedSteps(int at, int term, boolean liquid) {        float v = self.fallVel[at];
+    private int acceleratedSteps(int at, int term, boolean liquid) {        float v = self.fallVel()[at];
         // Exponential ramp scaling: rate multiplier 2^(1-s) (1.0 at 100%, 0.5 at 200%, 2 at 0%),
         // so the top of the slider ramps roughly twice as slowly as shipped - clearly visible.
         float smooth = Voxels.motionSmoothness();
@@ -6325,27 +6436,27 @@ public final class VoxelSim {
         v += (term - v) * rate;
         if (v < 0.0F || Float.isNaN(v)) v = 0.0F;
         if (term == 0 && v < 0.001F) v = 0.0F; // flush denormal tail on decaying velocity
-        self.fallVel[at] = v;
+        self.fallVel()[at] = v;
         // Sub-cell remainder: move floor(frac + v) cells this pass, keep the fraction synced to
         // the client so drawn position is continuous even when v < 1 (slow matter creeping).
-        float total = self.fallFrac[at] + v * Voxels.speedScale() * Voxels.verticalFall();
+        float total = self.fallFrac()[at] + v * Voxels.speedScale() * Voxels.verticalFall();
         int move = (int) total;
         float frac = total - move;
-        self.fallFrac[at] = frac >= 0.0F && frac < 1.0F ? frac : 0.0F;
+        self.fallFrac()[at] = frac >= 0.0F && frac < 1.0F ? frac : 0.0F;
         return move;
     }
 
     /** Zeroes the sub-cell fall remainder on whichever field owns the voxel now at (x,y,z). */
     private void setFallFrac(int x, int y, int z, float f) {
-        VoxelBlockEntity owner = self;
+        FieldOwner owner = self;
         if (!local(x, y, z)) {
             if (look(x, y, z) != 3) return;
             owner = cells[lastSlot];
         }
-        int lx = Math.floorMod(x, owner.sim.sn);
-        int ly = Math.floorMod(y, owner.sim.sn);
-        int lz = Math.floorMod(z, owner.sim.sn);
-        owner.fallFrac[owner.sim.idxI(lx, ly, lz)] = f;
+        int lx = Math.floorMod(x, owner.sim().sn);
+        int ly = Math.floorMod(y, owner.sim().sn);
+        int lz = Math.floorMod(z, owner.sim().sn);
+        owner.fallFrac()[owner.sim().idxI(lx, ly, lz)] = f;
     }
 
     /**
@@ -6360,96 +6471,96 @@ public final class VoxelSim {
 
     /** Stored heading (dir+1 in low 3 bits) at (x,y,z) in its owning field, or -1 when none. */
     private int getHeading(int x, int y, int z) {
-        VoxelBlockEntity owner = self;
+        FieldOwner owner = self;
         if (!local(x, y, z)) {
             if (look(x, y, z) != 3) return -1;
             owner = cells[lastSlot];
         }
-        int lx = Math.floorMod(x, owner.sim.sn);
-        int ly = Math.floorMod(y, owner.sim.sn);
-        int lz = Math.floorMod(z, owner.sim.sn);
-        int dirPlus = owner.heading[owner.sim.idxI(lx, ly, lz)] & 7;
+        int lx = Math.floorMod(x, owner.sim().sn);
+        int ly = Math.floorMod(y, owner.sim().sn);
+        int lz = Math.floorMod(z, owner.sim().sn);
+        int dirPlus = owner.heading()[owner.sim().idxI(lx, ly, lz)] & 7;
         return dirPlus <= 0 ? -1 : dirPlus - 1;
     }
 
     /** Stores heading dir (0..5 gas / 0..3 horizontal) on the voxel now at (x,y,z), keeping cooldown bits. */
     private void setHeading(int x, int y, int z, int dir) {
         if (dir < 0) return;
-        VoxelBlockEntity owner = self;
+        FieldOwner owner = self;
         if (!local(x, y, z)) {
             if (look(x, y, z) != 3) return;
             owner = cells[lastSlot];
         }
-        int lx = Math.floorMod(x, owner.sim.sn);
-        int ly = Math.floorMod(y, owner.sim.sn);
-        int lz = Math.floorMod(z, owner.sim.sn);
-        int i = owner.sim.idxI(lx, ly, lz);
-        owner.heading[i] = (byte) ((owner.heading[i] & 0xF8) | (dir + 1));
+        int lx = Math.floorMod(x, owner.sim().sn);
+        int ly = Math.floorMod(y, owner.sim().sn);
+        int lz = Math.floorMod(z, owner.sim().sn);
+        int i = owner.sim().idxI(lx, ly, lz);
+        owner.heading()[i] = (byte) ((owner.heading()[i] & 0xF8) | (dir + 1));
     }
 
     /** Clears the stored heading while keeping the spread-cooldown bits. */
     private void clearHeading(int x, int y, int z) {
-        VoxelBlockEntity owner = self;
+        FieldOwner owner = self;
         if (!local(x, y, z)) {
             if (look(x, y, z) != 3) return;
             owner = cells[lastSlot];
         }
-        int i = owner.sim.idxI(Math.floorMod(x, owner.sim.sn), Math.floorMod(y, owner.sim.sn),
-                Math.floorMod(z, owner.sim.sn));
-        owner.heading[i] &= (byte) 0xF8;
+        int i = owner.sim().idxI(Math.floorMod(x, owner.sim().sn), Math.floorMod(y, owner.sim().sn),
+                Math.floorMod(z, owner.sim().sn));
+        owner.heading()[i] &= (byte) 0xF8;
     }
 
     /** Spread cooldown (high nibble of the heading byte) at (x,y,z); 0 when none/unowned. */
     private int getSpreadCooldown(int x, int y, int z) {
-        VoxelBlockEntity owner = self;
+        FieldOwner owner = self;
         if (!local(x, y, z)) {
             if (look(x, y, z) != 3) return 0;
             owner = cells[lastSlot];
         }
-        int lx = Math.floorMod(x, owner.sim.sn);
-        int ly = Math.floorMod(y, owner.sim.sn);
-        int lz = Math.floorMod(z, owner.sim.sn);
-        return (owner.heading[owner.sim.idxI(lx, ly, lz)] >> 3) & 0xF;
+        int lx = Math.floorMod(x, owner.sim().sn);
+        int ly = Math.floorMod(y, owner.sim().sn);
+        int lz = Math.floorMod(z, owner.sim().sn);
+        return (owner.heading()[owner.sim().idxI(lx, ly, lz)] >> 3) & 0xF;
     }
 
     /** Sets the spread cooldown on the voxel now at (x,y,z), keeping its heading bits. */
     private void setSpreadCooldown(int x, int y, int z, int cd) {
-        VoxelBlockEntity owner = self;
+        FieldOwner owner = self;
         if (!local(x, y, z)) {
             if (look(x, y, z) != 3) return;
             owner = cells[lastSlot];
         }
-        int lx = Math.floorMod(x, owner.sim.sn);
-        int ly = Math.floorMod(y, owner.sim.sn);
-        int lz = Math.floorMod(z, owner.sim.sn);
-        int i = owner.sim.idxI(lx, ly, lz);
-        owner.heading[i] = (byte) ((owner.heading[i] & 7) | ((cd & 0xF) << 3));
+        int lx = Math.floorMod(x, owner.sim().sn);
+        int ly = Math.floorMod(y, owner.sim().sn);
+        int lz = Math.floorMod(z, owner.sim().sn);
+        int i = owner.sim().idxI(lx, ly, lz);
+        owner.heading()[i] = (byte) ((owner.heading()[i] & 7) | ((cd & 0xF) << 3));
     }
 
     /** Fall velocity of the voxel now at (x,y,z) in its owning field (0 if unowned). */
     private float getFallVel(int x, int y, int z) {
-        VoxelBlockEntity owner = self;
+        FieldOwner owner = self;
         if (!local(x, y, z)) {
             if (look(x, y, z) != 3) return 0.0F;
             owner = cells[lastSlot];
         }
-        int lx = Math.floorMod(x, owner.sim.sn);
-        int ly = Math.floorMod(y, owner.sim.sn);
-        int lz = Math.floorMod(z, owner.sim.sn);
-        return owner.fallVel[owner.sim.idxI(lx, ly, lz)];
+        int lx = Math.floorMod(x, owner.sim().sn);
+        int ly = Math.floorMod(y, owner.sim().sn);
+        int lz = Math.floorMod(z, owner.sim().sn);
+        return owner.fallVel()[owner.sim().idxI(lx, ly, lz)];
     }
 
     /** Zeroes fall velocity on whichever field owns the voxel now at (x,y,z) after a landing. */
     private void setFallVel(int x, int y, int z, float v) {
-        VoxelBlockEntity owner = self;
+        FieldOwner owner = self;
         if (!local(x, y, z)) {
             if (look(x, y, z) != 3) return;
             owner = cells[lastSlot];
         }
-        int lx = Math.floorMod(x, owner.sim.sn);
-        int ly = Math.floorMod(y, owner.sim.sn);
-        int lz = Math.floorMod(z, owner.sim.sn);
-        owner.fallVel[owner.sim.idxI(lx, ly, lz)] = v;
+        int lx = Math.floorMod(x, owner.sim().sn);
+        int ly = Math.floorMod(y, owner.sim().sn);
+        int lz = Math.floorMod(z, owner.sim().sn);
+        owner.fallVel()[owner.sim().idxI(lx, ly, lz)] = v;
     }
 
     /**
@@ -6460,33 +6571,36 @@ public final class VoxelSim {
         short hold = (short) Math.max(8, Math.min(28, 8 + Math.round(impact * 4.0F)));
         if (local(x, y, z)) {
             int i = idxI(x, y, z);
-            if (self.anchor[i] < hold) self.anchor[i] = hold;
+            if (self.anchor()[i] < hold) self.anchor()[i] = hold;
             busy = true;
             return;
         }
         if (look(x, y, z) == 3) {
-            VoxelBlockEntity be = cells[lastSlot];
-            int i = be.sim.idxI(Math.floorMod(x, be.sim.sn), Math.floorMod(y, be.sim.sn), Math.floorMod(z, be.sim.sn));
-            if (be.anchor[i] < hold) be.anchor[i] = hold;
-            be.sim.busy = true;
+            FieldOwner be = cells[lastSlot];
+            int i = be.sim().idxI(Math.floorMod(x, be.sim().sn), Math.floorMod(y, be.sim().sn), Math.floorMod(z, be.sim().sn));
+            if (be.anchor()[i] < hold) be.anchor()[i] = hold;
+            be.sim().busy = true;
         }
     }
 
     private void recordMotion(int x, int y, int z, int dx, int dy, int dz) {
         if (dx == 0 && dy == 0 && dz == 0) return;
-        VoxelBlockEntity owner = self;
+        FieldOwner owner = self;
         if (!local(x, y, z)) {
             if (look(x, y, z) != 3) return;
             owner = cells[lastSlot];
         }
-        int lx = Math.floorMod(x, owner.sim.sn);
-        int ly = Math.floorMod(y, owner.sim.sn);
-        int lz = Math.floorMod(z, owner.sim.sn);
-        int i = owner.sim.idxI(lx, ly, lz);
-        owner.vx[i] = Math.max(-16, Math.min(16, dx));
-        owner.vy[i] = Math.max(-16, Math.min(16, dy));
-        owner.vz[i] = Math.max(-16, Math.min(16, dz));
-        owner.dispFlag[i] = 1;
+        int lx = Math.floorMod(x, owner.sim().sn);
+        int ly = Math.floorMod(y, owner.sim().sn);
+        int lz = Math.floorMod(z, owner.sim().sn);
+        int i = owner.sim().idxI(lx, ly, lz);
+        // Displacement evidence for the client streak renderer: legit per-pass travel
+        // routinely exceeds 16 cells at fast fall settings (packet encoding allows ±127),
+        // so clamp wide enough not to truncate real falls into jerky half-jumps.
+        owner.vx()[i] = Math.max(-64, Math.min(64, dx));
+        owner.vy()[i] = Math.max(-64, Math.min(64, dy));
+        owner.vz()[i] = Math.max(-64, Math.min(64, dz));
+        owner.dispFlag()[i] = 1;
     }
 
     /** Holds the voxel in whichever field owns it; a pull can push matter across a block border. */
@@ -6496,8 +6610,8 @@ public final class VoxelSim {
             return;
         }
         if (look(x, y, z) == 3) {
-            VoxelBlockEntity be = cells[lastSlot];
-            if (be != self) be.sim.holdGrav(Math.floorMod(x, sn), Math.floorMod(y, sn), Math.floorMod(z, sn));
+            FieldOwner be = cells[lastSlot];
+            if (be != self) be.sim().holdGrav(Math.floorMod(x, sn), Math.floorMod(y, sn), Math.floorMod(z, sn));
         }
     }
 
@@ -6631,7 +6745,7 @@ public final class VoxelSim {
     }
 
     private boolean advanced(int id, int x, int y, int z) {
-        float t = self.t[idxI(x, y, z)];
+        float t = self.t()[idxI(x, y, z)];
         // WATR + CLST -> PSTE
         if (id == Voxels.CLAY) {
             int d = randomNeighbour(x, y, z, Voxels.WATER_ELEMENT);
@@ -6647,7 +6761,7 @@ public final class VoxelSim {
             return true;
         }
         // TNT detonates at its own temperature threshold (or when touched by fire)
-        if (id == Voxels.TNT && (burning(id, x, y, z) || self.t[idxI(x, y, z)] >= Voxels.explodeTemp(Voxels.TNT))) {
+        if (id == Voxels.TNT && (burning(id, x, y, z) || self.t()[idxI(x, y, z)] >= Voxels.explodeTemp(Voxels.TNT))) {
             put(x, y, z, 0, AMBIENT);
             explode(x, y, z, 3, Boom.Kind.CHEMICAL, Voxels.color(id));
             return true;
@@ -6811,7 +6925,7 @@ public final class VoxelSim {
             return true;
         }
         // OXYG at 250 pressure and 9725 degrees becomes molten BMTL (the reference's gravity condition is skipped)
-        if (id == Voxels.OXYGEN && t >= 9725.0F && self.air[0][(x >> 2) + airN() * ((y >> 2) + airN() * (z >> 2))] >= 250.0F) {
+        if (id == Voxels.OXYGEN && t >= 9725.0F && self.air()[0][(x >> 2) + airN() * ((y >> 2) + airN() * (z >> 2))] >= 250.0F) {
             morph(x, y, z, Voxels.BMTL);
             return true;
         }
@@ -7104,7 +7218,7 @@ public final class VoxelSim {
         // HYGN fusion. Default is the wiki product set (NBLE + NEUT + PHOT + PLSM, 10% ELEC);
         // the config alternative trades the energy particles for CO2/OXYG. Every threshold is tunable.
         if (id == Voxels.HYDROGEN
-                && self.press[at] >= PowderConfig.HYDROGEN_FUSION_PRESSURE.get().floatValue()) {
+                && self.press()[at] >= PowderConfig.HYDROGEN_FUSION_PRESSURE.get().floatValue()) {
             float heat = Math.max(t, PowderConfig.HYDROGEN_FUSION_HEAT.get().floatValue());
             putReact(x, y, z, Voxels.NOBLE_GAS, heat);
             addPressure(x, y, z, PowderConfig.HYDROGEN_FUSION_PRESSURE_GAIN.get().floatValue());
@@ -7119,8 +7233,8 @@ public final class VoxelSim {
                 if (r.nextFloat() < PowderConfig.HYDROGEN_FUSION_ELEC_CHANCE.get() * 0.5F) {
                     putProductNear(x, y, z, Voxels.ELECTRON, 240.0F);
                 }
-                if (self.getLevel() instanceof ServerLevel fusionLevel) {
-                    try { SteamLoop.fissionEnergy(fusionLevel, self.getBlockPos(), heat * 2.0D); } catch (Throwable ignored) {}
+                if (self.level() instanceof ServerLevel fusionLevel) {
+                    try { SteamLoop.fissionEnergy(fusionLevel, self.blockPos(), heat * 2.0D); } catch (Throwable ignored) {}
                 }
             }
             changed = true;
@@ -7227,8 +7341,8 @@ public final class VoxelSim {
                 int tx = x + DX[d], ty = y + DY[d], tz = z + DZ[d];
                 setTemp(x, y, z, t + 40.0F);
                 put(tx, ty, tz, 0, AMBIENT);
-                int life = (self.life[at] & 0xFF) == 0 ? 75 : (self.life[at] & 0xFF);
-                self.life[at] = (byte) Math.max(0, life - 1);
+                int life = (self.life()[at] & 0xFF) == 0 ? 75 : (self.life()[at] & 0xFF);
+                self.life()[at] = (byte) Math.max(0, life - 1);
                 if (life <= 1) put(x, y, z, 0, AMBIENT);
                 return true;
             }
@@ -8838,7 +8952,7 @@ public final class VoxelSim {
                     || near(x, y, z, Voxels.BTRY) || near(x, y, z, Voxels.ELECTRON)
                     || near(x, y, z, Voxels.LIGH);
             if (charged) {
-                long gt = self.getLevel() != null ? self.getLevel().getGameTime() : 0L;
+                long gt = self.level() != null ? self.level().getGameTime() : 0L;
                 int hue = (int) ((gt / 6) % 12); // 12 rainbow hues, shared phase per blob
                 int h = (x * 73856093) ^ (y * 19349663) ^ (z * 83492791);
                 boolean bright = ((h >>> 21) & 1) == 0; // 2 shades of each hue
@@ -9030,7 +9144,7 @@ public final class VoxelSim {
         // strikes, it settles on one colour and keeps it (the tint is saved and moves with it).
         if (id == Voxels.NEON) {
             int at = idxI(x, y, z);
-            if (self.tint[at] == 0) {
+            if (self.tint()[at] == 0) {
                 int source = 0;
                 for (int d = 0; d < 6; d++) {
                     int nid = nget(x, y, z, d);
@@ -9041,8 +9155,8 @@ public final class VoxelSim {
                     }
                 }
                 if (source != 0) {
-                    int charge = (self.charge[at] & 0xFF) + 1;
-                    self.charge[at] = (byte) Math.min(255, charge);
+                    int charge = (self.charge()[at] & 0xFF) + 1;
+                    self.charge()[at] = (byte) Math.min(255, charge);
                     if (charge >= 8) {
                         int color = source == Voxels.ELECTRON ? 0x5A9CFF
                                 : source == Voxels.LIGH ? 0xFFE09A
@@ -9051,12 +9165,12 @@ public final class VoxelSim {
                                 : source == Voxels.WIFI ? 0x6AFF8A
                                 : 0xFF6A3C;
                         setTint(x, y, z, color);
-                        self.charge[at] = 0;
+                        self.charge()[at] = 0;
                         busy = true;
                         return true;
                     }
-                } else if ((self.charge[at] & 0xFF) > 0 && r.nextInt(4) == 0) {
-                    self.charge[at] = (byte) ((self.charge[at] & 0xFF) - 1); // leaks without power
+                } else if ((self.charge()[at] & 0xFF) > 0 && r.nextInt(4) == 0) {
+                    self.charge()[at] = (byte) ((self.charge()[at] & 0xFF) - 1); // leaks without power
                 }
             }
         }
@@ -9094,7 +9208,7 @@ public final class VoxelSim {
             }
             if (color != 0) {
                 int at = idxI(x, y, z);
-                if (VoxelBlockEntity.tintRgb(self.tint[at]) != color) {
+                if (VoxelBlockEntity.tintRgb(self.tint()[at]) != color) {
                     setTint(x, y, z, color);
                     busy = true;
                 }
@@ -9220,27 +9334,27 @@ public final class VoxelSim {
         // cells fallen while there is air below (16 cells = one block).
         if (id == Voxels.EGG) {
             int at = idxI(x, y, z);
-            int dropped = self.charge[at] & 0xFF;
+            int dropped = self.charge()[at] & 0xFF;
             int below = get(x, y - 1, z);
             if (below == 0) {
                 int stepFall = Math.max(1, (int) Math.round(getFallVel(x, y, z)));
-                self.charge[at] = (byte) Math.min(255, dropped + stepFall);
+                self.charge()[at] = (byte) Math.min(255, dropped + stepFall);
             } else {
                 // Fell more than two blocks and landed on something that is not a soft catch.
                 boolean caught = below == Voxels.SAND_ELEMENT || Voxels.isGel(below);
                 if (dropped > 32 && !caught) {
-                    self.charge[at] = 0;
+                    self.charge()[at] = 0;
                     put(x, y, z, Voxels.YOLK, AMBIENT);
                     // Rare: a chicken hatches from the smashed egg.
-                    if (r.nextInt(100) == 0 && self.getLevel() instanceof ServerLevel sl) {
+                    if (r.nextInt(100) == 0 && self.level() instanceof ServerLevel sl) {
                         spawnNamedChicken(sl, x, y, z);
                     }
                     return true;
                 }
-                self.charge[at] = 0; // landed safely or was caught: reset the fall counter
+                self.charge()[at] = 0; // landed safely or was caught: reset the fall counter
             }
             // Stepped on: a player's feet within half a block of this grain.
-            if (self.getLevel() instanceof ServerLevel sl) {
+            if (self.level() instanceof ServerLevel sl) {
                 net.minecraft.world.phys.Vec3 centre = self.voxelCenter(x, y, z);
                 for (net.minecraft.world.entity.player.Player pl : sl.players()) {
                     double ddx = pl.getX() - centre.x, ddz = pl.getZ() - centre.z;
@@ -9585,8 +9699,8 @@ public final class VoxelSim {
         if (id == Voxels.BROKEN_ELECTRONIC && near(x, y, z, Voxels.SPRK)
                 && p >= PowderConfig.WIFI_PRESSURE_THRESHOLD.get().floatValue()) {
             int at = idxI(x, y, z);
-            int charge = (self.src[at] & 0xFF) + 1;
-            self.src[at] = (byte) Math.min(255, charge);
+            int charge = (self.src()[at] & 0xFF) + 1;
+            self.src()[at] = (byte) Math.min(255, charge);
             if (charge >= PowderConfig.BROKEN_ELECTRONIC_EXOTIC_CHARGE.get()) {
                 morph(x, y, z, Voxels.EXOTIC);
             }
@@ -9602,7 +9716,7 @@ public final class VoxelSim {
         }
         if (id == Voxels.GRAVITY_BOMB) {
             int at = idxI(x, y, z);
-            int charge = self.src[at] & 0xFF;
+            int charge = self.src()[at] & 0xFF;
             if (charge == 0) {
                 boolean touched = false;
                 for (int d = 0; d < 6; d++) {
@@ -9613,7 +9727,7 @@ public final class VoxelSim {
                     }
                 }
                 if (touched && r.nextFloat() < PowderConfig.GRAVITY_BOMB_STICK_CHANCE.get().floatValue()) {
-                    self.src[at] = 1;
+                    self.src()[at] = 1;
                     addPressure(x, y, z, PowderConfig.GRAVITY_BOMB_ARM_PRESSURE.get().floatValue());
                     busy = true;
                     changed = true;
@@ -9626,7 +9740,7 @@ public final class VoxelSim {
                     put(x, y, z, 0, AMBIENT);
                     return true;
                 }
-                self.src[at] = (byte) Math.min(255, charge);
+                self.src()[at] = (byte) Math.min(255, charge);
                 busy = true;
                 changed = true;
                 return true;
@@ -9767,8 +9881,8 @@ public final class VoxelSim {
      * tried per successful reaction so a small search radius still usually finds a victim.
      */
     private boolean gravitonPull(int x, int y, int z) {
-        if (!(self.getLevel() instanceof ServerLevel sl)) return false;
-        BlockPos bp = self.getBlockPos();
+        if (!(self.level() instanceof ServerLevel sl)) return false;
+        BlockPos bp = self.blockPos();
         int wx = bp.getX() * 16 + x, wy = bp.getY() * 16 + y, wz = bp.getZ() * 16 + z;
         GravTuning gt = gravTuning();
         int rad = gt.gravitonSampleRadius;
@@ -9885,9 +9999,9 @@ public final class VoxelSim {
                     addPressure(nx, ny, nz, power * 2.5F / (1.0F + falloff * dist));
                     // Strong outward velocity kick (can fling some to deletion distance, but never through blocks).
                     int ni = idxI(nx, ny, nz);
-                    self.vx[ni] = nz(self.vx[ni] + (dx / dist) * 2.2F);
-                    self.vy[ni] = nz(self.vy[ni] + (dy / dist) * 2.2F);
-                    self.vz[ni] = nz(self.vz[ni] + (dz / dist) * 2.2F);
+                    self.vx()[ni] = nz(self.vx()[ni] + (dx / dist) * 2.2F);
+                    self.vy()[ni] = nz(self.vy()[ni] + (dy / dist) * 2.2F);
+                    self.vz()[ni] = nz(self.vz()[ni] + (dz / dist) * 2.2F);
                     setTint(nx, ny, nz, 0x7040C0); // gravity bomb stains pushed matter purple
                     int sx = Integer.signum(dx), sy = Integer.signum(dy), sz = Integer.signum(dz);
                     int tx = nx, ty = ny, tz = nz;
@@ -9901,8 +10015,8 @@ public final class VoxelSim {
                 }
             }
         }
-        if (self.getLevel() instanceof ServerLevel sl) {
-            BlockPos base = self.getBlockPos();
+        if (self.level() instanceof ServerLevel sl) {
+            BlockPos base = self.blockPos();
             double wx = base.getX() + (x + 0.5D) / 16.0D;
             double wy = base.getY() + (y + 0.5D) / 16.0D;
             double wz = base.getZ() + (z + 0.5D) / 16.0D;
@@ -9973,7 +10087,7 @@ public final class VoxelSim {
      */
     private boolean cloneVoxel(int x, int y, int z) {
         int at = idxI(x, y, z);
-        int cached = self.src[at] & 0xFF;
+        int cached = self.src()[at] & 0xFF;
         int touched = 0;
         for (int d = 0; d < 6; d++) {
             int n = nget(x, y, z, d);
@@ -9985,8 +10099,8 @@ public final class VoxelSim {
         if (touched > 0 && (cached == 0
                 || (PowderConfig.CLONE_RESET_ON_TOUCH.get() && touched != cached))) {
             cached = touched;
-            self.src[at] = (byte) cached;
-            self.exposure[at] = 0;
+            self.src()[at] = (byte) cached;
+            self.exposure()[at] = 0;
             changed = true;
         }
         if (cached <= 0 || cached >= Voxels.count()) return false;
@@ -10003,7 +10117,7 @@ public final class VoxelSim {
             placed++;
         }
         if (placed == 0) return false;
-        self.exposure[at] = (byte) Math.min(255, (self.exposure[at] & 0xFF) + placed);
+        self.exposure()[at] = (byte) Math.min(255, (self.exposure()[at] & 0xFF) + placed);
         changed = true;
         busy = true;
         return true;
@@ -10133,8 +10247,8 @@ public final class VoxelSim {
     }
 
     private boolean portalBehavior(int id, int x, int y, int z) {
-        if (self.getLevel() instanceof net.minecraft.server.level.ServerLevel sl) {
-            PortalManager.registerAuto(sl, self.getBlockPos(), id);
+        if (self.level() instanceof net.minecraft.server.level.ServerLevel sl) {
+            PortalManager.registerAuto(sl, self.blockPos(), id);
             // Front rim / bright interior / near-black back side. The orb is deliberately static: no
             // aura particles and no voxel drift, so the portal surface never shimmers or animates.
             setTint(x, y, z, PortalManager.faceTint(sl, id, x, y, z, sn));
@@ -10163,33 +10277,33 @@ public final class VoxelSim {
         if (d < 0) return false;
         int px = x + DX[d], py = y + DY[d], pz = z + DZ[d];
         if (look(px, py, pz) != 3) return false;
-        VoxelBlockEntity fromBe = cells[lastSlot];
-        int fsn = fromBe.sim.sn;
+        FieldOwner fromBe = cells[lastSlot];
+        int fsn = fromBe.sim().sn;
         int fx = Math.floorMod(px, fsn), fy = Math.floorMod(py, fsn), fz = Math.floorMod(pz, fsn);
-        int fi = fromBe.sim.idxI(fx, fy, fz);
-        int cd = fromBe.portalCd[fi] & 0xFF;
+        int fi = fromBe.sim().idxI(fx, fy, fz);
+        int cd = fromBe.portalCd()[fi] & 0xFF;
         if (cd != 0) {
-            fromBe.portalCd[fi] = 0; // one refusal is enough; stale stamps cost nothing after
+            fromBe.portalCd()[fi] = 0; // one refusal is enough; stale stamps cost nothing after
             if (((stepCounter - cd) & 0xFF) < 24) return false;
         }
         net.minecraft.core.Direction inF = PortalManager.facing(sl, id);
         Vec3 approach = new Vec3(DX[d], DY[d], DZ[d]);
         // Only the bright front is an entrance; the near-black back hemisphere is not.
         if (approach.dot(PortalManager.dir(inF)) < -1.0E-6) return false;
-        int pid = fromBe.c[fi];
-        float pt = fromBe.t[fi];
-        Vec3 inVel = new Vec3(fromBe.vx[fi], fromBe.vy[fi], fromBe.vz[fi]);
+        int pid = fromBe.c()[fi];
+        float pt = fromBe.t()[fi];
+        Vec3 inVel = new Vec3(fromBe.vx()[fi], fromBe.vy()[fi], fromBe.vz()[fi]);
         BlockPos partner = PortalManager.partner(sl, id);
         if (partner == null) return false;
         int partnerId = PortalManager.isOrange(id) ? Voxels.PORTAL_BLUE : Voxels.PORTAL_ORANGE;
-        if (!(sl.getBlockEntity(partner) instanceof VoxelBlockEntity destBe)) return false;
+        if (!(sl.getBlockEntity(partner) instanceof FieldOwner destBe)) return false;
         net.minecraft.core.Direction out = PortalManager.facing(sl, partnerId);
         // Same stateless relative transform as entities: the particle's offset from A's orb
         // centre is rotated into B's frame, so a blob keeps its shape (rotated) instead of
         // collapsing onto one fixed exit voxel.
         Vec3 from = PortalManager.dir(inF).scale(-1.0D);
         Vec3 to = PortalManager.dir(out);
-        Vec3 inCentre = PortalManager.centre(sl, self.getBlockPos(), id);
+        Vec3 inCentre = PortalManager.centre(sl, self.blockPos(), id);
         Vec3 outCentre = PortalManager.centre(sl, partner, partnerId);
         Vec3 mapped = outCentre.add(PortalManager.rotateBetween(
                 fromBe.voxelCenter(fx, fy, fz).subtract(inCentre), from, to));
@@ -10214,15 +10328,15 @@ public final class VoxelSim {
         put(gx, gy, gz, pid, pt);
         put(px, py, pz, 0, AMBIENT);
         if (look(gx, gy, gz) == 3) {
-            VoxelBlockEntity toBe = cells[lastSlot];
-            int tsn = toBe.sim.sn;
-            int ti = toBe.sim.idxI(Math.floorMod(gx, tsn), Math.floorMod(gy, tsn), Math.floorMod(gz, tsn));
+            FieldOwner toBe = cells[lastSlot];
+            int tsn = toBe.sim().sn;
+            int ti = toBe.sim().idxI(Math.floorMod(gx, tsn), Math.floorMod(gy, tsn), Math.floorMod(gz, tsn));
             // The arriving voxel keeps the redirected momentum of the exiting frame.
             Vec3 ov = PortalManager.rotateBetween(inVel, from, to);
-            toBe.vx[ti] = (float) ov.x;
-            toBe.vy[ti] = (float) ov.y;
-            toBe.vz[ti] = (float) ov.z;
-            toBe.portalCd[ti] = (byte) (stepCounter & 0xFF);
+            toBe.vx()[ti] = (float) ov.x;
+            toBe.vy()[ti] = (float) ov.y;
+            toBe.vz()[ti] = (float) ov.z;
+            toBe.portalCd()[ti] = (byte) (stepCounter & 0xFF);
         }
         return true;
     }
@@ -10357,23 +10471,23 @@ public final class VoxelSim {
     private int tintAt(int x, int y, int z) {
         if (look(x, y, z) != 3) return 0;
         int i = idxI(Math.floorMod(x, sn), Math.floorMod(y, sn), Math.floorMod(z, sn));
-        return VoxelBlockEntity.tintRgb(cells[lastSlot].tint[i]);
+        return VoxelBlockEntity.tintRgb(cells[lastSlot].tint()[i]);
     }
 
     private void setTint(int x, int y, int z, int rgb) {
         if (look(x, y, z) == 3) {
             int i = idxI(Math.floorMod(x, sn), Math.floorMod(y, sn), Math.floorMod(z, sn));
             int packed = VoxelBlockEntity.packTint(rgb);
-            if (cells[lastSlot].tint[i] != packed) {
-                cells[lastSlot].tint[i] = packed;
-                cells[lastSlot].colorVersion++;
+            if (cells[lastSlot].tint()[i] != packed) {
+                cells[lastSlot].tint()[i] = packed;
+                cells[lastSlot].bumpColorVersion();
             }
         }
     }
 
     /** Hurts entities standing in a voxel (the Damage element). */
     private void hurtNearby(int x, int y, int z, float amount) {
-        if (!(self.getLevel() instanceof ServerLevel sl)) return;
+        if (!(self.level() instanceof ServerLevel sl)) return;
         Vec3 c = self.voxelCenter(x, y, z);
         AABB box = new AABB(c.x - 0.55D, c.y - 0.55D, c.z - 0.55D,
                 c.x + 0.55D, c.y + 0.55D, c.z + 0.55D);
@@ -10655,7 +10769,7 @@ public final class VoxelSim {
         // turns at obstacles/field edges, and only dies when fully boxed in.
         if (id == Voxels.TRON) {
             int at = idxI(x, y, z);
-            int dir = self.exposure[at] & 0xFF;
+            int dir = self.exposure()[at] & 0xFF;
             if (dir >= 6) dir = r.nextInt(6);
             java.util.function.IntPredicate openDir = (d) -> {
                 int tx = x + DX[d], ty = y + DY[d], tz = z + DZ[d];
@@ -10689,24 +10803,24 @@ public final class VoxelSim {
             setExposure(ax, ay, az, dir);
             int at2 = idxI(x, y, z);
             self.setCell(at2, Voxels.WALL_ENERGY);
-            self.t[at2] = 40.0F;
-            self.life[at2] = (byte) TRON_TRAIL_LIFE;
+            self.t()[at2] = 40.0F;
+            self.life()[at2] = (byte) TRON_TRAIL_LIFE;
             setTint(x, y, z, Voxels.color(Voxels.TRON));
             return true;
         }
         // Battery: stores a charge from nearby sparks and releases it into conductors.
         if (id == Voxels.BTRY) {
             int at = idxI(x, y, z);
-            int charge = self.exposure[at] & 0xFF;
+            int charge = self.exposure()[at] & 0xFF;
             if (near(x, y, z, Voxels.SPRK) || near(x, y, z, Voxels.ELECTRON)) {
-                if (charge < 255) self.exposure[at] = (byte) (charge + 1);
+                if (charge < 255) self.exposure()[at] = (byte) (charge + 1);
                 return true;
             }
             if (charge > 0 && r.nextInt(8) == 0) {
                 int d = conductorNeighbourDir(x, y, z);
                 if (d >= 0) {
                     putReact(x + DX[d], y + DY[d], z + DZ[d], Voxels.SPRK, 300.0F);
-                    self.exposure[at] = (byte) Math.max(0, charge - 12);
+                    self.exposure()[at] = (byte) Math.max(0, charge - 12);
                     return true;
                 }
             } else if (r.nextInt(45) == 0) {
@@ -10782,7 +10896,7 @@ public final class VoxelSim {
         // Gravity: convulse inward / implosion pulse. No chemical reactions with other materials.
         if (id == Voxels.GRAVITY) {
             int gi = idxI(x, y, z);
-            self.press[gi] = clampPressure(self.press[gi] - 0.8F); // self-only, no neighbor chemistry side effects
+            self.press()[gi] = clampPressure(self.press()[gi] - 0.8F); // self-only, no neighbor chemistry side effects
             if (r.nextInt(3) == 0) {
                 int d = r.nextInt(6);
                 if (pullIn(x, y, z, d)) { busy = true; return true; }
@@ -10915,12 +11029,12 @@ public final class VoxelSim {
         // Storage: swallows loose gas and dust, then releases it as clean matter.
         if (id == Voxels.STOR) {
             int at2 = idxI(x, y, z);
-            int stored = self.exposure[at2] & 0xFF;
+            int stored = self.exposure()[at2] & 0xFF;
             if (stored < 240 && r.nextInt(8) == 0) {
                 int d = fluidNeighbourDir(x, y, z);
                 if (d >= 0) {
                     put(x + DX[d], y + DY[d], z + DZ[d], 0, AMBIENT);
-                    self.exposure[at2] = (byte) (stored + 1);
+                    self.exposure()[at2] = (byte) (stored + 1);
                     return true;
                 }
             }
@@ -10928,7 +11042,7 @@ public final class VoxelSim {
                 int d = randomNeighbour(x, y, z, 0);
                 if (d >= 0) {
                     putReact(x + DX[d], y + DY[d], z + DZ[d], Voxels.DUST, 60.0F);
-                    self.exposure[at2] = (byte) (stored - 1);
+                    self.exposure()[at2] = (byte) (stored - 1);
                     return true;
                 }
             }
@@ -10947,18 +11061,18 @@ public final class VoxelSim {
         // Delay: holds a signal for a short countdown before passing it on.
         if (id == Voxels.DLAY) {
             int at2 = idxI(x, y, z);
-            int held = self.exposure[at2] & 0xFF;
+            int held = self.exposure()[at2] & 0xFF;
             if (poweredHere(x, y, z)) {
-                self.exposure[at2] = (byte) 1;
+                self.exposure()[at2] = (byte) 1;
                 return true;
             }
             if (held > 0) {
                 if (held >= 8) {
                     int d = randomNeighbour(x, y, z, 0);
                     if (d >= 0) putReact(x + DX[d], y + DY[d], z + DZ[d], Voxels.SPRK, 300.0F);
-                    self.exposure[at2] = 0;
+                    self.exposure()[at2] = 0;
                 } else {
-                    self.exposure[at2] = (byte) (held + 1);
+                    self.exposure()[at2] = (byte) (held + 1);
                 }
                 return true;
             }
@@ -11102,11 +11216,11 @@ public final class VoxelSim {
                     if (!Voxels.isWall(nid) && nid != Voxels.VOID) {
                         putReact(x + DX[dst], y + DY[dst], z + DZ[dst], nid,
                                 temp(x + DX[src], y + DY[src], z + DZ[src]));
-                        int used = (self.exposure[at2] & 0xFF) + 1;
+                        int used = (self.exposure()[at2] & 0xFF) + 1;
                         if (used >= 12) {
                             put(x, y, z, 0, AMBIENT);
                         } else {
-                            self.exposure[at2] = (byte) used;
+                            self.exposure()[at2] = (byte) used;
                         }
                         return true;
                     }
@@ -11501,7 +11615,7 @@ public final class VoxelSim {
                     continue;
                 }
                 int ni = idxI(nx, ny, nz);
-                int nid = self.c[ni];
+                int nid = self.c()[ni];
                 if (nid <= 0) continue;
                 Voxels.K k = Voxels.kind(nid);
                 if (k != Voxels.K.STATIC && k != Voxels.K.POWDER) continue;
@@ -11529,18 +11643,18 @@ public final class VoxelSim {
         if (id != Voxels.GLOWSTONE && id != Voxels.GLOW) return false;
         if (r.nextInt(4) != 0) return false;
         int at = idxI(x, y, z);
-        int ch = self.charge[at] & 0xFF;
+        int ch = self.charge()[at] & 0xFF;
         boolean lit = near(x, y, z, Voxels.PHOTON) || near(x, y, z, Voxels.BLUE_PHOTON)
                 || near(x, y, z, Voxels.RED_PHOTON) || near(x, y, z, Voxels.LIGH)
                 || near(x, y, z, Voxels.SPRK) || near(x, y, z, Voxels.FLAME)
                 || near(x, y, z, Voxels.GLOW_MOTE) || temp(x, y, z) > 400.0F;
         if (lit && ch < 240) {
-            self.charge[at] = (byte) Math.min(255, ch + 16);
+            self.charge()[at] = (byte) Math.min(255, ch + 16);
             busy = true;
             return true;
         }
         if (ch > 0) {
-            if (r.nextBoolean()) self.charge[at] = (byte) (ch - 1);
+            if (r.nextBoolean()) self.charge()[at] = (byte) (ch - 1);
             if (r.nextInt(8) == 0) putProductNear(x, y, z, Voxels.GLOW_MOTE, AMBIENT);
             busy = true;
             return true;
@@ -11579,14 +11693,14 @@ public final class VoxelSim {
                 morph(x, y, z, Voxels.STONE);
                 addPressure(x, y, z, 8.0F);
                 addAirHeat(x, y, z, 40.0F);
-                dropVanilla(self.getBlockPos(), new ItemStack(Items.STONE), 0.10F);
+                dropVanilla(self.blockPos(), new ItemStack(Items.STONE), 0.10F);
                 return RX_TRUE;
             }
             d = randomNeighbour(x, y, z, Voxels.SAND_ELEMENT);
             if (rxSample) { long now = System.nanoTime(); lvNs[1] += now - lvTp; lvN[1]++; lvTp = now; }
             if (d >= 0 && r.nextFloat() < Voxels.reactionChance(Voxels.LAVA_ELEMENT, Voxels.SAND_ELEMENT, 0.08F)) {
                 put(x + DX[d], y + DY[d], z + DZ[d], Voxels.GLASS, 900.0F);
-                dropVanilla(self.getBlockPos(), new ItemStack(Items.GLASS), 0.10F);
+                dropVanilla(self.blockPos(), new ItemStack(Items.GLASS), 0.10F);
                 return RX_FALSE;
             }
             for (int i = 0; i < 6; i++) {
@@ -11605,7 +11719,7 @@ public final class VoxelSim {
             if (near(x, y, z, Voxels.LAVA_ELEMENT)
                     && r.nextFloat() < Voxels.reactionChance(Voxels.SAND_ELEMENT, Voxels.LAVA_ELEMENT, 0.06F)) {
                 morph(x, y, z, Voxels.GLASS);
-                dropVanilla(self.getBlockPos(), new ItemStack(Items.GLASS), 0.10F);
+                dropVanilla(self.blockPos(), new ItemStack(Items.GLASS), 0.10F);
                 return RX_TRUE;
             }
             return RX_FALSE;
@@ -11645,7 +11759,7 @@ public final class VoxelSim {
                 return RX_TRUE;
             }
             // natural cool-down is phase(); an occasional drip only from genuinely cold steam
-            if (self.t[at] <= 60 && r.nextInt(600) == 0) {
+            if (self.t()[at] <= 60 && r.nextInt(600) == 0) {
                 put(x, y, z, Voxels.WATER_ELEMENT, 40.0F);
                 return RX_TRUE;
             }
@@ -11753,10 +11867,10 @@ public final class VoxelSim {
             boolean dirt = near(x, y, z, Voxels.DIRT) || near(x, y, z, Voxels.MYCELIUM);
             // Watered once = keeps growing: water charges stored moisture and each step spends it.
             int seedAt = idxI(x, y, z);
-            int seedWet = self.wet[seedAt] & 0xFF;
+            int seedWet = self.wet()[seedAt] & 0xFF;
             if (near(x, y, z, Voxels.WATER_ELEMENT)) {
                 seedWet = Math.min(255, seedWet + 24);
-                self.wet[seedAt] = (byte) seedWet;
+                self.wet()[seedAt] = (byte) seedWet;
             }
             float growChance = PowderConfig.SEED_GROW_CHANCE.get().floatValue();
             if (nearPlantAirBoost(x, y, z)) growChance = Math.min(1.0F, growChance * 3.0F);
@@ -11772,17 +11886,17 @@ public final class VoxelSim {
                 } else {
                     growTreeStep(x, y, z);
                 }
-                self.wet[seedAt] = (byte) Math.max(0, seedWet - 8);
+                self.wet()[seedAt] = (byte) Math.max(0, seedWet - 8);
                 return RX_TRUE;
             }
             if (burning(id, x, y, z)) { put(x, y, z, Voxels.FLAME, 500); return RX_TRUE; }
         }
         if (id == Voxels.ACORN) {
             int acornAt = idxI(x, y, z);
-            int acornWet = self.wet[acornAt] & 0xFF;
+            int acornWet = self.wet()[acornAt] & 0xFF;
             if (near(x, y, z, Voxels.WATER_ELEMENT)) {
                 acornWet = Math.min(255, acornWet + 24);
-                self.wet[acornAt] = (byte) acornWet;
+                self.wet()[acornAt] = (byte) acornWet;
             }
             float growChance = PowderConfig.ACORN_GROW_CHANCE.get().floatValue();
             if (nearPlantAirBoost(x, y, z)) growChance = Math.min(1.0F, growChance * 3.0F);
@@ -11800,16 +11914,16 @@ public final class VoxelSim {
         // for a whole stalk instead of a single growth tick.
         if (id == Voxels.PLANT) {
             int plantAt = idxI(x, y, z);
-            int plantWet = self.wet[plantAt] & 0xFF;
+            int plantWet = self.wet()[plantAt] & 0xFF;
             if (near(x, y, z, Voxels.WATER_ELEMENT)) {
                 plantWet = Math.min(255, plantWet + 40);
-                self.wet[plantAt] = (byte) plantWet;
+                self.wet()[plantAt] = (byte) plantWet;
             }
             if (plantWet > 0 && r.nextInt(10) == 0) {
                 int up = get(x, y + 1, z);
                 if (up == 0) put(x, y + 1, z, Voxels.PLANT, AMBIENT);
                 else if (up == Voxels.PLANT && r.nextInt(5) == 0) put(x, y + 1, z, Voxels.WOOD, AMBIENT);
-                self.wet[plantAt] = (byte) Math.max(0, plantWet - 10);
+                self.wet()[plantAt] = (byte) Math.max(0, plantWet - 10);
                 busy = true;
                 return RX_TRUE;
             }
@@ -11848,7 +11962,7 @@ public final class VoxelSim {
         if (id == Voxels.BIRD) return (birdCreature(x, y, z)) ? RX_TRUE : RX_FALSE;
         if (id == Voxels.FISH) return (fishCreature(x, y, z)) ? RX_TRUE : RX_FALSE;
         if (id == Voxels.BLOOD) {
-            if (self.t[at] >= PowderConfig.BLOOD_CLOT_TEMP.get().floatValue()
+            if (self.t()[at] >= PowderConfig.BLOOD_CLOT_TEMP.get().floatValue()
                     || near(x, y, z, Voxels.FLAME) || near(x, y, z, Voxels.LAVA_ELEMENT)) {
                 if (r.nextFloat() < PowderConfig.BLOOD_CLOT_CHANCE.get().floatValue()) {
                     morph(x, y, z, Voxels.DIRT);
@@ -11875,7 +11989,7 @@ public final class VoxelSim {
             }
         }
         if (id == Voxels.SNOW) {
-            if (self.t[at] > 5 || near(x, y, z, Voxels.FLAME) || near(x, y, z, Voxels.LAVA_ELEMENT)) {
+            if (self.t()[at] > 5 || near(x, y, z, Voxels.FLAME) || near(x, y, z, Voxels.LAVA_ELEMENT)) {
                 put(x, y, z, Voxels.WATER_ELEMENT, 10.0F);
                 return RX_TRUE;
             }
@@ -12093,7 +12207,7 @@ public final class VoxelSim {
         boolean burn = burning(id, x, y, z);
         // every explosive has its own detonation temperature (all >= 150 ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¾ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¾ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¾ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â°C)
         int boomAt = Voxels.explodeTemp(id);
-        boolean boom = burn || (boomAt > 0 && self.t[at] >= boomAt);
+        boolean boom = burn || (boomAt > 0 && self.t()[at] >= boomAt);
         if (burn || boom) busy = true;
 
         /* ---- explosives ---------------------------------------------------------------- */
@@ -12170,7 +12284,7 @@ public final class VoxelSim {
         /* ---- coal: slow-cook into gunpowder next to lava, otherwise burn ----------------- */
         if (id == Voxels.COAL_DUST) {
             if (cooking(x, y, z)) {
-                int exposed = (self.exposure[at] & 0xFF) + 1;
+                int exposed = (self.exposure()[at] & 0xFF) + 1;
                 if (exposed >= PowderConfig.COAL_GUNPOWDER_STEPS.get()) {
                     morph(x, y, z, Voxels.GUNPOWDER);
                     maybeRecipeDrop(x, y, z, Voxels.GUNPOWDER, 1.6F);
@@ -12179,14 +12293,14 @@ public final class VoxelSim {
                     self.touch();
                     return true;
                 }
-                self.exposure[at] = (byte) exposed;
+                self.exposure()[at] = (byte) exposed;
                 self.touch();
                 changed = true;
                 busy = true;
                 return true;
             }
-            if ((self.exposure[at] & 0xFF) > 0 && r.nextInt(4) == 0) {
-                self.exposure[at] = (byte) ((self.exposure[at] & 0xFF) - 1);
+            if ((self.exposure()[at] & 0xFF) > 0 && r.nextInt(4) == 0) {
+                self.exposure()[at] = (byte) ((self.exposure()[at] & 0xFF) - 1);
                 self.touch();
             }
             if (burn) {
@@ -12224,7 +12338,7 @@ public final class VoxelSim {
         }
         if (id == Voxels.FUSE && burn && r.nextInt(3) == 0) { put(x, y, z, Voxels.FLAME); return true; }
         if (id == Voxels.GEL && burn && r.nextInt(20) == 0) { put(x, y, z, Voxels.STEAM); return true; }
-        if (id == Voxels.WAX && (burn || self.t[idxI(x, y, z)] >= 46) && r.nextFloat() < Voxels.reactionChance(Voxels.WAX, 0, 0.10F)) {
+        if (id == Voxels.WAX && (burn || self.t()[idxI(x, y, z)] >= 46) && r.nextFloat() < Voxels.reactionChance(Voxels.WAX, 0, 0.10F)) {
             morph(x, y, z, Voxels.OIL);
             maybeRecipeDrop(x, y, z, Voxels.OIL, 0.35F);
             return true;
@@ -12255,18 +12369,18 @@ public final class VoxelSim {
         if (id == Voxels.ACID) {
             int ai = idxI(x & snMask, y & snMask, z & snMask);
             // TPT acid carries a finite life (75). The charge byte stores it; 0 means fresh.
-            int life = self.charge[ai] & 0xFF;
+            int life = self.charge()[ai] & 0xFF;
             if (life == 0) life = 75;
             // Life diffuses between touching acid voxels so a pool spends itself evenly.
             int nd = r.nextInt(6);
             if (get(x + DX[nd], y + DY[nd], z + DZ[nd]) == Voxels.ACID) {
                 int ni = idxI((x + DX[nd]) & snMask, (y + DY[nd]) & snMask, (z + DZ[nd]) & snMask);
-                int other = self.charge[ni] & 0xFF;
+                int other = self.charge()[ni] & 0xFF;
                 if (other == 0) other = 75;
                 int diff = life - other;
                 if (diff > 1) {
                     life -= diff / 2;
-                    self.charge[ni] = (byte) (other + diff / 2);
+                    self.charge()[ni] = (byte) (other + diff / 2);
                 }
             }
             int d = r.nextInt(6);
@@ -12276,7 +12390,7 @@ public final class VoxelSim {
                 put(x + DX[d], y + DY[d], z + DZ[d], 0, AMBIENT);
                 life--; // every dissolve spends the acid
             }
-            self.charge[ai] = (byte) life;
+            self.charge()[ai] = (byte) life;
             if (life <= 50) { put(x, y, z, 0, AMBIENT); return true; } // spent acid is gone
             if (near(x, y, z, Voxels.WATER_ELEMENT) && r.nextInt(20) == 0) {
                 put(x, y, z, Voxels.WATER_ELEMENT); // dilute the acid
@@ -12345,7 +12459,7 @@ public final class VoxelSim {
             int dw = randomNeighbour(x, y, z, Voxels.WATER_ELEMENT);
             if (dw >= 0) {
                 int wx = x + DX[dw], wy = y + DY[dw], wz = z + DZ[dw];
-                float mt = self.t[idxI(x, y, z)];
+                float mt = self.t()[idxI(x, y, z)];
                 setTemp(wx, wy, wz, (temp(wx, wy, wz) + mt) * 0.5F);
                 if (mt > 110.0F && r.nextInt(6) == 0) {
                     put(wx, wy, wz, Voxels.STEAM, 130.0F);
@@ -12439,7 +12553,7 @@ public final class VoxelSim {
 
         // broken vibranium slowly reforms near photon flux / heater
         if (id == Voxels.BROKEN_VIBRANIUM) {
-            if ((near(x, y, z, Voxels.HEATER) || self.t[idxI(x, y, z)] > 400) && r.nextInt(40) == 0) {
+            if ((near(x, y, z, Voxels.HEATER) || self.t()[idxI(x, y, z)] > 400) && r.nextInt(40) == 0) {
                 put(x, y, z, Voxels.VIBRANIUM, 22.0F);
                 return true;
             }
@@ -12523,10 +12637,10 @@ public final class VoxelSim {
                 return true;
             }
         }
-        if (id == Voxels.DYE || self.drops[idxI(x, y, z)] == 5) {
+        if (id == Voxels.DYE || self.drops()[idxI(x, y, z)] == 5) {
             int di = idxI(x, y, z);
-            boolean burst = self.drops[di] == 5;
-            if (id == Voxels.DYE ? self.drops[di] == 0 : burst) {
+            boolean burst = self.drops()[di] == 5;
+            if (id == Voxels.DYE ? self.drops()[di] == 0 : burst) {
                 // Paint a small splash of vivid colour onto nearby material.
                 int paints = burst ? 1 : 1 + r.nextInt(2);
                 boolean painted = false;
@@ -12536,28 +12650,28 @@ public final class VoxelSim {
                     int nid = get(nx, ny, nz);
                     if (nid <= 0 || nid == id || nid == Voxels.INVISIBLE || Voxels.isWall(nid)) continue;
                     if (look(nx, ny, nz) != 3) continue;
-                    VoxelBlockEntity nbe = cells[lastSlot];
+                    FieldOwner nbe = cells[lastSlot];
                     int ni = idxI(Math.floorMod(nx, sn), Math.floorMod(ny, sn), Math.floorMod(nz, sn));
                     // Vivid, varied dye: hue wanders so a splash reads as paint, not a flat recolour.
                     float hue = r.nextFloat();
                     float sat = 0.75F + r.nextFloat() * 0.25F;
                     float bri = 0.80F + r.nextFloat() * 0.20F;
                     int rgb = java.awt.Color.HSBtoRGB(hue, sat, bri) & 0xFFFFFF;
-                    int prev = VoxelBlockEntity.tintRgb(nbe.tint[ni]);
+                    int prev = VoxelBlockEntity.tintRgb(nbe.tint()[ni]);
                     if (prev != 0) { // layer colours instead of hard-replacing
                         int ar=(prev>>16)&255, ag=(prev>>8)&255, ab=prev&255;
                         int br=(rgb>>16)&255, bg=(rgb>>8)&255, bb=rgb&255;
                         rgb = ((ar+(int)((br-ar)*0.45F))<<16) | ((ag+(int)((bg-ag)*0.45F))<<8) | (ab+(int)((bb-ab)*0.45F));
                     }
-                    nbe.tint[ni] = VoxelBlockEntity.packTint(rgb);
-                    nbe.colorVersion++;
+                    nbe.tint()[ni] = VoxelBlockEntity.packTint(rgb);
+                    nbe.bumpColorVersion();
                     nbe.touch();
                     painted = true;
                 }
                 if (painted) {
                     // DYE keeps painting in bursts; explosion dye is single-use.
-                    if (id == Voxels.DYE) self.drops[di] = (byte) (r.nextInt(4) == 0 ? 1 : 0);
-                    else self.drops[di] = 1;
+                    if (id == Voxels.DYE) self.drops()[di] = (byte) (r.nextInt(4) == 0 ? 1 : 0);
+                    else self.drops()[di] = 1;
                 }
             }
         }
@@ -12592,7 +12706,7 @@ public final class VoxelSim {
                 return true;
             }
             // otherwise it is just a hot metal that melts into gel
-            if (self.t[at] > 270 && r.nextInt(20) == 0) {
+            if (self.t()[at] > 270 && r.nextInt(20) == 0) {
                 put(x, y, z, Voxels.GEL, 40.0F);
                 return true;
             }
@@ -12615,7 +12729,7 @@ public final class VoxelSim {
         }
         if (id == Voxels.THORIUM) {
             // breed to uranium under extreme heat (neutrons are energy projectiles, not voxels)
-            if (self.t[idxI(x, y, z)] > 800 && r.nextInt(100) == 0) {
+            if (self.t()[idxI(x, y, z)] > 800 && r.nextInt(100) == 0) {
                 put(x, y, z, Voxels.URANIUM, 40.0F);
                 return true;
             }
@@ -12633,7 +12747,7 @@ public final class VoxelSim {
         }
         if (id == Voxels.DEUTERIUM) {
             if (tritiumFusion(id, x, y, z, burn)) return true;
-            if ((burn || self.t[idxI(x, y, z)] > 100) && r.nextInt(25) == 0 && rollRadSteam()) {
+            if ((burn || self.t()[idxI(x, y, z)] > 100) && r.nextInt(25) == 0 && rollRadSteam()) {
                 put(x, y, z, Voxels.RAD_STEAM, 150.0F);
                 return true;
             }
@@ -12748,8 +12862,8 @@ public final class VoxelSim {
     /** Increments the distance-from-home counter stored in the src byte (capped at 255). */
     private void bumpHome(int x, int y, int z) {
         int i = idxI(x & snMask, y & snMask, z & snMask);
-        int v = self.src[i] & 0xFF;
-        if (v < 255) self.src[i] = (byte) (v + 1);
+        int v = self.src()[i] & 0xFF;
+        if (v < 255) self.src()[i] = (byte) (v + 1);
     }
 
     /** Direction from a cell toward the nearest mycelium/mushroom colony voxel, or -1. */
@@ -12805,16 +12919,16 @@ public final class VoxelSim {
     /** Sets/clears a state bit on one world voxel (used by the wand's use-on-block actions). */
     public static void setCreatureFlag(ServerLevel level, int vx, int vy, int vz, int flag, boolean on) {
         BlockPos bp = new BlockPos(vx >> 4, vy >> 4, vz >> 4);
-        if (!(level.getBlockEntity(bp) instanceof VoxelBlockEntity vb)) return;
+        if (!(level.getBlockEntity(bp) instanceof FieldOwner vb)) return;
         int i = VoxelSim.idx(vx & 15, vy & 15, vz & 15);
-        int st = vb.exposure[i] & 0xFF;
-        vb.exposure[i] = (byte) (on ? st | flag : st & ~flag);
-        if (on) vb.life[i] = 0; // tamed/named creatures never despawn
+        int st = vb.exposure()[i] & 0xFF;
+        vb.exposure()[i] = (byte) (on ? st | flag : st & ~flag);
+        if (on) vb.life()[i] = 0; // tamed/named creatures never despawn
         vb.touch();
     }
 
     private int creatureState(int x, int y, int z) {
-        return self.exposure[idxI(x & snMask, y & snMask, z & snMask)] & 0xFF;
+        return self.exposure()[idxI(x & snMask, y & snMask, z & snMask)] & 0xFF;
     }
 
     private boolean creatureFlag(int x, int y, int z, int flag) {
@@ -12837,7 +12951,7 @@ public final class VoxelSim {
         boolean tamed = (state & CREATURE_TAMED) != 0;
         boolean named = (state & CREATURE_NAMED) != 0;
         if (!tamed && !named) return false;
-        if (!(self.getLevel() instanceof ServerLevel sl)) return false;
+        if (!(self.level() instanceof ServerLevel sl)) return false;
         if (named && r.nextInt(3) != 0) return false; // named helpers only sometimes
 
         net.minecraft.world.phys.Vec3 here = self.voxelCenter(x, y, z);
@@ -12861,21 +12975,21 @@ public final class VoxelSim {
             if (mobBest <= 1.2D) {
                 mob.hurt(sl.damageSources().playerAttack(owner), 3.0F);
                 int i = idxI(x & snMask, y & snMask, z & snMask);
-                int hits = (self.charge[i] & 0xFF) + 1;
-                self.charge[i] = (byte) hits;
-                if (hits > 3 && !named) self.life[i] = 20; // after 3 kills it may despawn again
+                int hits = (self.charge()[i] & 0xFF) + 1;
+                self.charge()[i] = (byte) hits;
+                if (hits > 3 && !named) self.life()[i] = 20; // after 3 kills it may despawn again
                 return true;
             }
             return stepCreature(x, y, z,
-                    (mob.blockPosition().getX() << 4) - self.getBlockPos().getX() * 16 + 8,
-                    (mob.blockPosition().getY() << 4) - self.getBlockPos().getY() * 16 + 8,
-                    (mob.blockPosition().getZ() << 4) - self.getBlockPos().getZ() * 16 + 8);
+                    (mob.blockPosition().getX() << 4) - self.blockPos().getX() * 16 + 8,
+                    (mob.blockPosition().getY() << 4) - self.blockPos().getY() * 16 + 8,
+                    (mob.blockPosition().getZ() << 4) - self.blockPos().getZ() * 16 + 8);
         }
         if (best > 9.0D) {
             return stepCreature(x, y, z,
-                    (int) Math.floor(owner.getX() * 16.0D) - self.getBlockPos().getX() * 16,
-                    (int) Math.floor(owner.getY() * 16.0D) - self.getBlockPos().getY() * 16,
-                    (int) Math.floor(owner.getZ() * 16.0D) - self.getBlockPos().getZ() * 16);
+                    (int) Math.floor(owner.getX() * 16.0D) - self.blockPos().getX() * 16,
+                    (int) Math.floor(owner.getY() * 16.0D) - self.blockPos().getY() * 16,
+                    (int) Math.floor(owner.getZ() * 16.0D) - self.blockPos().getZ() * 16);
         }
         return true; // close to the owner: idle
     }
@@ -12885,7 +12999,7 @@ public final class VoxelSim {
         int i = idxI(x & snMask, y & snMask, z & snMask);
         int id = get(x, y, z);
         if (id <= 0) return false;
-        int st = self.exposure[i] & 0xFF, ch = self.charge[i] & 0xFF, lf = self.life[i] & 0xFF;
+        int st = self.exposure()[i] & 0xFF, ch = self.charge()[i] & 0xFF, lf = self.life()[i] & 0xFF;
         int dx = Integer.signum(tx - x), dy = Integer.signum(ty - y), dz = Integer.signum(tz - z);
         int[][] tries = {{dx, dy, dz}, {dx, 0, 0}, {0, dy, 0}, {0, 0, dz},
                 {dx, dy, 0}, {dx, 0, dz}, {0, dy, dz}};
@@ -12897,9 +13011,9 @@ public final class VoxelSim {
             put(x, y, z, 0, AMBIENT);
             put(nx, ny, nz, id, tp);
             int j = idxI(nx & snMask, ny & snMask, nz & snMask);
-            self.exposure[j] = (byte) st;
-            self.charge[j] = (byte) ch;
-            self.life[j] = (byte) lf;
+            self.exposure()[j] = (byte) st;
+            self.charge()[j] = (byte) ch;
+            self.life()[j] = (byte) lf;
             self.touch();
             busy = true;
             return true;
@@ -12988,7 +13102,7 @@ public final class VoxelSim {
         int at = idxI(x, y, z);
         // Plumage is black or white, never inherited from whatever produced the bird: a green
         // source tint used to stick to it. Existing plumage is kept so colours stay stable.
-        int plumage = VoxelBlockEntity.tintRgb(self.tint[at]);
+        int plumage = VoxelBlockEntity.tintRgb(self.tint()[at]);
         if (plumage != 0x111111 && plumage != 0xF5F5F5) {
             int h = (x * 73856093) ^ (y * 19349663) ^ (z * 83492791);
             setTint(x, y, z, ((h >>> 5) & 3) == 0 ? 0x111111 : 0xF5F5F5);
@@ -13098,13 +13212,13 @@ public final class VoxelSim {
             int sat = idxI(x & snMask, y & snMask, z & snMask);
             boolean food = near(x, y, z, Voxels.DIRT) || near(x, y, z, Voxels.GLUCOSE)
                     || near(x, y, z, Voxels.PLANT);
-            int st = self.exposure[sat] & 0xFF;
+            int st = self.exposure()[sat] & 0xFF;
             if (food) {
-                self.life[sat] = (byte) 80;
-                self.exposure[sat] = (byte) (st & ~CREATURE_STARVING);
+                self.life()[sat] = (byte) 80;
+                self.exposure()[sat] = (byte) (st & ~CREATURE_STARVING);
             } else if ((st & CREATURE_STARVING) == 0) {
-                self.life[sat] = (byte) 80;
-                self.exposure[sat] = (byte) (st | CREATURE_STARVING);
+                self.life()[sat] = (byte) 80;
+                self.exposure()[sat] = (byte) (st | CREATURE_STARVING);
             }
         }
         boolean dirtHappy = near(x, y, z, Voxels.DIRT);
@@ -13246,10 +13360,10 @@ public final class VoxelSim {
             int px = pos[i * 3], py = pos[i * 3 + 1], pz = pos[i * 3 + 2];
             ids[i] = get(px, py, pz);
             int pi = idxI(px & snMask, py & snMask, pz & snMask);
-            exp[i] = self.exposure[pi] & 0xFF;
-            chg[i] = self.charge[pi] & 0xFF;
-            lif[i] = self.life[pi] & 0xFF;
-            srs[i] = self.src[pi] & 0xFF;
+            exp[i] = self.exposure()[pi] & 0xFF;
+            chg[i] = self.charge()[pi] & 0xFF;
+            lif[i] = self.life()[pi] & 0xFF;
+            srs[i] = self.src()[pi] & 0xFF;
         }
         float temp = temp(pos[0], pos[1], pos[2]);
         int source = move[4] + 1;
@@ -13269,10 +13383,10 @@ public final class VoxelSim {
     /** Re-applies packed creature state after a move (put() resets these fields). */
     private void restoreCreatureState(int x, int y, int z, int exp, int chg, int lif, int sr) {
         int i = idxI(x & snMask, y & snMask, z & snMask);
-        self.exposure[i] = (byte) exp;
-        self.charge[i] = (byte) chg;
-        self.life[i] = (byte) lif;
-        self.src[i] = (byte) sr;
+        self.exposure()[i] = (byte) exp;
+        self.charge()[i] = (byte) chg;
+        self.life()[i] = (byte) lif;
+        self.src()[i] = (byte) sr;
     }
 
 }
