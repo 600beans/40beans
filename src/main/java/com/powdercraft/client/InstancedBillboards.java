@@ -323,6 +323,8 @@ final class InstancedBillboards {
     private static int[] lobeVisited;
     private static int[] lobeQueue;
     private static long[] lobeSources;
+    private static byte[] lobeDropped;
+    private static byte[] lobeDropSlot;
     private static int lobeGen;
 
     /**
@@ -355,6 +357,7 @@ final class InstancedBillboards {
         for (int pass = 0; pass < 2; pass++) {
             for (int j = 0; j < count; j++) {
                 if ((shellFlags[j] == 1) != (pass == 0)) continue;
+                if (lobes && lobeDropSlot[j] != 0) continue; // compact: donor not drawn
                 cache.instOrder[w++] = j;
                 int cell = cache.visible[j];
                 scratch.putFloat(lobes ? lobePos[j * 3] : cache.centers[j * 3]);
@@ -431,7 +434,10 @@ final class InstancedBillboards {
             lobeVisited = new int[48 * 48];
             lobeQueue = new int[MAX_PATCH];
             lobeSources = new long[MAX_PATCH];
+            lobeDropped = new byte[MAX_PATCH];
+            lobeDropSlot = new byte[4096];
         }
+        java.util.Arrays.fill(lobeDropSlot, (byte) 0);
         for (int j = 0; j < count; j++) {
             lobePos[j * 3] = cache.centers[j * 3];
             lobePos[j * 3 + 1] = cache.centers[j * 3 + 1];
@@ -537,31 +543,76 @@ final class InstancedBillboards {
         // Stay inside the patch envelope (half span plus at most one voxel of rounding).
         float rx = Math.min(halfX + 0.5F, Math.max(0.5F, halfX * shape * jx));
         float rz = Math.min(halfZ + 0.5F, Math.max(0.5F, halfZ * shape * jz));
-        // Vertical radius always spans past the slice so neighbouring lobes overlap.
-        float ry = Math.max(0.75F, Math.min(1.8F, 0.75F + (float) Math.sqrt(hi) * 0.10F)) * jy;
+        // Vertical radius from volume matching: a flat slice of N cells should fill an
+        // ellipsoid of roughly N cells, otherwise N points smear over a far larger surface and
+        // the lobe looks hollow. The 0.75 floor keeps neighbouring slices overlapping.
+        float ry = Math.max(0.75F, Math.min(3.0F, hi / (4.19F * Math.max(0.25F, rx * rz)))) * jy;
 
         if (hi == 1) return; // a lone voxel keeps its exact position
+
+        // Donor classification: a cell with any horizontal side exposure is part of the
+        // external silhouette and is never dropped. Embedded cells are donors (their upper /
+        // lower faces are internal layer surfaces or fully buried).
+        byte[] dropped = lobeDropped;
+        java.util.Arrays.fill(dropped, 0, hi, (byte) 0);
+        int donors = 0;
         for (int k = 0; k < hi; k++) {
-            long key = lobeSources[k];
-            int gx = (int) (key >> 8) - 16;
-            int gz = (int) (key & 0xFF) - 16;
-            if (planeOwner(gx, gz) != -1) continue; // another field renders this share
-            int slot = lobeSlotOfCell[(gx & 15) + 16 * (y + 16 * (gz & 15))];
-            if (slot < 0) continue;
-            // Golden-angle spiral on the ellipsoid surface: deterministic, evenly spread.
-            float zz = 1.0F - 2.0F * (k + 0.5F) / hi;
-            float rr = (float) Math.sqrt(Math.max(0.0F, 1.0F - zz * zz));
-            float th = k * 2.39996323F;
-            // Outer-shell biased fill (radius 0.7..1.0): dense enough to read solid from any
-            // angle, without stacking every instance on an infinitely thin surface.
-            float rad = 0.70F + 0.30F * (float) Math.cbrt((k + 0.5F) / hi);
-            float tx = cx + rx * rad * rr * (float) Math.cos(th);
-            float ty = cy + ry * rad * zz;
-            float tz = cz + rz * rad * rr * (float) Math.sin(th);
-            lobePos[slot * 3] = 0.5F + (tx - VoxelRenderer.FRAME_C0) * VoxelRenderer.FRAME_WX;
-            lobePos[slot * 3 + 1] = 0.5F + (ty - VoxelRenderer.FRAME_C0) * VoxelRenderer.FRAME_WY;
-            lobePos[slot * 3 + 2] = 0.5F + (tz - VoxelRenderer.FRAME_C0) * VoxelRenderer.FRAME_WZ;
+            int gx = (int) (lobeSources[k] >> 8) - 16;
+            int gz = (int) (lobeSources[k] & 0xFF) - 16;
+            if (externalAt(be, nbs, y, gx, gz, id)) continue;
+            dropped[k] = 2; // donor
+            donors++;
         }
+        // Sample count from the ellipsoid volume at 85% density: still visually solid but
+        // strictly fewer instances when donors are available.
+        int target = Math.round(4.18879F * rx * ry * rz * 0.85F);
+        target = Math.max(Math.min(hi, 12), Math.min(hi, target));
+        int drop = Math.min(hi - target, donors);
+        int droppedCount = 0;
+        for (int k = hi - 1; k >= 0 && drop > 0; k--) {
+            if (dropped[k] != 2) continue;
+            dropped[k] = 1;
+            droppedCount++;
+            drop--;
+        }
+        int tCount = hi - droppedCount;
+        if (tCount <= 0) return;
+        int ti = 0;
+        for (int k = 0; k < hi; k++) {
+            int gx = (int) (lobeSources[k] >> 8) - 16;
+            int gz = (int) (lobeSources[k] & 0xFF) - 16;
+            int slot = planeOwner(gx, gz) == -1
+                    ? lobeSlotOfCell[(gx & 15) + 16 * (y + 16 * (gz & 15))] : -1;
+            if (dropped[k] == 1) {
+                if (slot >= 0) lobeDropSlot[slot] = 1; // never uploaded
+                continue;
+            }
+            if (slot >= 0) {
+                // Golden-angle spiral through the ellipsoid volume: deterministic, dense,
+                // and pixel-like because every point is still one voxel billboard.
+                float zz = 1.0F - 2.0F * (ti + 0.5F) / tCount;
+                float rr = (float) Math.sqrt(Math.max(0.0F, 1.0F - zz * zz));
+                float th = ti * 2.39996323F;
+                float rad = (float) Math.cbrt((ti + 0.5F) / tCount);
+                float tx = cx + rx * rad * rr * (float) Math.cos(th);
+                float ty = cy + ry * rad * zz;
+                float tz = cz + rz * rad * rr * (float) Math.sin(th);
+                lobePos[slot * 3] = 0.5F + (tx - VoxelRenderer.FRAME_C0) * VoxelRenderer.FRAME_WX;
+                lobePos[slot * 3 + 1] = 0.5F + (ty - VoxelRenderer.FRAME_C0) * VoxelRenderer.FRAME_WY;
+                lobePos[slot * 3 + 2] = 0.5F + (tz - VoxelRenderer.FRAME_C0) * VoxelRenderer.FRAME_WZ;
+            }
+            ti++;
+        }
+    }
+
+    /** True when the plane cell exposes a horizontal side (so it is external silhouette). */
+    private static boolean externalAt(VoxelBlockEntity be, VoxelBlockEntity[] nbs, int y, int gx, int gz, int id) {
+        for (int d = 0; d < 6; d++) {
+            if (com.powdercraft.block.VoxelSim.DY[d] != 0) continue;
+            if (planeId(be, nbs, y, gx + com.powdercraft.block.VoxelSim.DX[d],
+                    gz + com.powdercraft.block.VoxelSim.DZ[d]) != id) return true;
+        }
+        return false;
     }
 
     /** Occupancy at plane y in the horizontal field grid; -2 when the field is unavailable. */
