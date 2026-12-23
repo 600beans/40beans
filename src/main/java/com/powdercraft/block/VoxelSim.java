@@ -2001,8 +2001,11 @@ public final class VoxelSim {
                     // Liquid spread speed slider: 0 = no sideways spreading. Above 100% the voxel
                     // chains extra spread attempts, each continuing from where it actually landed
                     // (the old repeated calls at the origin cell mostly no-opped once it moved).
+                    // Airborne liquid may spread sideways only from an exposed surface voxel -
+                    // the interior of a falling column keeps falling straight, while its surface
+                    // drips, spreads and deforms around obstacles instead of pancaking into layers.
                     float lss = tuning.liquidSpread;
-                    if (!splashed && lss > 0.0F && !gravHeld(at) && !liquidColumnFalling(id, x, y, z)) {
+                    if (!splashed && lss > 0.0F && !gravHeld(at) && exposedSide(x, y, z)) {
                         int attempts = Math.max(1, Math.round(lss));
                         // High-volume/pressured liquids get one extra attempt so pools fill fast.
                         if (pressure(x, y, z) > 10.0F || count(x, y, z, id) >= 4) attempts++;
@@ -2921,23 +2924,22 @@ public final class VoxelSim {
     }
 
     /**
-     * Liquids seek level, one voxel at a time. Short runs keep water from streaking across the floor:
-     * it oozes out of the way instead of running five pixels in a single step.
+     * True when at least one horizontal side of (x,y,z) is empty or gas: an exposed surface voxel
+     * that may spread sideways even while the mass around it is still falling. Interior voxels
+     * fully surrounded by liquid on all four sides keep falling straight instead of spreading.
      */
-    /**
-     * True when this liquid belongs to an airborne falling mass: open space exists somewhere below
-     * its own column. Such a voxel should keep its shape and let the mass fall, instead of spreading
-     * sideways - the spread is what flattened a thrown water ball into a ragged half sphere.
-     */
-    private boolean liquidColumnFalling(int me, int x, int y, int z) {
-        for (int d = 1; d <= 24; d++) {
-            int below = get(x, y - d, z);
-            if (below == 0 || Voxels.kind(below) == Voxels.K.GAS) return true;
-            if (below != me) return false;
+    private boolean exposedSide(int x, int y, int z) {
+        for (int d = 0; d < 4; d++) {
+            int nid = get(x + HX[d], y, z + HZ[d]);
+            if (nid == 0 || Voxels.kind(nid) == Voxels.K.GAS) return true;
         }
         return false;
     }
 
+    /**
+     * Liquids seek level, one voxel at a time. Short runs keep water from streaking across the floor:
+     * it oozes out of the way instead of running five pixels in a single step.
+     */
     private boolean spread(int me, int x, int y, int z, boolean chained) {
         float lss = simTuning().liquidSpread;
         if (lss <= 0.0F) return false;
