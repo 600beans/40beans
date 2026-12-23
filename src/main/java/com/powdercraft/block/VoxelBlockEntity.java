@@ -225,7 +225,7 @@ public abstract class VoxelBlockEntity extends BlockEntity implements FieldOwner
      * with displacement data arrives, cleared by a quiet sync. Never saved or sent to the server;
      * the renderer uses it to decide whether a liquid field is airborne.
      */
-    public boolean renderMoving;
+    public volatile boolean renderMoving;
     /** Last render-frame wall time for this field, for offset decay. */
     public long renderClockNano;
     /** Game time of the last snapshot applied, used to interpolate over the sync interval. */

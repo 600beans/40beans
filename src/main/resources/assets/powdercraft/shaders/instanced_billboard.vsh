@@ -35,7 +35,7 @@ void main() {
     vec2 c2 = aCorner;
     if (bl > 1e-5) {
         vec2 dir = basis / bl;
-        float stretch = 1.0 + 0.25 * clamp(speed * 4.0, 0.0, 1.0);
+        float stretch = 1.0 + 0.25 * clamp(speed * 16.0, 0.0, 1.0);
         float along = dot(c2, dir);
         c2 += dir * along * (stretch - 1.0);
     }
@@ -47,5 +47,5 @@ void main() {
     vColor = aCorner.y > 0.0 ? aColTop : aColBot;
     vWorld = aPos;
     vFlags = aFlags;
-    vMotion = clamp(speed * 4.0, 0.0, 1.0);
+    vMotion = clamp(speed * 16.0, 0.0, 1.0);
 }
