@@ -255,6 +255,7 @@ final class InstancedBillboards {
             cache.instColor = cache.color;
             cache.instTex = tex;
             cache.instColorStamp = -1;
+            cache.instDynHash = 0L; // instance order may have changed: offsets must re-upload
         }
         GL20.glVertexAttribPointer(1, 3, GL11.GL_FLOAT, false, 16, 0L);
         GL20.glVertexAttribPointer(4, 1, GL11.GL_FLOAT, false, 16, 12L);
@@ -307,8 +308,10 @@ final class InstancedBillboards {
         }
         if (cache.instOrder == null || cache.instOrder.length != total) cache.instOrder = new int[total];
         if (shellFlags == null || shellFlags.length < count) shellFlags = new byte[count];
+        // Resolve the six neighbouring fields once per upload instead of once per voxel.
+        VoxelBlockEntity[] neighbours = neighbourFields(be);
         for (int j = 0; j < count; j++) {
-            shellFlags[j] = (byte) (exposed(be, cache.visible[j]) ? 1 : 0);
+            shellFlags[j] = (byte) (exposed(be, cache.visible[j], neighbours) ? 1 : 0);
         }
         scratch.clear();
         int w = 0;
@@ -442,6 +445,7 @@ final class InstancedBillboards {
         }
         dynScratch.clear();
         boolean any = false;
+        long hash = 1469598103934665603L;
         for (int j = 0; j < count; j++) {
             int i = cache.visible[j];
             float ox = hasOff ? be.offX[i] : 0.0F;
@@ -450,18 +454,28 @@ final class InstancedBillboards {
             float fr = hasFrac ? be.fracY[i] : 0.0F;
             if (ox != 0.0F || oy != 0.0F || oz != 0.0F || fr != 0.0F) any = true;
             dynScratch.putFloat(ox).putFloat(oy).putFloat(oz).putFloat(fr);
+            hash = mixHash(mixHash(mixHash(mixHash(hash, ox), oy), oz), fr);
         }
         for (int j = count; j < total; j++) {
             dynScratch.putFloat(0.0F).putFloat(0.0F).putFloat(0.0F).putFloat(0.0F);
+            hash = mixHash(mixHash(mixHash(mixHash(hash, 0.0F), 0.0F), 0.0F), 0.0F);
         }
         if (!any) return false;
         dynScratch.flip();
-        if (cache.instDynVbo < 0) cache.instDynVbo = GL15.glGenBuffers();
+        if (cache.instDynVbo < 0) { cache.instDynVbo = GL15.glGenBuffers(); cache.instDynHash = 0L; }
+        // Always bind so attributes 5/6 point at this buffer; skip only the redundant upload.
         GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, cache.instDynVbo);
-        GL15.glBufferData(GL15.GL_ARRAY_BUFFER, dynScratch, GL15.GL_DYNAMIC_DRAW);
-        VoxelRenderer.frameOffsetUploads++;
-        VoxelRenderer.frameOffsetBytes += need;
+        if (hash != cache.instDynHash) {
+            GL15.glBufferData(GL15.GL_ARRAY_BUFFER, dynScratch, GL15.GL_DYNAMIC_DRAW);
+            cache.instDynHash = hash;
+            VoxelRenderer.frameOffsetUploads++;
+            VoxelRenderer.frameOffsetBytes += need;
+        }
         return GL11.glGetError() == 0;
+    }
+
+    private static long mixHash(long h, float v) {
+        return (h ^ Float.floatToIntBits(v)) * 1099511628211L;
     }
 
     /** Centred brightness factor in [1 - s/2, 1 + s/2], averaged over positions it is 1. */    private static float brightness(int x, int y, int z, float strength) {
@@ -475,16 +489,45 @@ final class InstancedBillboards {
         return Math.max(0, Math.min(255, Math.round(c * f)));
     }
 
+    /**
+     * The six neighbouring fields around {@code be}, resolved once per upload. Entries are null
+     * when there is no voxel field across that face (solid block, air or unloaded).
+     */
+    private static VoxelBlockEntity[] neighbourFields(VoxelBlockEntity be) {
+        VoxelBlockEntity[] out = new VoxelBlockEntity[6];
+        var lv = be.getLevel();
+        if (lv == null) return out;
+        // Only cache the exact block-grid lookup used below; other field sizes keep the
+        // conservative world-coordinate path.
+        if (be.simN() != 16) return out;
+        net.minecraft.core.BlockPos base = be.getBlockPos();
+        for (int d = 0; d < 6; d++) {
+            if (lv.getBlockEntity(base.offset(com.powdercraft.block.VoxelSim.DX[d],
+                    com.powdercraft.block.VoxelSim.DY[d], com.powdercraft.block.VoxelSim.DZ[d]))
+                    instanceof VoxelBlockEntity nv) out[d] = nv;
+        }
+        return out;
+    }
+
     /** True when any of the six neighbours of this cell is empty - a shell voxel. */
-    private static boolean exposed(com.powdercraft.block.VoxelBlockEntity be, int i) {
+    private static boolean exposed(com.powdercraft.block.VoxelBlockEntity be, int i, VoxelBlockEntity[] neighbours) {
         int sn = be.simN();
         int x = i % sn, y = (i / sn) % sn, z = i / (sn * sn);
+        boolean cached = sn == 16;
         for (int d = 0; d < 6; d++) {
             int nx = x + com.powdercraft.block.VoxelSim.DX[d];
             int ny = y + com.powdercraft.block.VoxelSim.DY[d];
             int nz = z + com.powdercraft.block.VoxelSim.DZ[d];
             if (nx >= 0 && nx < sn && ny >= 0 && ny < sn && nz >= 0 && nz < sn) {
                 if (be.c[nx + sn * (ny + sn * nz)] == 0) return true;
+            } else if (cached) {
+                // Neighbour already resolved for this upload; direct array read, no world lookup.
+                VoxelBlockEntity nv = neighbours[d];
+                int nid = 0;
+                if (nv != null && nv.simN() == sn) {
+                    nid = nv.c[(nx & 15) + 16 * ((ny & 15) + 16 * (nz & 15))];
+                }
+                if (nid <= 0) return true;
             } else {
                 // Cross-field: read the neighbour field's cell directly (conservatively open if
                 // its size differs or no field exists there).

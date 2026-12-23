@@ -98,6 +98,8 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         /** Dynamic-colour stream: colour VBO, uploaded generation, and cached slot list. */
         int instColorVbo = -1;
         int instDynVbo = -1;
+        /** Content hash of the offset stream already on the GPU (skip unchanged re-uploads). */
+        long instDynHash;
         int instColorStamp = -1;
         int instColorGen;
         int[] dynSlots;
@@ -535,6 +537,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             if (c.instDynVbo >= 0) {
                 InstancedBillboards.free(c.instDynVbo);
                 c.instDynVbo = -1;
+                c.instDynHash = 0L;
             }
         }
         CACHE.clear();
