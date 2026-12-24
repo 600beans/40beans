@@ -4655,7 +4655,7 @@ public final class VoxelSim {
                     int bd = r.nextInt(4);
                     int bx = (bd == 0 ? 1 : bd == 1 ? -1 : 0);
                     int bz = (bd == 2 ? 1 : bd == 3 ? -1 : 0);
-                    int blen = 1 + r.nextInt(2);
+                    int blen = 1 + r.nextInt(3);
                     int bxPos = x, byPos = ty, bzPos = z;
                     for (int b = 0; b < blen; b++) {
                         bxPos += bx; bzPos += bz;
