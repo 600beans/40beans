@@ -33,7 +33,8 @@ void main() {
     if (aStretch > 1.0001) stretch = max(stretch, aStretch);
     c3.y *= stretch;
 
-    vec3 p = aPos + mov + c3 * aScale;
+    // Match GelBlobRenderer's crisp sub-voxel cube size instead of oversized 2x cubes.
+    vec3 p = aPos + mov + c3 * (aScale * 0.65);
     gl_Position = uProj * uPose * vec4(p, 1.0);
 
     // Crisp directional face tinting matching GelBlobRenderer so 3D cubes read clearly.
