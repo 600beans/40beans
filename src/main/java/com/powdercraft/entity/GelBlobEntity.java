@@ -105,10 +105,20 @@ public class GelBlobEntity extends Entity {
         if (this.level().isClientSide) return;
         if (!(this.level() instanceof ServerLevel sl)) return;
 
+        // Stop and splat immediately when touching the top of an existing voxel pile
+        // (DustBlock has no Minecraft block collision, so otherwise blobs fall through the pile).
+        boolean hitPile = false;
+        if (!isGas && !nearGrav) {
+            int vx = Mth.floor(this.getX() * 16.0D);
+            int vy = Mth.floor((this.getY() - 0.05D) * 16.0D);
+            int vz = Mth.floor(this.getZ() * 16.0D);
+            hitPile = DustWorld.readVoxel(sl, vx, vy, vz) != 0;
+        }
+
         // Gases unblob in the sky after rising briefly; GRAV-pulled blobs splat after orbiting briefly;
-        // liquids & powders splat on impact.
+        // liquids & powders splat on impact with solid ground OR the top of an existing voxel pile.
         if ((isGas && ageTicks >= 7) || (nearGrav && ageTicks >= 60)
-                || this.onGround() || this.verticalCollision || ageTicks > 600) {
+                || hitPile || this.onGround() || this.verticalCollision || ageTicks > 600) {
             splat(sl);
             this.discard();
         }
