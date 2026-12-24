@@ -28,7 +28,6 @@ public class GelBlobEntity extends Entity {
     private int ageTicks = 0;
     private double gravAx, gravAy, gravAz;
     private boolean nearGravCached = false;
-    private final net.minecraft.core.BlockPos.MutableBlockPos scanPos = new net.minecraft.core.BlockPos.MutableBlockPos();
 
     public GelBlobEntity(EntityType<? extends GelBlobEntity> type, Level level) {
         super(type, level);
@@ -122,39 +121,33 @@ public class GelBlobEntity extends Entity {
     }
 
     private void updateGravPull() {
+        java.util.Set<net.minecraft.core.BlockPos> wells = com.powdercraft.block.GravWells.all();
+        if (wells.isEmpty()) {
+            nearGravCached = false;
+            gravAx = gravAy = gravAz = 0.0D;
+            return;
+        }
         double gx = 0.0D, gy = 0.0D, gz = 0.0D;
         boolean found = false;
-        int cx = Mth.floor(this.getX()), cy = Mth.floor(this.getY()), cz = Mth.floor(this.getZ());
-        for (int dx = -3; dx <= 3; dx++) {
-            for (int dy = -3; dy <= 3; dy++) {
-                for (int dz = -3; dz <= 3; dz++) {
-                    scanPos.set(cx + dx, cy + dy, cz + dz);
-                    if (!(this.level().getBlockEntity(scanPos) instanceof com.powdercraft.block.VoxelBlockEntity be)) continue;
-                    short[] c = be.c();
-                    boolean hasGrav = false;
-                    for (int i = 0; i < c.length; i += 16) {
-                        int id = c[i];
-                        if (id == com.powdercraft.block.Voxels.GRAVITY
-                                || id == com.powdercraft.block.Voxels.GPMP
-                                || id == com.powdercraft.block.Voxels.GRAVITON) {
-                            hasGrav = true;
-                            break;
-                        }
-                    }
-                    if (!hasGrav) continue;
-                    found = true;
-                    double tx = scanPos.getX() + 0.5D - this.getX();
-                    double ty = scanPos.getY() + 0.5D - this.getY();
-                    double tz = scanPos.getZ() + 0.5D - this.getZ();
-                    double dist2 = Math.max(0.25D, tx * tx + ty * ty + tz * tz);
-                    double dist = Math.sqrt(dist2);
-                    double accel = Math.min(0.10D, 0.22D / dist2);
-                    double scale = accel / dist;
-                    gx += tx * scale;
-                    gy += ty * scale;
-                    gz += tz * scale;
-                }
+        double ex = this.getX(), ey = this.getY(), ez = this.getZ();
+        for (net.minecraft.core.BlockPos bp : wells) {
+            double tx = bp.getX() + 0.5D - ex;
+            double ty = bp.getY() + 0.5D - ey;
+            double tz = bp.getZ() + 0.5D - ez;
+            double rawD2 = tx * tx + ty * ty + tz * tz;
+            if (rawD2 > 144.0D) continue; // 12-block pull radius
+            if (!(this.level().getBlockEntity(bp) instanceof com.powdercraft.block.VoxelBlockEntity be)) {
+                com.powdercraft.block.GravWells.remove(bp);
+                continue;
             }
+            found = true;
+            double dist2 = Math.max(0.25D, rawD2);
+            double dist = Math.sqrt(dist2);
+            double accel = Math.min(0.10D, 0.25D / dist2);
+            double scale = accel / dist;
+            gx += tx * scale;
+            gy += ty * scale;
+            gz += tz * scale;
         }
         gravAx = gx;
         gravAy = gy;

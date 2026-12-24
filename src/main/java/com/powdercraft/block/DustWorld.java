@@ -73,6 +73,9 @@ public final class DustWorld {
         if (id == 0) return clearVoxel(level, vx, vy, vz, player);
         VoxelUndo.Entry undo = player == null ? null : VoxelUndo.capture(level, vx, vy, vz, id);
         BlockPos p = new BlockPos(vx >> 4, vy >> 4, vz >> 4);
+        if (id == Voxels.GRAVITY || id == Voxels.GPMP || id == Voxels.GRAVITON) {
+            GravWells.add(p);
+        }
         if (level.isOutsideBuildHeight(p)) return false;
         BlockState s = level.getBlockState(p);
         BlockEntity be;
