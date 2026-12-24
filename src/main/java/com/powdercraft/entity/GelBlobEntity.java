@@ -80,8 +80,8 @@ public class GelBlobEntity extends Entity {
         vel = applyGravPull(vel);
         boolean isGas = com.powdercraft.block.Voxels.kind(voxelId()) == com.powdercraft.block.Voxels.K.GAS;
         if (isGas) {
-            // Gases float upward gently and unblob smoothly in the sky.
-            vel = vel.add(0.0D, 0.025D, 0.0D).scale(0.96D);
+            // Gases float upward gently and unblob slightly lower in the sky.
+            vel = vel.add(0.0D, 0.015D, 0.0D).scale(0.96D);
         } else {
             // Liquids & powders fall smoothly under gravity.
             vel = vel.add(0.0D, -0.04D, 0.0D).scale(0.985D);
@@ -93,7 +93,7 @@ public class GelBlobEntity extends Entity {
         if (!(this.level() instanceof ServerLevel sl)) return;
 
         // Gases unblob in the sky after rising briefly; liquids & powders splat on impact.
-        if ((isGas && ageTicks >= 12) || this.onGround() || this.verticalCollision || ageTicks > 600) {
+        if ((isGas && ageTicks >= 7) || this.onGround() || this.verticalCollision || ageTicks > 600) {
             splat(sl);
             this.discard();
         }
