@@ -581,13 +581,15 @@ public abstract class VoxelBlockEntity extends BlockEntity implements FieldOwner
 
     public void wake() {
         externalWakes++;
-        if (!active) {
+        boolean wasInactive = !active;
+        if (wasInactive) {
             active = true;
             if (sleepingFieldCount > 0) sleepingFieldCount--;
         }
         idle = 0;
-        // Ensure the block actually ticks soon; placement/wake paths don't always schedule a tick.
-        if (level != null && !level.isClientSide) {
+        // Only schedule a block tick when transitioning from sleeping to active; an active
+        // field is already scheduled and re-scheduling on every voxel write wastes tick time.
+        if (wasInactive && level != null && !level.isClientSide) {
             BlockState bs = level.getBlockState(worldPosition);
             if (bs.getBlock() instanceof ParticleBlock) {
                 level.scheduleTick(worldPosition, bs.getBlock(), 1);
