@@ -113,11 +113,17 @@ final class InstancedBillboards {
             GlStateManager._glBindVertexArray(vao);
             GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, quadVbo);
             try (MemoryStack stack = MemoryStack.stackPush()) {
-                FloatBuffer q = stack.floats(-1F, -1F, 1F, -1F, -1F, 1F, 1F, 1F);
+                // Classic 14-vertex unit cube triangle strip (true 3D voxel cubes, single draw call).
+                FloatBuffer q = stack.floats(
+                        -1F,  1F,  1F,   1F,  1F,  1F,  -1F, -1F,  1F,   1F, -1F,  1F,
+                         1F, -1F, -1F,   1F,  1F,  1F,   1F,  1F, -1F,  -1F,  1F,  1F,
+                        -1F,  1F, -1F,  -1F, -1F,  1F,  -1F, -1F, -1F,   1F, -1F, -1F,
+                        -1F,  1F, -1F,   1F,  1F, -1F
+                );
                 GL15.glBufferData(GL15.GL_ARRAY_BUFFER, q, GL15.GL_STATIC_DRAW);
             }
             GL20.glEnableVertexAttribArray(0);
-            GL20.glVertexAttribPointer(0, 2, GL11.GL_FLOAT, false, 8, 0L);
+            GL20.glVertexAttribPointer(0, 3, GL11.GL_FLOAT, false, 12, 0L);
             GL20.glEnableVertexAttribArray(1);
             GL20.glEnableVertexAttribArray(2);
             GL20.glEnableVertexAttribArray(3);
@@ -309,7 +315,7 @@ final class InstancedBillboards {
             GL20.glUniform1f(uFracScale, e.fracScale);
             GL20.glUniform1f(uTime, e.time);
         }
-        GL31.glDrawArraysInstanced(GL11.GL_TRIANGLE_STRIP, 0, 4, cache.instCount);
+        GL31.glDrawArraysInstanced(GL11.GL_TRIANGLE_STRIP, 0, 14, cache.instCount);
         frameDrawCalls++;
     }
 

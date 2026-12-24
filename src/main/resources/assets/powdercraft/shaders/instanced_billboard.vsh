@@ -1,6 +1,6 @@
 #version 150
 
-in vec2 aCorner;
+in vec3 aCorner;
 in vec3 aPos;
 in vec4 aColBot;
 in vec4 aColTop;
@@ -23,41 +23,23 @@ out float vFlags;
 out float vMotion;
 
 void main() {
-    // Actual drawn displacement from the cell centre: the interpolated previous offset plus
-    // the sub-cell fall remainder. Both come from simulation movement data, never estimates.
     vec3 mov = aOffset * uOffScale;
     mov.y -= aFrac * uFracScale;
     float speed = length(mov);
 
-    // Falling stretch: elongate the billboard along the projected motion direction,
-    // centred on the voxel. Max 1.25x, approached as the offset grows.
-    vec2 basis = vec2(dot(mov, uRight), dot(mov, uUp));
-    float bl = length(basis);
-    vec2 c2 = aCorner;
-    if (bl > 1e-5) {
-        vec2 dir = basis / bl;
-        float stretch = 1.0 + 0.25 * clamp(speed * 16.0, 0.0, 1.0);
-        float along = dot(c2, dir);
-        c2 += dir * along * (stretch - 1.0);
-    }
-    // Gravity-aligned surface stretch: extend this billboard along world-down projected into
-    // the billboard plane (anisotropic scale, centred, horizontal width untouched).
-    if (aStretch > 1.0001) {
-        vec3 gW = vec3(0.0, -1.0, 0.0);
-        vec2 g2 = vec2(dot(gW, normalize(uRight)), dot(gW, normalize(uUp)));
-        float gl = length(g2);
-        if (gl > 1e-4) {
-            vec2 gd = g2 / gl;
-            float alongG = dot(c2, gd);
-            c2 += gd * alongG * (aStretch - 1.0);
-        }
-    }
+    // True 3D unit cube scaled by aScale, with subtle vertical falling stretch.
+    vec3 c3 = aCorner;
+    float stretch = 1.0 + 0.25 * clamp(speed * 16.0, 0.0, 1.0);
+    if (aStretch > 1.0001) stretch = max(stretch, aStretch);
+    c3.y *= stretch;
 
-    vec3 p = aPos + mov;
-    p += (uRight * c2.x + uUp * c2.y) * aScale;
+    vec3 p = aPos + mov + c3 * aScale;
     gl_Position = uProj * uPose * vec4(p, 1.0);
 
-    vColor = aCorner.y > 0.0 ? aColTop : aColBot;
+    // Crisp directional face tinting matching GelBlobRenderer so 3D cubes read clearly.
+    vec4 base = aCorner.y > 0.0 ? aColTop : aColBot;
+    float sideShade = 0.88 + 0.08 * aCorner.x + 0.04 * aCorner.z;
+    vColor = vec4(base.rgb * sideShade, base.a);
     vWorld = aPos;
     vFlags = aFlags;
     vMotion = clamp(speed * 16.0, 0.0, 1.0);
