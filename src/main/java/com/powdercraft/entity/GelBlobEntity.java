@@ -162,9 +162,9 @@ public class GelBlobEntity extends Entity {
         int cz = Mth.floor(this.getZ() * 16.0D);
 
         boolean isGas = com.powdercraft.block.Voxels.kind(id) == com.powdercraft.block.Voxels.K.GAS;
-        // Compact impact splat matching the falling blob size (or fluffier for gas).
+        // Compact top-cap splat matching the falling blob size (or fluffier for gas).
         int rx = isGas ? r + 2 : Math.max(1, r);
-        int ry = isGas ? r + 2 : Math.max(1, (r + 1) / 2);
+        int ry = isGas ? r + 2 : (r <= 2 ? 0 : 1);
         double rx2 = (rx + 0.35D) * (rx + 0.35D);
         double ry2 = (ry + 0.35D) * (ry + 0.35D);
 
