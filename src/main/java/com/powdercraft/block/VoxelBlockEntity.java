@@ -803,6 +803,7 @@ public abstract class VoxelBlockEntity extends BlockEntity implements FieldOwner
 
     /** Logs one game tick of budget diagnostics and starts a fresh window. */
     private static void logBudgetDiag(long tick) {
+        if (!PowderConfig.PERF_LOG.get()) return;
         if (tick < 0L || (diagRan == 0 && deferredThisTick == 0)) return;
         org.slf4j.Logger logger = org.slf4j.LoggerFactory.getLogger("powdercraft");
         String line = String.format(java.util.Locale.ROOT,

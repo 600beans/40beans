@@ -62,7 +62,15 @@ public class GelBlobEntity extends Entity {
     @Override
     public void tick() {
         super.tick();
-        if (com.powdercraft.SimPause.isPaused()) return;
+        if (com.powdercraft.SimPause.isPaused()) {
+            // Freeze in place as static voxels when paused so hundreds of blobs render inside
+            // the batched DustBlock mesh instead of stacking as individual entities.
+            if (!this.level().isClientSide && this.level() instanceof ServerLevel sl) {
+                splat(sl);
+                this.discard();
+            }
+            return;
+        }
         ageTicks++;
 
         Vec3 vel = this.getDeltaMovement();
