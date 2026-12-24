@@ -135,15 +135,15 @@ public class GelBlobEntity extends Entity {
             double ty = bp.getY() + 0.5D - ey;
             double tz = bp.getZ() + 0.5D - ez;
             double rawD2 = tx * tx + ty * ty + tz * tz;
-            if (rawD2 > 144.0D) continue; // 12-block pull radius
-            if (!(this.level().getBlockEntity(bp) instanceof com.powdercraft.block.VoxelBlockEntity be)) {
+            if (rawD2 > 576.0D) continue; // 24-block pull radius
+            if (!(this.level().getBlockEntity(bp) instanceof com.powdercraft.block.VoxelBlockEntity)) {
                 com.powdercraft.block.GravWells.remove(bp);
                 continue;
             }
             found = true;
             double dist2 = Math.max(0.25D, rawD2);
             double dist = Math.sqrt(dist2);
-            double accel = Math.min(0.10D, 0.25D / dist2);
+            double accel = Math.min(0.18D, 0.65D / dist2);
             double scale = accel / dist;
             gx += tx * scale;
             gy += ty * scale;
