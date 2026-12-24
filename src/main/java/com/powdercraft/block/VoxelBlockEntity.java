@@ -1009,7 +1009,7 @@ public abstract class VoxelBlockEntity extends BlockEntity implements FieldOwner
             for (int pass = 0; pass < totalPasses && !deferStep && !settled; pass++) {
                 if (pass >= fullPasses) moveReq++;
                 long remaining = budgetNs - (System.nanoTime() - budgetStartNano);
-                if (pass > 0 && (System.nanoTime() - stepStart > 6_000_000L || remaining <= 0L)) break;
+                if (pass > 0 && (System.nanoTime() - stepStart > 3_000_000L || remaining <= 0L)) break;
                 // Shared across every field: a voxel crossing a block border stays "moved" for
                 // the neighbour's pass instead of being reset by its own Arrays.fill.
                 sim.setMoveStamp((byte) ((level.getGameTime() * 73 + pass * 151 + 1) & 0xFF));
