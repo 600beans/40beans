@@ -339,15 +339,19 @@ public class DustBlock extends BaseEntityBlock {
      */
     @Override
     public boolean canBeReplaced(BlockState state, net.minecraft.world.item.context.BlockPlaceContext ctx) {
-        boolean hasVoxels = false;
+        boolean hasRedstone = false;
         if (ctx.getLevel().getBlockEntity(ctx.getClickedPos()) instanceof VoxelBlockEntity be) {
             for (short b : be.c) {
-                if (b != 0) { hasVoxels = true; break; }
+                if (b == Voxels.REDSTONE) { hasRedstone = true; break; }
             }
         }
-        boolean hasEntities = !ctx.getLevel().getEntitiesOfClass(com.powdercraft.entity.VoxelEntity.class,
-                new AABB(ctx.getClickedPos())).isEmpty();
-        if (!hasVoxels && !hasEntities) return true;
+        boolean hasRedstoneEntity = false;
+        for (com.powdercraft.entity.VoxelEntity ve : ctx.getLevel().getEntitiesOfClass(
+                com.powdercraft.entity.VoxelEntity.class, new AABB(ctx.getClickedPos()))) {
+            if (ve.voxelId() == Voxels.REDSTONE) { hasRedstoneEntity = true; break; }
+        }
+        // Only protect redstone voxels; any other voxels can be overwritten/deleted by placing a block.
+        if (!hasRedstone && !hasRedstoneEntity) return true;
         // Allow a carpet to be laid over/into a field: onRemove will flatten redstone voxels into
         // entities so the signal is preserved while the carpet takes the block space.
         if (ctx.getItemInHand().getItem() instanceof net.minecraft.world.item.BlockItem bi
