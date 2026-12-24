@@ -3310,8 +3310,10 @@ public final class VoxelSim {
                 break;
             }
             if (me == Voxels.FLAME || me == Voxels.STEAM
-                    || (me == Voxels.SMOKE && temp(cx, cy, cz) > 180.0F)) d = 2; // keep climbing
-            else if (sp > 0.8F && r.nextBoolean()) {
+                    || (me == Voxels.SMOKE && temp(cx, cy, cz) > 180.0F)) {
+                // Billow organically while rising instead of shooting straight up in blocky columns.
+                d = (r.nextFloat() < 0.40F) ? (r.nextInt(4) < 2 ? (r.nextBoolean() ? 0 : 1) : (r.nextBoolean() ? 4 : 5)) : 2;
+            } else if (sp > 0.8F && r.nextBoolean()) {
                 if (Math.abs(vx) >= Math.abs(vy) && Math.abs(vx) >= Math.abs(vz)) d = vx > 0 ? 0 : 1;
                 else if (Math.abs(vy) >= Math.abs(vz)) d = vy > 0 ? 2 : 3;
                 else d = vz > 0 ? 4 : 5;
