@@ -137,8 +137,8 @@ public class PowderWandItem extends Item {
         return false;
     }
 
-    /** Scaler values 0..12 place that many voxels; 0/1 both place one. Above 12 the full globe resumes. */
-    public static final int EXACT_BRUSH_MAX_LEVEL = 4;
+    /** Only scaler 1 uses exact single-voxel placement; 2+ use the full brush / blob spawner. */
+    public static final int EXACT_BRUSH_MAX_LEVEL = 1;
 
     /** Brush scaler, changed with [ and ], 1..100. */
     public static int brush(ItemStack stack) {
@@ -655,7 +655,7 @@ public class PowderWandItem extends Item {
                     && !(level.getBlockState(net.minecraft.core.BlockPos.containing(loc).below()).blocksMotion())) {
                 // Keep blobs small (blobRadius = 1) and scale count + spread up to ~20x wider
                 // across the atomizer scaler range.
-                int blobCount = Math.min(Math.max(1, radius * 2), 64);
+                int blobCount = Math.min(Math.max(1, radius * 3), 96);
                 int blobRadius = 1;
                 net.minecraft.util.RandomSource rand = level.getRandom();
                 double spread = (radius <= 1) ? 0.0D : Math.min(9.0D, 0.30D * radius);
