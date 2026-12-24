@@ -97,8 +97,10 @@ public class GelBlobEntity extends Entity {
         if (this.level().isClientSide) return;
         if (!(this.level() instanceof ServerLevel sl)) return;
 
-        // Gases unblob in the sky after rising briefly; liquids & powders splat on impact.
-        if ((isGas && ageTicks >= 7) || this.onGround() || this.verticalCollision || ageTicks > 600) {
+        // Gases unblob in the sky after rising briefly; GRAV-pulled blobs splat after orbiting briefly;
+        // liquids & powders splat on impact.
+        if ((isGas && ageTicks >= 7) || (nearGrav && ageTicks >= 60)
+                || this.onGround() || this.verticalCollision || ageTicks > 600) {
             splat(sl);
             this.discard();
         }
@@ -106,9 +108,9 @@ public class GelBlobEntity extends Entity {
 
     private Vec3 applyGravPull(Vec3 vel) {
         net.minecraft.core.BlockPos center = this.blockPosition();
-        for (int dx = -3; dx <= 3; dx++) {
-            for (int dy = -3; dy <= 3; dy++) {
-                for (int dz = -3; dz <= 3; dz++) {
+        for (int dx = -5; dx <= 5; dx++) {
+            for (int dy = -5; dy <= 5; dy++) {
+                for (int dz = -5; dz <= 5; dz++) {
                     net.minecraft.core.BlockPos bp = center.offset(dx, dy, dz);
                     if (!(this.level().getBlockEntity(bp) instanceof com.powdercraft.block.VoxelBlockEntity be)) continue;
                     short[] c = be.c();

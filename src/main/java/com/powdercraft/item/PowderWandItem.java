@@ -660,9 +660,9 @@ public class PowderWandItem extends Item {
                 net.minecraft.util.RandomSource rand = level.getRandom();
                 double spread = (radius <= 1) ? 0.0D : Math.min(4.5D, 0.15D * radius);
                 for (int b = 0; b < blobCount; b++) {
-                    double ox = (b == 0) ? 0.0D : (rand.nextDouble() - 0.5D) * 2.0D * spread;
-                    double oy = (b == 0) ? 0.0D : (rand.nextDouble() - 0.5D) * 1.2D * spread;
-                    double oz = (b == 0) ? 0.0D : (rand.nextDouble() - 0.5D) * 2.0D * spread;
+                    double ox = (blobCount <= 1) ? 0.0D : (rand.nextDouble() - 0.5D) * 2.0D * spread;
+                    double oy = (blobCount <= 1) ? 0.0D : (rand.nextDouble() - 0.5D) * 1.2D * spread;
+                    double oz = (blobCount <= 1) ? 0.0D : (rand.nextDouble() - 0.5D) * 2.0D * spread;
                     com.powdercraft.entity.GelBlobEntity blob = new com.powdercraft.entity.GelBlobEntity(
                             level, loc.x + ox, loc.y + oy, loc.z + oz, vid, blobRadius);
                     level.addFreshEntity(blob);
