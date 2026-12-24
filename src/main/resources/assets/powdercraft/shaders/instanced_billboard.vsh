@@ -27,14 +27,16 @@ void main() {
     mov.y -= aFrac * uFracScale;
     float speed = length(mov);
 
-    // True 3D unit cube scaled by aScale, with subtle vertical falling stretch.
+    // True 3D unit cube sized to the voxel footprint. uRight/uUp carry the camera axes
+    // multiplied by the voxel half-size (the old billboard path scaled by them too), so
+    // aScale = 1 reproduces the legacy voxel pixel size at any voxelSize setting.
+    float halfExtent = length(uRight) * aScale;
     vec3 c3 = aCorner;
     float stretch = 1.0 + 0.25 * clamp(speed * 16.0, 0.0, 1.0);
     if (aStretch > 1.0001) stretch = max(stretch, aStretch);
     c3.y *= stretch;
 
-    // Match GelBlobRenderer's crisp sub-voxel cube size instead of oversized 2x cubes.
-    vec3 p = aPos + mov + c3 * (aScale * 0.65);
+    vec3 p = aPos + mov + c3 * halfExtent;
     gl_Position = uProj * uPose * vec4(p, 1.0);
 
     // Crisp directional face tinting matching GelBlobRenderer so 3D cubes read clearly.

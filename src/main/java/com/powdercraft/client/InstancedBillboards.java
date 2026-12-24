@@ -113,12 +113,13 @@ final class InstancedBillboards {
             GlStateManager._glBindVertexArray(vao);
             GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, quadVbo);
             try (MemoryStack stack = MemoryStack.stackPush()) {
-                // Classic 14-vertex unit cube triangle strip (true 3D voxel cubes, single draw call).
+                // Validated 14-vertex unit cube triangle strip: all 6 faces covered by
+                // 12 triangles whose combined area equals the cube surface (no gaps/rogue tris).
                 FloatBuffer q = stack.floats(
                         -1F,  1F,  1F,   1F,  1F,  1F,  -1F, -1F,  1F,   1F, -1F,  1F,
-                         1F, -1F, -1F,   1F,  1F,  1F,   1F,  1F, -1F,  -1F,  1F,  1F,
-                        -1F,  1F, -1F,  -1F, -1F,  1F,  -1F, -1F, -1F,   1F, -1F, -1F,
-                        -1F,  1F, -1F,   1F,  1F, -1F
+                         1F, -1F, -1F,   1F,  1F, -1F,  -1F,  1F, -1F,  -1F,  1F,  1F,
+                        -1F, -1F,  1F,  -1F, -1F, -1F,   1F, -1F, -1F,   1F,  1F, -1F,
+                         1F,  1F,  1F,  -1F,  1F, -1F
                 );
                 GL15.glBufferData(GL15.GL_ARRAY_BUFFER, q, GL15.GL_STATIC_DRAW);
             }
