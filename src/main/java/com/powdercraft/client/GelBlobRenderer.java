@@ -162,15 +162,22 @@ public class GelBlobRenderer extends EntityRenderer<GelBlobEntity> {
         int[] h = mesh.hash;
         int seed = entity.getId() * 31;
 
+        // Local vector from blob center toward camera for fast backface culling (~50% fewer quads).
+        net.minecraft.world.phys.Vec3 camPos = this.entityRenderDispatcher.camera.getPosition();
+        float lx = (float) (camPos.x - entity.getX());
+        float ly = (float) (camPos.y - (entity.getY() + (r + 0.5F) * px));
+        float lz = (float) (camPos.z - entity.getZ());
+
         for (int i = 0; i < mesh.count; i++) {
+            int ni = i * 3;
+            float nx = n[ni], ny = n[ni + 1], nz = n[ni + 2];
+            if (nx * lx + ny * ly + nz * lz <= -0.15F) continue;
             float jitter = 0.90F + (((h[i] ^ seed) & 15) * (0.20F / 15.0F));
             float mul = jitter * s[i];
             int sr = Math.min(255, (int) (baseR * mul));
             int sg = Math.min(255, (int) (baseG * mul));
             int sb = Math.min(255, (int) (baseB * mul));
             int vi = i * 12;
-            int ni = i * 3;
-            float nx = n[ni], ny = n[ni + 1], nz = n[ni + 2];
             vc.vertex(m, v[vi], v[vi + 1], v[vi + 2]).color(sr, sg, sb, 240).normal(nx, ny, nz).endVertex();
             vc.vertex(m, v[vi + 3], v[vi + 4], v[vi + 5]).color(sr, sg, sb, 240).normal(nx, ny, nz).endVertex();
             vc.vertex(m, v[vi + 6], v[vi + 7], v[vi + 8]).color(sr, sg, sb, 240).normal(nx, ny, nz).endVertex();
