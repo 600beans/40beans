@@ -272,6 +272,7 @@ public class WandScreen extends Screen {
     }
 
     private static void rainbowChecker(GuiGraphics g, int x0, int y0, int x1, int y1, int cell) {
+        cell = Math.max(cell, 24);
         for (int x = x0; x < x1; x += cell) {
             // The pastel hue depends only on the column, so evaluate it once per column instead
             // of once per checker cell.
@@ -287,8 +288,10 @@ public class WandScreen extends Screen {
 
     /** Monochrome checker variant used by the Atomizer background switcher. */
     private static void whiteChecker(GuiGraphics g, int x0, int y0, int x1, int y1, int cell) {
+        cell = Math.max(cell, 24);
         for (int y = y0; y < y1; y += cell) {
-            for (int x = x0; x < x1; x += cell) {
+            cell = Math.max(cell, 24);
+        for (int x = x0; x < x1; x += cell) {
                 boolean light = ((((x - x0) / cell) + ((y - y0) / cell)) & 1) == 0;
                 g.fill(x, y, Math.min(x + cell, x1), Math.min(y + cell, y1),
                         light ? 0xFFE8E8E8 : 0xFF9A9A9A);
