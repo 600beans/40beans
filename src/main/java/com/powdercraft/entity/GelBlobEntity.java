@@ -26,6 +26,9 @@ public class GelBlobEntity extends Entity {
             SynchedEntityData.defineId(GelBlobEntity.class, EntityDataSerializers.INT);
 
     private int ageTicks = 0;
+    private double gravAx, gravAy, gravAz;
+    private boolean nearGravCached = false;
+    private final net.minecraft.core.BlockPos.MutableBlockPos scanPos = new net.minecraft.core.BlockPos.MutableBlockPos();
 
     public GelBlobEntity(EntityType<? extends GelBlobEntity> type, Level level) {
         super(type, level);
@@ -76,10 +79,15 @@ public class GelBlobEntity extends Entity {
                 vel = vel.add(dx * inv, dy * inv, dz * inv);
             }
         }
-        // Pull toward nearby GRAV / GPMP / GRAVITON voxel blocks.
-        Vec3 gravPulled = applyGravPull(vel);
-        boolean nearGrav = gravPulled != vel;
-        vel = gravPulled;
+        // Re-scan GRAV / GPMP / GRAVITON wells only every 6 ticks (staggered by entity id)
+        // on the server only to eliminate the 1,331-block/tick scan that cratered FPS.
+        if (!this.level().isClientSide && ((ageTicks + this.getId()) % 6 == 0)) {
+            updateGravPull();
+        }
+        boolean nearGrav = nearGravCached;
+        if (nearGrav) {
+            vel = vel.add(gravAx, gravAy, gravAz);
+        }
         boolean isGas = com.powdercraft.block.Voxels.kind(voxelId()) == com.powdercraft.block.Voxels.K.GAS;
         if (nearGrav) {
             // Suppress normal downward gravity near a GRAV well so blobs orbit/stick all around it.
@@ -106,16 +114,18 @@ public class GelBlobEntity extends Entity {
         }
     }
 
-    private Vec3 applyGravPull(Vec3 vel) {
-        net.minecraft.core.BlockPos center = this.blockPosition();
-        for (int dx = -5; dx <= 5; dx++) {
-            for (int dy = -5; dy <= 5; dy++) {
-                for (int dz = -5; dz <= 5; dz++) {
-                    net.minecraft.core.BlockPos bp = center.offset(dx, dy, dz);
-                    if (!(this.level().getBlockEntity(bp) instanceof com.powdercraft.block.VoxelBlockEntity be)) continue;
+    private void updateGravPull() {
+        double gx = 0.0D, gy = 0.0D, gz = 0.0D;
+        boolean found = false;
+        int cx = Mth.floor(this.getX()), cy = Mth.floor(this.getY()), cz = Mth.floor(this.getZ());
+        for (int dx = -4; dx <= 4; dx++) {
+            for (int dy = -4; dy <= 4; dy++) {
+                for (int dz = -4; dz <= 4; dz++) {
+                    scanPos.set(cx + dx, cy + dy, cz + dz);
+                    if (!(this.level().getBlockEntity(scanPos) instanceof com.powdercraft.block.VoxelBlockEntity be)) continue;
                     short[] c = be.c();
                     boolean hasGrav = false;
-                    for (int i = 0; i < c.length; i += 4) {
+                    for (int i = 0; i < c.length; i += 16) {
                         int id = c[i];
                         if (id == com.powdercraft.block.Voxels.GRAVITY
                                 || id == com.powdercraft.block.Voxels.GPMP
@@ -125,16 +135,22 @@ public class GelBlobEntity extends Entity {
                         }
                     }
                     if (!hasGrav) continue;
-                    double tx = bp.getX() + 0.5D - this.getX();
-                    double ty = bp.getY() + 0.5D - this.getY();
-                    double tz = bp.getZ() + 0.5D - this.getZ();
+                    found = true;
+                    double tx = scanPos.getX() + 0.5D - this.getX();
+                    double ty = scanPos.getY() + 0.5D - this.getY();
+                    double tz = scanPos.getZ() + 0.5D - this.getZ();
                     double dist2 = Math.max(0.25D, tx * tx + ty * ty + tz * tz);
                     double scale = Math.min(0.25D, 0.35D / dist2) / Math.sqrt(dist2);
-                    vel = vel.add(tx * scale, ty * scale, tz * scale);
+                    gx += tx * scale;
+                    gy += ty * scale;
+                    gz += tz * scale;
                 }
             }
         }
-        return vel;
+        gravAx = gx;
+        gravAy = gy;
+        gravAz = gz;
+        nearGravCached = found;
     }
 
     private void splat(ServerLevel sl) {
