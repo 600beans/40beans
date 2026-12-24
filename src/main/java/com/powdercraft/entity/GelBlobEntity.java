@@ -85,13 +85,10 @@ public class GelBlobEntity extends Entity {
             updateGravPull();
         }
         boolean nearGrav = nearGravCached;
-        if (nearGrav) {
-            vel = vel.add(gravAx, gravAy, gravAz);
-        }
         boolean isGas = com.powdercraft.block.Voxels.kind(voxelId()) == com.powdercraft.block.Voxels.K.GAS;
         if (nearGrav) {
-            // Suppress normal downward gravity near a GRAV well so blobs orbit/stick all around it.
-            vel = vel.scale(0.92D);
+            // Pull smoothly into the center of GRAV with strong damping so blobs never slingshot past it.
+            vel = vel.add(gravAx, gravAy, gravAz).scale(0.75D);
         } else if (isGas) {
             // Gases float upward gently and unblob slightly lower in the sky.
             vel = vel.add(0.0D, 0.015D, 0.0D).scale(0.96D);
@@ -150,7 +147,9 @@ public class GelBlobEntity extends Entity {
                     double ty = scanPos.getY() + 0.5D - this.getY();
                     double tz = scanPos.getZ() + 0.5D - this.getZ();
                     double dist2 = Math.max(0.25D, tx * tx + ty * ty + tz * tz);
-                    double scale = Math.min(0.25D, 0.35D / dist2) / Math.sqrt(dist2);
+                    double dist = Math.sqrt(dist2);
+                    double accel = Math.min(0.10D, 0.22D / dist2);
+                    double scale = accel / dist;
                     gx += tx * scale;
                     gy += ty * scale;
                     gz += tz * scale;
