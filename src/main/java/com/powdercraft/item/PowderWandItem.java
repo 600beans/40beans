@@ -140,20 +140,20 @@ public class PowderWandItem extends Item {
     /** Scaler values 0..12 place that many voxels; 0/1 both place one. Above 12 the full globe resumes. */
     public static final int EXACT_BRUSH_MAX_LEVEL = 4;
 
-    /** Brush scaler, changed with [ and ]. 0 is a real setting and places one voxel. */
+    /** Brush scaler, changed with [ and ], 1..100. */
     public static int brush(ItemStack stack) {
         int max = brushLevelMax();
         CompoundTag tag = stack.getTag();
-        if (tag != null && tag.contains("Brush")) return Math.max(0, Math.min(max, tag.getInt("Brush")));
-        return Math.max(0, Math.min(max, PowderConfig.BRUSH_RADIUS.get()));
+        if (tag != null && tag.contains("Brush")) return Math.max(1, Math.min(max, tag.getInt("Brush")));
+        return Math.max(1, Math.min(max, PowderConfig.BRUSH_RADIUS.get()));
     }
 
     private static int brushLevelMax() {
-        return Math.max(EXACT_BRUSH_MAX_LEVEL + 1, PowderConfig.MAX_BRUSH_RADIUS.get());
+        return 100;
     }
 
     public static int addBrush(ItemStack stack, int delta) {
-        int v = Math.max(0, Math.min(brushLevelMax(), brush(stack) + delta));
+        int v = Math.max(1, Math.min(brushLevelMax(), brush(stack) + delta));
         stack.getOrCreateTag().putInt("Brush", v);
         return v;
     }
