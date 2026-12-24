@@ -655,7 +655,7 @@ public class PowderWandItem extends Item {
                     && !(level.getBlockState(net.minecraft.core.BlockPos.containing(loc).below()).blocksMotion())) {
                 // Keep blobs small (blobRadius = 1) and scale count + spread up to ~20x wider
                 // across the atomizer scaler range.
-                int blobCount = Math.min(Math.max(1, radius * 3), 32);
+                int blobCount = Math.min(Math.max(1, radius * 3), 96);
                 int blobRadius = 1;
                 net.minecraft.util.RandomSource rand = level.getRandom();
                 double spread = (radius <= 1) ? 0.0D : Math.min(1.12D, 0.04D * radius);
