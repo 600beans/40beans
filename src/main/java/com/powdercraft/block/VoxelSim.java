@@ -213,7 +213,7 @@ public final class VoxelSim {
                 Math.max(1, PowderConfig.AIR_STEP_INTERVAL.get()),
                 Math.max(0, PowderConfig.MAX_REACTIONS_PER_STEP.get()),
                 Math.max(0.0F, PowderConfig.STEAM_CONDENSE_CHANCE.get().floatValue()),
-                Math.max(0.85F, PowderConfig.WATER_REACTION_SKIP_CHANCE.get().floatValue()), // floor: reaction water fizzles >=85%
+                Math.max(0.0F, Math.min(1.0F, PowderConfig.WATER_REACTION_SKIP_CHANCE.get().floatValue())),
                 PowderConfig.WATER_FREEZE_TEMP.get().floatValue(),
                 PowderConfig.WATER_BOIL_TEMP.get().floatValue(),
                 Math.max(0.0F, PowderConfig.REACTION_VOXEL_CHANCE.get().floatValue()),
