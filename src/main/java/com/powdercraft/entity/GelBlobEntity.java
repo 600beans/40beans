@@ -71,6 +71,8 @@ public class GelBlobEntity extends Entity {
             double dist = Math.max(0.05D, away.length());
             vel = vel.add(away.scale(0.08D / dist));
         }
+        // Pull toward nearby GRAV / GPMP / GRAVITON voxel blocks.
+        vel = applyGravPull(vel);
         // Smooth gravity + gentle air drag.
         vel = vel.add(0.0D, -0.04D, 0.0D).scale(0.985D);
         this.setDeltaMovement(vel);
@@ -84,6 +86,35 @@ public class GelBlobEntity extends Entity {
             splat(sl);
             this.discard();
         }
+    }
+
+    private Vec3 applyGravPull(Vec3 vel) {
+        net.minecraft.core.BlockPos center = this.blockPosition();
+        for (int dx = -2; dx <= 2; dx++) {
+            for (int dy = -2; dy <= 2; dy++) {
+                for (int dz = -2; dz <= 2; dz++) {
+                    net.minecraft.core.BlockPos bp = center.offset(dx, dy, dz);
+                    if (!(this.level().getBlockEntity(bp) instanceof com.powdercraft.block.VoxelBlockEntity be)) continue;
+                    short[] c = be.c();
+                    boolean hasGrav = false;
+                    for (int i = 0; i < c.length; i += 16) {
+                        int id = c[i];
+                        if (id == com.powdercraft.block.Voxels.GRAVITY
+                                || id == com.powdercraft.block.Voxels.GPMP
+                                || id == com.powdercraft.block.Voxels.GRAVITON) {
+                            hasGrav = true;
+                            break;
+                        }
+                    }
+                    if (!hasGrav) continue;
+                    Vec3 target = Vec3.atCenterOf(bp);
+                    Vec3 toGrav = target.subtract(this.position());
+                    double dist2 = Math.max(0.25D, toGrav.lengthSqr());
+                    vel = vel.add(toGrav.normalize().scale(Math.min(0.12D, 0.18D / dist2)));
+                }
+            }
+        }
+        return vel;
     }
 
     private void splat(ServerLevel sl) {
