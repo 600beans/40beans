@@ -658,7 +658,7 @@ public class PowderWandItem extends Item {
                 int blobCount = Math.min(Math.max(1, radius * 3), 96);
                 int blobRadius = 1;
                 net.minecraft.util.RandomSource rand = level.getRandom();
-                double spread = (radius <= 1) ? 0.0D : Math.min(9.0D, 0.30D * radius);
+                double spread = (radius <= 1) ? 0.0D : Math.min(4.5D, 0.15D * radius);
                 for (int b = 0; b < blobCount; b++) {
                     double ox = (b == 0) ? 0.0D : (rand.nextDouble() - 0.5D) * 2.0D * spread;
                     double oy = (b == 0) ? 0.0D : (rand.nextDouble() - 0.5D) * 1.2D * spread;
