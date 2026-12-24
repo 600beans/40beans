@@ -389,7 +389,7 @@ public abstract class VoxelBlockEntity extends BlockEntity implements FieldOwner
             createTick = gt;
             createCount = 0;
         }
-        if (createCount >= 64) return null;
+        if (createCount >= 256) return null;
         createCount++;
         BlockPos p = getBlockPos().offset(cx, cy, cz);
         lv.setBlock(p, ModBlocks.DUST.get().defaultBlockState(), 3);
