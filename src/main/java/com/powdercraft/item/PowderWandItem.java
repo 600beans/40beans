@@ -445,10 +445,8 @@ public class PowderWandItem extends Item {
             boolean bridgeSurface = bridgeTarget && hit.getType() == HitResult.Type.BLOCK;
             boolean surfaceMode = (paintDist == 0 || bridgeSurface) && !isEraser(idx) && vid > 0;
             if (paintDist > 0 && !bridgeSurface) {
-                // Mid-air painting: keep the whole globe in front of the eyes. A large radius used to
-                // extend behind the player, so only a flat cap of the sphere was visible.
-                double safeDist = Math.max(paintDist, exact > 0 ? 1.0D / 16.0D : (radius + 1.0D) / 16.0D);
-                loc = eye.add(player.getLookAngle().scale(safeDist));
+                // Mid-air painting: use the exact paintDist set by the distance slider.
+                loc = eye.add(player.getLookAngle().scale(paintDist));
             } else {
                 // Dust blocks have no collision, so the block ray flies straight through a pile. March
                 // the voxel grid first and spray against the pile's surface.
@@ -655,11 +653,11 @@ public class PowderWandItem extends Item {
             } else if (!isEraser(idx) && vid > 0 && radius >= 1
                     && Voxels.kind(vid) == Voxels.K.LIQUID
                     && !(level.getBlockState(net.minecraft.core.BlockPos.containing(loc).below()).blocksMotion())) {
-                // Spawn more plentiful, tightly clustered falling gel blobs so smaller sizes fill quicker.
-                int blobCount = Math.min(Math.max(3, radius * 5), 32);
-                int blobRadius = 1;
+                // Spawn falling gel blobs whose size, count, and spread all scale with radius.
+                int blobCount = Math.min(Math.max(3, radius * 4), 32);
+                int blobRadius = radius <= 2 ? 1 : (radius <= 6 ? 2 : 3);
                 net.minecraft.util.RandomSource rand = level.getRandom();
-                double spread = (radius <= 1) ? 0.004D : Math.min(0.03D, 0.004D * radius);
+                double spread = (radius <= 1) ? 0.004D : Math.min(0.06D, 0.005D * radius);
                 for (int b = 0; b < blobCount; b++) {
                     double ox = (b == 0) ? 0.0D : (rand.nextDouble() - 0.5D) * 2.0D * spread;
                     double oy = (b == 0) ? 0.0D : (rand.nextDouble() - 0.5D) * 1.2D * spread;
