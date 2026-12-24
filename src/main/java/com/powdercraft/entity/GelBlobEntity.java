@@ -187,15 +187,20 @@ public class GelBlobEntity extends Entity {
             cy += baseDy;
         }
 
+        int maxBuildVoxel = (sl.getMaxBuildHeight() << 4) - 1;
+        if (cy > maxBuildVoxel) return;
+
         for (int dy = 0; dy <= ry; dy++) {
+            int wy = cy + dy;
+            if (wy > maxBuildVoxel) break;
             double ny = (dy * dy) / ry2;
             for (int dx = -rx; dx <= rx; dx++) {
                 double nx = (dx * dx) / rx2;
                 if (nx + ny > 1.0D) continue;
                 for (int dz = -rx; dz <= rx; dz++) {
                     double nz = (dz * dz) / rx2;
-                    if (nx + ny + nz <= 1.0D && DustWorld.readVoxel(sl, cx + dx, cy + dy, cz + dz) == 0) {
-                        DustWorld.putExact(sl, cx + dx, cy + dy, cz + dz, id);
+                    if (nx + ny + nz <= 1.0D && DustWorld.readVoxel(sl, cx + dx, wy, cz + dz) == 0) {
+                        DustWorld.putExact(sl, cx + dx, wy, cz + dz, id);
                     }
                 }
             }
@@ -215,7 +220,7 @@ public class GelBlobEntity extends Entity {
     @Override
     protected void readAdditionalSaveData(CompoundTag tag) {
         this.entityData.set(DATA_VOXEL_ID, tag.getInt("VoxelId"));
-        this.entityData.set(DATA_RADIUS, Math.max(2, tag.getInt("Radius")));
+        this.entityData.set(DATA_RADIUS, Math.max(1, tag.getInt("Radius")));
         this.ageTicks = tag.getInt("Age");
     }
 
