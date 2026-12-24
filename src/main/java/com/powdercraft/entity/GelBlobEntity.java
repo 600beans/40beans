@@ -131,20 +131,23 @@ public class GelBlobEntity extends Entity {
         int cy = Mth.floor((this.getY() + 0.05D) * 16.0D);
         int cz = Mth.floor(this.getZ() * 16.0D);
 
-        // Compact impact splat matching the falling blob size (prevents huge voxel domes).
-        int rx = Math.max(1, r);
-        int ry = Math.max(1, (r + 1) / 2);
+        boolean isGas = com.powdercraft.block.Voxels.kind(id) == com.powdercraft.block.Voxels.K.GAS;
+        // Compact impact splat matching the falling blob size (or fluffier for gas).
+        int rx = isGas ? r + 2 : Math.max(1, r);
+        int ry = isGas ? r + 2 : Math.max(1, (r + 1) / 2);
         double rx2 = (rx + 0.35D) * (rx + 0.35D);
         double ry2 = (ry + 0.35D) * (ry + 0.35D);
 
-        // Rise above existing voxels at the impact column with no artificial height cap
-        // so you can fill entire skyscrapers with water.
-        int maxVoxelsUp = (sl.getMaxBuildHeight() << 4) - cy - 1;
-        int baseDy = 0;
-        while (baseDy < maxVoxelsUp && DustWorld.readVoxel(sl, cx, cy + baseDy, cz) != 0) {
-            baseDy++;
+        if (!isGas) {
+            // Rise above existing voxels at the impact column with no artificial height cap
+            // so you can fill entire skyscrapers with water.
+            int maxVoxelsUp = (sl.getMaxBuildHeight() << 4) - cy - 1;
+            int baseDy = 0;
+            while (baseDy < maxVoxelsUp && DustWorld.readVoxel(sl, cx, cy + baseDy, cz) != 0) {
+                baseDy++;
+            }
+            cy += baseDy;
         }
-        cy += baseDy;
 
         for (int dy = 0; dy <= ry; dy++) {
             double ny = (dy * dy) / ry2;
