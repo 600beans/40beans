@@ -77,9 +77,14 @@ public class GelBlobEntity extends Entity {
             }
         }
         // Pull toward nearby GRAV / GPMP / GRAVITON voxel blocks.
-        vel = applyGravPull(vel);
+        Vec3 gravPulled = applyGravPull(vel);
+        boolean nearGrav = gravPulled != vel;
+        vel = gravPulled;
         boolean isGas = com.powdercraft.block.Voxels.kind(voxelId()) == com.powdercraft.block.Voxels.K.GAS;
-        if (isGas) {
+        if (nearGrav) {
+            // Suppress normal downward gravity near a GRAV well so blobs orbit/stick all around it.
+            vel = vel.scale(0.92D);
+        } else if (isGas) {
             // Gases float upward gently and unblob slightly lower in the sky.
             vel = vel.add(0.0D, 0.015D, 0.0D).scale(0.96D);
         } else {
@@ -101,14 +106,14 @@ public class GelBlobEntity extends Entity {
 
     private Vec3 applyGravPull(Vec3 vel) {
         net.minecraft.core.BlockPos center = this.blockPosition();
-        for (int dx = -2; dx <= 2; dx++) {
-            for (int dy = -2; dy <= 2; dy++) {
-                for (int dz = -2; dz <= 2; dz++) {
+        for (int dx = -3; dx <= 3; dx++) {
+            for (int dy = -3; dy <= 3; dy++) {
+                for (int dz = -3; dz <= 3; dz++) {
                     net.minecraft.core.BlockPos bp = center.offset(dx, dy, dz);
                     if (!(this.level().getBlockEntity(bp) instanceof com.powdercraft.block.VoxelBlockEntity be)) continue;
                     short[] c = be.c();
                     boolean hasGrav = false;
-                    for (int i = 0; i < c.length; i += 16) {
+                    for (int i = 0; i < c.length; i += 4) {
                         int id = c[i];
                         if (id == com.powdercraft.block.Voxels.GRAVITY
                                 || id == com.powdercraft.block.Voxels.GPMP
@@ -122,7 +127,7 @@ public class GelBlobEntity extends Entity {
                     double ty = bp.getY() + 0.5D - this.getY();
                     double tz = bp.getZ() + 0.5D - this.getZ();
                     double dist2 = Math.max(0.25D, tx * tx + ty * ty + tz * tz);
-                    double scale = Math.min(0.12D, 0.18D / dist2) / Math.sqrt(dist2);
+                    double scale = Math.min(0.25D, 0.35D / dist2) / Math.sqrt(dist2);
                     vel = vel.add(tx * scale, ty * scale, tz * scale);
                 }
             }
