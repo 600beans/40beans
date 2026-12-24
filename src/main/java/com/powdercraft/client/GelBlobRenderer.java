@@ -144,10 +144,10 @@ public class GelBlobRenderer extends EntityRenderer<GelBlobEntity> {
 
         int r = Math.min(Math.max(entity.voxelRadius(), 0), 3);
         float px = (r <= 1 ? 0.65F : 0.85F) / 16.0F;
-        // Subtle velocity-based teardrop stretch while falling.
+        // Subtle velocity-based teardrop stretch while falling (skip sqrt when nearly stationary).
         float vy = (float) Math.abs(entity.getDeltaMovement().y);
-        float stretchY = Mth.clamp(1.0F + vy * 0.40F, 1.0F, 1.50F);
-        float squashXZ = 1.0F / (float) Math.sqrt(stretchY);
+        float stretchY = vy < 0.01F ? 1.0F : Mth.clamp(1.0F + vy * 0.40F, 1.0F, 1.50F);
+        float squashXZ = stretchY == 1.0F ? 1.0F : 1.0F / (float) Math.sqrt(stretchY);
 
         pose.pushPose();
         pose.translate(0.0F, (r + 0.5F) * px, 0.0F);

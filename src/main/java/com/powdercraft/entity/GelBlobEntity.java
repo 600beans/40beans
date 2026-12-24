@@ -79,9 +79,9 @@ public class GelBlobEntity extends Entity {
                 vel = vel.add(dx * inv, dy * inv, dz * inv);
             }
         }
-        // Re-scan GRAV / GPMP / GRAVITON wells only every 6 ticks (staggered by entity id)
-        // on the server only to eliminate the 1,331-block/tick scan that cratered FPS.
-        if (!this.level().isClientSide && ((ageTicks + this.getId()) % 6 == 0)) {
+        // Re-scan GRAV / GPMP / GRAVITON wells only every 10 ticks (staggered by entity id)
+        // on the server only to eliminate heavy getBlockEntity scans.
+        if (!this.level().isClientSide && ((ageTicks + this.getId()) % 10 == 0)) {
             updateGravPull();
         }
         boolean nearGrav = nearGravCached;
@@ -118,9 +118,9 @@ public class GelBlobEntity extends Entity {
         double gx = 0.0D, gy = 0.0D, gz = 0.0D;
         boolean found = false;
         int cx = Mth.floor(this.getX()), cy = Mth.floor(this.getY()), cz = Mth.floor(this.getZ());
-        for (int dx = -4; dx <= 4; dx++) {
-            for (int dy = -4; dy <= 4; dy++) {
-                for (int dz = -4; dz <= 4; dz++) {
+        for (int dx = -3; dx <= 3; dx++) {
+            for (int dy = -3; dy <= 3; dy++) {
+                for (int dz = -3; dz <= 3; dz++) {
                     scanPos.set(cx + dx, cy + dy, cz + dz);
                     if (!(this.level().getBlockEntity(scanPos) instanceof com.powdercraft.block.VoxelBlockEntity be)) continue;
                     short[] c = be.c();
