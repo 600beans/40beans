@@ -12827,18 +12827,22 @@ public final class VoxelSim {
                             && isWaterLike(get(x + DX[d], y + DY[d], z + DZ[d]))) { school = d; break; }
                 }
             }
-            // Swim through water; prefer level/forward motion over random sideways jitter.
+            // Swim through water with heading persistence so fish glide smoothly instead of jittering.
+            int hd = getHeading(x, y, z);
             int[] dirs = {0, 1, 4, 5, 2, 3};
             for (int i = 0; i < 4; i++) {
-                int d = i == 0 && school >= 0 ? school : dirs[r.nextInt(6)];
+                int d = (i == 0 && school >= 0) ? school
+                        : (i == 0 && hd >= 0 && hd < 6 && r.nextFloat() < 0.75F) ? hd
+                        : dirs[r.nextInt(6)];
                 int nx = x + DX[d], ny = y + DY[d], nz = z + DZ[d];
                 int nid = get(nx, ny, nz);
                 if (isWaterLike(nid)) {
                     swap(x, y, z, nx, ny, nz);
+                    setHeading(nx, ny, nz, d);
                     busy = true;
                     return true;
                 }
-                if (nid == 0 && r.nextInt(4) == 0) { swap(x, y, z, nx, ny, nz); busy = true; return true; }
+                if (nid == 0 && r.nextInt(4) == 0) { swap(x, y, z, nx, ny, nz); setHeading(nx, ny, nz, d); busy = true; return true; }
             }
             if (r.nextInt(80) == 0) putProductNear(x, y, z, Voxels.GLOW_MOTE, 40.0F); // a little sparkle
             busy = true; // keep fish alive
