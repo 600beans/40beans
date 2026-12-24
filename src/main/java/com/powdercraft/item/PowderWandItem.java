@@ -417,7 +417,7 @@ public class PowderWandItem extends Item {
                         isEraser(idx) ? 0 : vid, exact, max);
             } else {
                 int radius = Math.max(0, brushRadius(brush(stack)));
-                float density = isEraser(idx) ? 1.0F : brushDensity(Math.max(1, radius), vid) * emission;
+                float density = (isEraser(idx) || Voxels.isGel(vid)) ? 1.0F : brushDensity(Math.max(1, radius), vid) * emission;
                 placed = chamber.brush((net.minecraft.server.level.ServerPlayer) player, hit,
                         isEraser(idx) ? 0 : vid, radius, density, level.getRandom(), max);
             }
@@ -669,7 +669,7 @@ public class PowderWandItem extends Item {
                 }
                 placed = blobCount;
             } else {
-                float density = isEraser(idx) ? 1.0F : brushDensity(Math.max(1, radius), vid) * emission;
+                float density = (isEraser(idx) || Voxels.isGel(vid)) ? 1.0F : brushDensity(Math.max(1, radius), vid) * emission;
                 placed = DustWorld.brush(level, loc, radius, vid, density,
                         level.getRandom(), maxVoxels, (net.minecraft.server.level.ServerPlayer) player);
                 // Stream bridging is disabled: it wrote a dotted pillar of the painted element
