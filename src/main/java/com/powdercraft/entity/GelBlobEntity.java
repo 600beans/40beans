@@ -64,12 +64,17 @@ public class GelBlobEntity extends Entity {
         ageTicks++;
 
         Vec3 vel = this.getDeltaMovement();
-        // Let players gently push falling/floating blobs out of the way on contact.
-        for (net.minecraft.world.entity.player.Player p : this.level().getEntitiesOfClass(
-                net.minecraft.world.entity.player.Player.class, this.getBoundingBox().inflate(0.25D))) {
-            Vec3 away = this.position().subtract(p.position().add(0.0D, p.getBbHeight() * 0.5D, 0.0D));
-            double dist = Math.max(0.05D, away.length());
-            vel = vel.add(away.scale(0.08D / dist));
+        // Let players gently push falling/floating blobs out of the way on contact (no AABB/list alloc).
+        double px = this.getX(), py = this.getY(), pz = this.getZ();
+        for (net.minecraft.world.entity.player.Player p : this.level().players()) {
+            double dx = px - p.getX();
+            double dy = py - (p.getY() + p.getBbHeight() * 0.5D);
+            double dz = pz - p.getZ();
+            double d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 < 0.85D) {
+                double inv = 0.08D / Math.max(0.05D, Math.sqrt(d2));
+                vel = vel.add(dx * inv, dy * inv, dz * inv);
+            }
         }
         // Pull toward nearby GRAV / GPMP / GRAVITON voxel blocks.
         vel = applyGravPull(vel);
@@ -113,10 +118,12 @@ public class GelBlobEntity extends Entity {
                         }
                     }
                     if (!hasGrav) continue;
-                    Vec3 target = Vec3.atCenterOf(bp);
-                    Vec3 toGrav = target.subtract(this.position());
-                    double dist2 = Math.max(0.25D, toGrav.lengthSqr());
-                    vel = vel.add(toGrav.normalize().scale(Math.min(0.12D, 0.18D / dist2)));
+                    double tx = bp.getX() + 0.5D - this.getX();
+                    double ty = bp.getY() + 0.5D - this.getY();
+                    double tz = bp.getZ() + 0.5D - this.getZ();
+                    double dist2 = Math.max(0.25D, tx * tx + ty * ty + tz * tz);
+                    double scale = Math.min(0.12D, 0.18D / dist2) / Math.sqrt(dist2);
+                    vel = vel.add(tx * scale, ty * scale, tz * scale);
                 }
             }
         }
