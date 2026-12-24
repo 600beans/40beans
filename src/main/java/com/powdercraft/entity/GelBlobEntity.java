@@ -169,12 +169,20 @@ public class GelBlobEntity extends Entity {
         double ry2 = (ry + 0.35D) * (ry + 0.35D);
 
         if (!isGas) {
-            // Rise above existing voxels at the impact column with no artificial height cap
-            // so you can fill entire skyscrapers with water.
+            // Coarse-to-fine column scan: jump 16 voxels (1 block) at a time through occupied
+            // columns, then step back inside the first open block. Unlimited build-height
+            // stacking with ~16x fewer getBlockEntity lookups.
             int maxVoxelsUp = (sl.getMaxBuildHeight() << 4) - cy - 1;
             int baseDy = 0;
             while (baseDy < maxVoxelsUp && DustWorld.readVoxel(sl, cx, cy + baseDy, cz) != 0) {
-                baseDy++;
+                baseDy += 16;
+            }
+            if (baseDy > 0) {
+                int lo = Math.max(0, baseDy - 16);
+                while (lo < Math.min(baseDy, maxVoxelsUp) && DustWorld.readVoxel(sl, cx, cy + lo, cz) != 0) {
+                    lo++;
+                }
+                baseDy = lo;
             }
             cy += baseDy;
         }
