@@ -655,11 +655,11 @@ public class PowderWandItem extends Item {
             } else if (!isEraser(idx) && vid > 0 && radius >= 1
                     && Voxels.kind(vid) == Voxels.K.LIQUID
                     && !(level.getBlockState(net.minecraft.core.BlockPos.containing(loc).below()).blocksMotion())) {
-                // Spawn smaller, more plentiful falling gel blobs that spread out noticeably with radius.
-                int blobCount = Math.min(Math.max(1, radius * 3), 24);
+                // Spawn more plentiful, tightly clustered falling gel blobs so smaller sizes fill quicker.
+                int blobCount = Math.min(Math.max(3, radius * 5), 32);
                 int blobRadius = 1;
                 net.minecraft.util.RandomSource rand = level.getRandom();
-                double spread = (radius <= 1) ? 0.0D : 0.008D * radius;
+                double spread = (radius <= 1) ? 0.004D : Math.min(0.03D, 0.004D * radius);
                 for (int b = 0; b < blobCount; b++) {
                     double ox = (b == 0) ? 0.0D : (rand.nextDouble() - 0.5D) * 2.0D * spread;
                     double oy = (b == 0) ? 0.0D : (rand.nextDouble() - 0.5D) * 1.2D * spread;

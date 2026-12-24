@@ -101,9 +101,9 @@ public class GelBlobEntity extends Entity {
         double ry2 = (ry + 0.35D) * (ry + 0.35D);
 
         // Rise above existing voxels at the impact column so new blobs fill deep structures
-        // (boats, tanks, basins) instead of capping out at 8 voxels high.
+        // (boats, tanks, basins) instead of capping out at 2 blocks (32 voxels) high.
         int baseDy = 0;
-        while (baseDy < 32 && DustWorld.readVoxel(sl, cx, cy + baseDy, cz) != 0) {
+        while (baseDy < 128 && DustWorld.readVoxel(sl, cx, cy + baseDy, cz) != 0) {
             baseDy++;
         }
         cy += baseDy;
