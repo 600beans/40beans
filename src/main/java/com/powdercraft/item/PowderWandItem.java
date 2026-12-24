@@ -651,7 +651,7 @@ public class PowderWandItem extends Item {
                 placed = DustWorld.brushExact(level, loc, exactN, vid, maxVoxels,
                         (net.minecraft.server.level.ServerPlayer) player);
             } else if (!isEraser(idx) && vid > 0 && radius >= 1
-                    && Voxels.kind(vid) == Voxels.K.LIQUID
+                    && (Voxels.kind(vid) == Voxels.K.LIQUID || Voxels.kind(vid) == Voxels.K.POWDER || Voxels.kind(vid) == Voxels.K.GAS)
                     && !(level.getBlockState(net.minecraft.core.BlockPos.containing(loc).below()).blocksMotion())) {
                 // Keep blobs small (blobRadius = 1) and scale count + spread up to ~20x wider
                 // across the atomizer scaler range.

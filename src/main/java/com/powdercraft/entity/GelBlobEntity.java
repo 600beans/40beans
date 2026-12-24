@@ -64,7 +64,7 @@ public class GelBlobEntity extends Entity {
         ageTicks++;
 
         Vec3 vel = this.getDeltaMovement();
-        // Let players gently push falling blobs out of the way on contact.
+        // Let players gently push falling/floating blobs out of the way on contact.
         for (net.minecraft.world.entity.player.Player p : this.level().getEntitiesOfClass(
                 net.minecraft.world.entity.player.Player.class, this.getBoundingBox().inflate(0.25D))) {
             Vec3 away = this.position().subtract(p.position().add(0.0D, p.getBbHeight() * 0.5D, 0.0D));
@@ -73,16 +73,22 @@ public class GelBlobEntity extends Entity {
         }
         // Pull toward nearby GRAV / GPMP / GRAVITON voxel blocks.
         vel = applyGravPull(vel);
-        // Smooth gravity + gentle air drag.
-        vel = vel.add(0.0D, -0.04D, 0.0D).scale(0.985D);
+        boolean isGas = com.powdercraft.block.Voxels.kind(voxelId()) == com.powdercraft.block.Voxels.K.GAS;
+        if (isGas) {
+            // Gases float upward gently and unblob smoothly in the sky.
+            vel = vel.add(0.0D, 0.025D, 0.0D).scale(0.96D);
+        } else {
+            // Liquids & powders fall smoothly under gravity.
+            vel = vel.add(0.0D, -0.04D, 0.0D).scale(0.985D);
+        }
         this.setDeltaMovement(vel);
         this.move(MoverType.SELF, vel);
 
         if (this.level().isClientSide) return;
         if (!(this.level() instanceof ServerLevel sl)) return;
 
-        // Splat when hitting a solid block or after a long safety lifetime.
-        if (this.onGround() || this.verticalCollision || ageTicks > 600) {
+        // Gases unblob in the sky after rising briefly; liquids & powders splat on impact.
+        if ((isGas && ageTicks >= 12) || this.onGround() || this.verticalCollision || ageTicks > 600) {
             splat(sl);
             this.discard();
         }
