@@ -13131,16 +13131,16 @@ public final class VoxelSim {
         }
         boolean flee = near(x, y, z, Voxels.FLAME) || near(x, y, z, Voxels.LAVA_ELEMENT);
 
-        // Flock: bias toward nearby birds so they stick together.
+        // Flock: bias toward nearby birds so they stick together (compact scan for high FPS).
         int bx = 0, by = 0, bz = 0, birds = 0, nearest = 99;
-        for (int dx = -4; dx <= 4; dx++) {
-            for (int dy = -3; dy <= 3; dy++) {
-                for (int dz = -4; dz <= 4; dz++) {
+        for (int dx = -3; dx <= 3; dx++) {
+            for (int dy = -2; dy <= 2; dy++) {
+                for (int dz = -3; dz <= 3; dz++) {
                     if (dx == 0 && dy == 0 && dz == 0) continue;
                     if (get(x + dx, y + dy, z + dz) == Voxels.BIRD) {
                         bx += dx; by += dy; bz += dz; birds++;
                         nearest = Math.min(nearest, Math.abs(dx) + Math.abs(dy) + Math.abs(dz));
-                        if (birds >= 10) { dx = 5; dy = 4; break; }
+                        if (birds >= 8) { dx = 4; dy = 3; break; }
                     }
                 }
             }
