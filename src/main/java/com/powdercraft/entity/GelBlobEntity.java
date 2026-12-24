@@ -228,6 +228,21 @@ public class GelBlobEntity extends Entity {
     }
 
     @Override
+    public boolean fireImmune() {
+        return true;
+    }
+
+    @Override
+    public boolean displayFireAnimation() {
+        return false;
+    }
+
+    @Override
+    public boolean ignoreExplosion() {
+        return true;
+    }
+
+    @Override
     protected void readAdditionalSaveData(CompoundTag tag) {
         this.entityData.set(DATA_VOXEL_ID, tag.getInt("VoxelId"));
         this.entityData.set(DATA_RADIUS, Math.max(1, tag.getInt("Radius")));
