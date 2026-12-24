@@ -43,6 +43,18 @@ final class InstancedBillboards {
             uTime = -1;
     private static ByteBuffer scratch;
 
+    /**
+     * 14-vertex unit cube triangle strip. Each of the 12 consecutive triangles is exactly
+     * half of one cube face and each face is covered by two complementary halves, so the
+     * 12 triangles tile the whole cube surface with no gaps or rogue interior triangles.
+     */
+    static final float[] CUBE_STRIP = {
+            -1F,  1F,  1F,   1F,  1F,  1F,  -1F, -1F,  1F,   1F, -1F,  1F,
+             1F, -1F, -1F,   1F,  1F,  1F,   1F,  1F, -1F,  -1F,  1F,  1F,
+            -1F,  1F, -1F,  -1F, -1F,  1F,  -1F, -1F, -1F,   1F, -1F, -1F,
+            -1F,  1F, -1F,   1F,  1F, -1F
+    };
+
     private InstancedBillboards() {}
 
     static boolean usable() {
@@ -113,14 +125,7 @@ final class InstancedBillboards {
             GlStateManager._glBindVertexArray(vao);
             GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, quadVbo);
             try (MemoryStack stack = MemoryStack.stackPush()) {
-                // Validated 14-vertex unit cube triangle strip: all 6 faces covered by
-                // 12 triangles whose combined area equals the cube surface (no gaps/rogue tris).
-                FloatBuffer q = stack.floats(
-                        -1F,  1F,  1F,   1F,  1F,  1F,  -1F, -1F,  1F,   1F, -1F,  1F,
-                         1F, -1F, -1F,   1F,  1F, -1F,  -1F,  1F, -1F,  -1F,  1F,  1F,
-                        -1F, -1F,  1F,  -1F, -1F, -1F,   1F, -1F, -1F,   1F,  1F, -1F,
-                         1F,  1F,  1F,  -1F,  1F, -1F
-                );
+                FloatBuffer q = stack.floats(CUBE_STRIP);
                 GL15.glBufferData(GL15.GL_ARRAY_BUFFER, q, GL15.GL_STATIC_DRAW);
             }
             GL20.glEnableVertexAttribArray(0);

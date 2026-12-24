@@ -47,19 +47,13 @@ public class DustBlockEntity extends VoxelBlockEntity {
     private int pullStampSeq;
 
     /**
-     * Cells a voxel travels per tick, chosen by its own weight. Gas crosses the whole field in one
-     * tick, water and dust rip inward, metal crawls. Computed once per element id.
+     * Cells a voxel travels per pull tick. Uniform for every material: GRAV pulls like gravity,
+     * not by density, so gas, water, dust and metal all move the same number of cells per tick
+     * (derived from gravityPullBlocksPerSecond at 20 ticks/second, capped by the march limit).
      */
-    private static final int[] PULL_STEPS = new int[Voxels.count()];
-
     private static int pullSteps(int id) {
-        int s = PULL_STEPS[id];
-        if (s == 0) {
-            int w = Math.max(0, Math.min(100, Voxels.sinkWeight(id)));
-            s = 4 + (100 - w) * 24 / 100;
-            PULL_STEPS[id] = s;
-        }
-        return s;
+        double cells = com.powdercraft.PowderConfig.GRAVITY_PULL_BLOCKS_PER_SECOND.get() * 16.0D / 20.0D;
+        return Math.max(1, Math.min(20, (int) Math.round(cells)));
     }
 
     public DustBlockEntity(BlockPos pos, BlockState state) {
@@ -99,11 +93,10 @@ public class DustBlockEntity extends VoxelBlockEntity {
         // A pulled voxel rearranges through anything - equal-weight matter and solids included -
         // otherwise a packed pile jams and the voxels under the well can never move up. Wells
         // themselves are never displaced, and the per-pull stamp stops two cells swapping back.
+        // There is no core-shell exclusion: the well is not a solid, so matter packs right up
+        // against it instead of leaving a blocked shell around the centre.
         if (tid == Voxels.GRAVITY || tid == Voxels.GPMP || tid == Voxels.GRAVITON
                 || tid == Voxels.ANTIMATTER) return -1;
-        // Shell rule: inside the core radius matter only enters EMPTY cells, so the ball grows
-        // as a packed shell instead of endless swap-through churn tunnelling to the centre.
-        if (tid != 0 && Math.max(Math.abs(mx - tx), Math.max(Math.abs(my - ty), Math.abs(mz - tz))) <= 2) return -1;
         swapCells(i, j);
         pullStamp[j] = seq;
         sim.holdMagnet(mx, my, mz); // only cells that actually moved are levitated (see pullLocal)
@@ -144,10 +137,11 @@ public class DustBlockEntity extends VoxelBlockEntity {
     }
 
     /**
-     * The gravity well in this field drags every free voxel in the field toward itself, hard and
-     * fast - no distance ring left behind. Each voxel travels a weight-scaled number of cells per
-     * tick: gas, water and dust scream inward while heavy powders and metal crawl. The walk is
-     * axis-aligned, so the stream stays a round condensing ball instead of diagonal streaks.
+     * The gravity well in this field drags every voxel in the field toward its centroid, hard and
+     * fast - no distance ring left behind. Every material travels the same number of cells per
+     * tick (uniform pull, like gravity), independent of its density. The walk is axis-aligned
+     * with the first axis picked in proportion to distance share, so the stream condenses as a
+     * round ball instead of diagonal streaks.
      */
     public void pullLocal() {
         // Target the well cluster's centroid, not the nearest grain: matter accretes into one
@@ -198,7 +192,7 @@ public class DustBlockEntity extends VoxelBlockEntity {
         if (moves > 0) { touch(); setChanged(); }
     }
 
-    /** Drives one voxel toward the well: a weight-scaled number of axis-aligned single cells. */
+    /** Drives one voxel toward the well: a uniform number of axis-aligned single cells. */
     private int marchLocal(int i, int x, int y, int z, int tx, int ty, int tz, int id, int seq) {
         int w = Voxels.sinkWeight(id);
         int steps = pullSteps(id);
@@ -216,7 +210,6 @@ public class DustBlockEntity extends VoxelBlockEntity {
                 int my = cy + (ax == 1 ? Integer.signum(ddy) : 0);
                 int mz = cz + (ax == 2 ? Integer.signum(ddz) : 0);
                 if (mx == cx && my == cy && mz == cz) continue;
-                if (mx == tx && my == ty && mz == tz) return moved; // hold at the rim, never eat the well
                 int tid = c[mx + 16 * (my + 16 * mz)];
                 int j = tryStep(i, mx, my, mz, id, w, seq, tx, ty, tz);
                 if (j >= 0) {
@@ -300,7 +293,6 @@ public class DustBlockEntity extends VoxelBlockEntity {
                 int my = cy + (ax == 1 ? Integer.signum(tdy) : 0);
                 int mz = cz + (ax == 2 ? Integer.signum(tdz) : 0);
                 if (mx == cx && my == cy && mz == cz) continue;
-                if (ox + mx == txv && oy + my == tyv && oz + mz == tzv) return moved; // hold at the rim
                 if (mx >= 0 && mx < 16 && my >= 0 && my < 16 && mz >= 0 && mz < 16) {
                     int tid = c[mx + 16 * (my + 16 * mz)];
                     int j = tryStep(i, mx, my, mz, id, w, seq, txv - ox, tyv - oy, tzv - oz);
@@ -316,9 +308,6 @@ public class DustBlockEntity extends VoxelBlockEntity {
                     int tid = DustWorld.readVoxel(sl, wtx, wty, wtz);
                     if (tid < 0 || tid == Voxels.GRAVITY || tid == Voxels.GPMP
                             || tid == Voxels.GRAVITON || tid == Voxels.ANTIMATTER) return moved;
-                    // Shell rule across the seam too: inside the core radius, rest on the pack
-                    // instead of swapping through it.
-                    if (tid != 0 && Math.max(Math.abs(wtx - txv), Math.max(Math.abs(wty - tyv), Math.abs(wtz - tzv))) <= 2) return moved;
                     if (DustWorld.swapVoxels(sl, ox + cx, oy + cy, oz + cz, wtx, wty, wtz)) return moved + 1;
                     if (tid == 0) {
                         DustWorld.moveVoxel(sl, ox + cx, oy + cy, oz + cz, wtx, wty, wtz, id);

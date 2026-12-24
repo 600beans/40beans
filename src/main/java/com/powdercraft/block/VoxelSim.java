@@ -1311,6 +1311,14 @@ public final class VoxelSim {
         simPhase = stepCounter++ % simStride;
         layerStart = r.nextInt(sn * sn);
         buildMovementGroups();
+        // GRAV runs FIRST, before ordinary movement: the pull pass marks every voxel in the
+        // well's pull cube as grav-held, so fast-falling matter cannot outrun the well, fall
+        // through it and shoot out the far side before the pull ever sees it. Held voxels also
+        // stop resting on the GRAV core like a solid floor; the pull itself does the work.
+        com.powdercraft.PerfProbe.begin();
+        if (gravTuning().enabled) orbitStep();
+        if (gravTuning().enabled) gravityPostPasses();
+        com.powdercraft.PerfProbe.end(com.powdercraft.PerfProbe.GRAV);
         com.powdercraft.PerfProbe.begin();
         for (int y = 0; y < sn; y++) layer(y, false, tuning);
         com.powdercraft.PerfProbe.end(com.powdercraft.PerfProbe.LAYER_DOWN);
@@ -1322,11 +1330,6 @@ public final class VoxelSim {
         margolusParity ^= 1;
         margolusPass(margolusParity);
         com.powdercraft.PerfProbe.end(com.powdercraft.PerfProbe.MARGOLUS);
-        // Gravity is not a fall-speed effect: it keeps working at any slider value.
-        com.powdercraft.PerfProbe.begin();
-        if (gravTuning().enabled) orbitStep();
-        if (gravTuning().enabled) gravityPostPasses();
-        com.powdercraft.PerfProbe.end(com.powdercraft.PerfProbe.GRAV);
         stepAboveNeighbourIfConnected();
         flushCounters();
         if (changed) busy = true;
@@ -5913,13 +5916,15 @@ public final class VoxelSim {
             if (cx == gx && cy == gy && cz == gz) continue;
             int nid = local(cx, cy, cz) ? localId(cx, cy, cz) : get(cx, cy, cz);
             if (nid <= 0 || !gravTargetAt(cx, cy, cz, nid)) continue;
+            // Everything inside the pull cube is captured: hold it so ordinary falling cannot
+            // drag it back out between pulls (this is what used to let half a stream shoot past).
+            markGravHeldAnywhere(cx, cy, cz);
             int dx = cx - gx, dy = cy - gy, dz = cz - gz;
             int d2 = dx * dx + dy * dy + dz * dz;
             if (d2 == 0) continue;
-            // Pull every voxel in reach; no probability gate. Weight sets the speed:
-            // gas, water and dust rip inward, heavy powders and metal crawl.
-            // Uniform pull: every voxel takes the same number of steps, so a blob collapses as one
-            // shape instead of light/near voxels racing ahead of heavy/far ones.
+            // Pull every voxel in reach; no probability gate. Uniform speed: every material takes
+            // the same number of steps, so a blob collapses as one shape instead of light/near
+            // voxels racing ahead of heavy/far ones.
             int done = pullToward(gx, gy, gz, cx, cy, cz, nid, d2 <= 9, gravPullSpeed);
             if (done > 0) {
                 moves += done;
@@ -6003,19 +6008,23 @@ public final class VoxelSim {
                 int mx = cx + (axis == 0 ? stepDir : 0);
                 int my = cy + (axis == 1 ? stepDir : 0);
                 int mz = cz + (axis == 2 ? stepDir : 0);
-                if (pass < 3 && mx == wx && my == wy && mz == wz) continue; // rim: try another axis
                 boolean inField = local(mx, my, mz);
-                // Allow pulling through every voxel; anchor no longer blocks gravity.
+                // The well core is not a solid obstacle: every ordinary voxel swaps through
+                // anything (canGravSwap refuses only the sources themselves), so matter packs
+                // right up against the well instead of stopping on a shell around it. Stepping
+                // into an empty centroid cell is allowed too.
                 int tid = inField ? localId(mx, my, mz) : get(mx, my, mz);
-                    boolean coreShell = tid != 0 && Math.max(Math.abs(mx - wx), Math.max(Math.abs(my - wy), Math.abs(mz - wz))) <= 2;
-                    if (!coreShell && (tid == 0 || canGravSwap(id, tid))) {
-                        if (inField && local(cx, cy, cz)) swapLocal(cx, cy, cz, mx, my, mz);
-                        else swap(cx, cy, cz, mx, my, mz);
+                if (tid == 0 || canGravSwap(id, tid)) {
+                    boolean swapped = inField && local(cx, cy, cz)
+                            ? swapLocal(cx, cy, cz, mx, my, mz)
+                            : swap(cx, cy, cz, mx, my, mz);
+                    if (swapped) {
                         markGravHeldAnywhere(mx, my, mz);
                         cx = mx; cy = my; cz = mz;
                         moved++;
                         stepped = true;
                     }
+                }
             }
             if (!stepped) break;
         }
@@ -6031,7 +6040,6 @@ public final class VoxelSim {
         GravTuning gt = gravTuning();
         int budget = gt.movesPerStep;
         if (budget > 0 && gravMovesThisStep >= budget) return;
-        float strength = gt.strength * 4.0F * gravityThermal(gx, gy, gz) * gt.power;
         int maxMoves = budget > 0 ? Math.min(gt.maxMoves, budget - gravMovesThisStep) : gt.maxMoves;
         int moves = 0;
         int reach = Math.min(16, gravPullRadius + 4);
@@ -6055,17 +6063,16 @@ public final class VoxelSim {
             if (cx == gx && cy == gy && cz == gz) continue;
             int nid = local(cx, cy, cz) ? localId(cx, cy, cz) : get(cx, cy, cz);
             if (nid <= 0 || !gravTargetAt(cx, cy, cz, nid)) continue;
+            markGravHeldAnywhere(cx, cy, cz); // captured: falling must not pull it back out
             candidates++;
             if (candidates > gt.samples && r.nextInt(candidates) >= gt.samples) continue;
             int dx = cx - gx, dy = cy - gy, dz = cz - gz;
             int d2 = dx * dx + dy * dy + dz * dz;
             if (d2 == 0) continue;
-            if (r.nextFloat() > Math.min(1.0F, strength * 1.8F / (1.0F + (float) Math.sqrt(d2)))) continue;
             int px = cx, py = cy, pz = cz;
+            // Uniform pull, same as the Newtonian path: every material and every distance gets
+            // the same common step count (no density/luck gate).
             int done = 0;
-            // Uniform pull, same as the Newtonian path: one common step count for every voxel.
-            // Axis-aligned steps only (dominant axis first): the old diagonal step clipped
-            // through wall corners and never recorded its motion (snapped in simple mode).
             int simpleSteps = Math.max(1, Math.round(gravSteps(1) * gravPullSpeed));
             for (int step = 0; step < simpleSteps; step++) {
                 int ddx = gx - px, ddy = gy - py, ddz = gz - pz;
@@ -6075,16 +6082,13 @@ public final class VoxelSim {
                 else if (ady >= adz && ady > 0) ty += Integer.signum(ddy);
                 else if (adz > 0) tz += Integer.signum(ddz);
                 else break;
-                if (tx == gx && ty == gy && tz == gz) break;
                 boolean inField = local(tx, ty, tz);
                 int tid = inField ? localId(tx, ty, tz) : get(tx, ty, tz);
-                // Only a genuinely held cell (active cohesion) blocks the step; a pending
-                // placement anchor releases on its own, so a voxel placed next to a well
-                // is not frozen until its anchor drains.
-                if (tid > 0 && anchored(tid, tx, ty, tz)) break;
                 if (!canGravSwap(nid, tid)) break;
-                if (inField && local(px, py, pz)) swapLocal(px, py, pz, tx, ty, tz);
-                else swap(px, py, pz, tx, ty, tz);
+                boolean swapped = inField && local(px, py, pz)
+                        ? swapLocal(px, py, pz, tx, ty, tz)
+                        : swap(px, py, pz, tx, ty, tz);
+                if (!swapped) break;
                 markGravHeldAnywhere(tx, ty, tz);
                 px = tx; py = ty; pz = tz;
                 done++;
