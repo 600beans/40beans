@@ -653,12 +653,12 @@ public class PowderWandItem extends Item {
             } else if (!isEraser(idx) && vid > 0 && radius >= 1
                     && Voxels.kind(vid) == Voxels.K.LIQUID
                     && !(level.getBlockState(net.minecraft.core.BlockPos.containing(loc).below()).blocksMotion())) {
-                // Keep blobs small (blobRadius = 1) and scale count + spread with atomizer radius
-                // so higher sizes fan out naturally instead of stacking giant blobs on top of each other.
-                int blobCount = Math.min(Math.max(1, radius * 2), 20);
+                // Keep blobs small (blobRadius = 1) and scale count + spread across the full
+                // atomizer scaler range so high sizes keep getting wider and fuller.
+                int blobCount = Math.min(Math.max(1, radius * 2), 48);
                 int blobRadius = 1;
                 net.minecraft.util.RandomSource rand = level.getRandom();
-                double spread = (radius <= 1) ? 0.0D : Math.min(0.12D, 0.015D * radius);
+                double spread = (radius <= 1) ? 0.0D : Math.min(0.45D, 0.015D * radius);
                 for (int b = 0; b < blobCount; b++) {
                     double ox = (b == 0) ? 0.0D : (rand.nextDouble() - 0.5D) * 2.0D * spread;
                     double oy = (b == 0) ? 0.0D : (rand.nextDouble() - 0.5D) * 1.2D * spread;
