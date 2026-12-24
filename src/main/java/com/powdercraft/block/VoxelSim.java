@@ -299,6 +299,14 @@ public final class VoxelSim {
     /** A movement-only pass: ballistic motion runs for every voxel, chemistry and flow do not. */
     private boolean movementOnly;
     /**
+     * When a voxel has bodyId != -1, it belongs to a rigid body. This map stores per-body
+     * shared state: the body's reference Y position and fall velocity. All voxels with the
+     * same bodyId move together as one rigid body, maintaining their relative Y offsets.
+     */
+    private final java.util.Map<Integer, float[]> bodySharedY = new java.util.HashMap<>();
+    private final java.util.Map<Integer, Float> bodyFallVel = new java.util.HashMap<>();
+    private final java.util.Map<Integer, Boolean> bodyMoving = new java.util.HashMap<>();
+    /**
      * "Already moved" stamp for this pass. It is a shared value derived from the game tick and
      * pass index, not a per-block boolean: a voxel that crosses a block border must stay marked
      * for the neighbour's pass too, or it moves twice (or waits a tick) exactly at the seam.
@@ -1970,8 +1978,8 @@ public final class VoxelSim {
                     // short sideways budget. A voxel that is merely resting (supported below)
                     // never refills it, so a settled puddle cannot keep splashing.
                     float impactVel = getFallVel(cx, cy, cz);
-                    if (impactVel >= 4.0F && (ls > 0 || !hasSupportBelow(id, cx, cy, cz))) {
-                        int splash = Math.min(3, (int) (impactVel / 4.0F));
+                    if (impactVel >= 8.0F && (ls > 0 || !hasSupportBelow(id, cx, cy, cz))) {
+                        int splash = Math.min(1, (int) (impactVel / 8.0F));
                         if (splash > splashAt(cx, cy, cz)) setSplash(cx, cy, cz, splash);
                     }
                     // Same cohesion rule as powders: a blocker of the same element is part of
@@ -1988,35 +1996,8 @@ public final class VoxelSim {
                 moveAccepted += y - cy;
                 recordMotion(cx, cy, cz, cx - x, cy - y, cz - z);
                 if (slSample) mvMark(MV_FALL);
-                // After falling (or failing to fall), exposed liquid may deform diagonally
-                // to break vertical column alignment, even when falling succeeded.
-                if (Voxels.kind(id) == Voxels.K.LIQUID && exposedSide(cx, cy, cz)
-                        && r.nextFloat() < liquidDeformChance(id)) {
-                    int hd = getHeading(cx, cy, cz);
-                    int s = hd >= 0 && hd < 4 && r.nextFloat() < headingKeep(0.8F) ? hd : r.nextInt(4);
-                    for (int j = 0; j < 4; j++) {
-                        int dx = HX[(s + j) & 3], dz = HZ[(s + j) & 3];
-                        // Horizontal cell at same Y: liquid can flow past same-liquid neighbors while
-                        // descending. Diagonal-down target: empty/gas, or same liquid (liquid-liquid
-                        // diagonal displacement breaks vertical column alignment).
-                        int hCell = get(cx + dx, cy, cz + dz);
-                        boolean hOk = hCell >= 0 && Voxels.kind(hCell) != Voxels.K.STATIC;
-                        int dCell = get(cx + dx, cy - 1, cz + dz);
-                        boolean dOk = dCell >= 0 && (dCell == 0 || Voxels.kind(dCell) == Voxels.K.GAS
-                                || (Voxels.kind(id) == Voxels.K.LIQUID
-                                        && Voxels.kind(dCell) == Voxels.K.LIQUID));
-                        if (hOk && dOk && tensionAllows(id, cx, cy, cz, cx + dx, cy - 1, cz + dz)) {
-                            if (swap(cx, cy, cz, cx + dx, cy - 1, cz + dz)) {
-                                setHeading(cx + dx, cy - 1, cz + dz, (s + j) & 3);
-                                cx += dx;
-                                cy -= 1;
-                                cz += dz;
-                                ls++;
-                                break;
-                            }
-                        }
-                    }
-                }
+                // Note: diagonal deformation while falling was removed because it detached
+                // exposed liquid voxels from falling columns and created holes/fragmentation.
                 boolean splashed = false;
                 if (!fell) {
                     // Impact splash first: spend at most one checked sideways cell, then halve
@@ -2035,6 +2016,13 @@ public final class VoxelSim {
                     // drips, spreads and deforms around obstacles instead of pancaking into layers.
                     float lss = tuning.liquidSpread;
                     if (!splashed && lss > 0.0F && !gravHeld(at) && exposedSide(x, y, z)) {
+                        // Do not spread sideways while airborne or resting on a falling liquid column;
+                        // doing so pancakes falling 3D globs into flat horizontal sheets in mid-air.
+                        int belowSpread = get(x, y - 1, z);
+                        boolean airborneLiquid = belowSpread == 0
+                                || (belowSpread > 0 && Voxels.kind(belowSpread) == Voxels.K.GAS)
+                                || (belowSpread == id && getFallVel(x, y - 1, z) > 0.5F);
+                        if (!airborneLiquid) {
                         int attempts = Math.max(1, Math.round(lss));
                         // High-volume/pressured liquids get one extra attempt so pools fill fast.
                         if (pressure(x, y, z) > 10.0F || count(x, y, z, id) >= 4) attempts++;
@@ -2045,6 +2033,7 @@ public final class VoxelSim {
                             if (!spread(id, px, py, pz, a > 0)) break;
                             if (get(mvX, mvY, mvZ) != id) break; // landed on something else: stop
                             px = mvX; py = mvY; pz = mvZ;
+                        }
                         }
                     }
                 }
@@ -2633,62 +2622,9 @@ public final class VoxelSim {
             }
         }
         if (can(me, x, y - 1, z)) {
-            // Airborne liquid deformation: exposed surface voxels sometimes deform
-            // diagonally even when straight down is open, so a falling blob rounds
-            // out instead of preserving rigid vertical columns. Interior voxels keep
-            // falling straight; exposed edge voxels follow different legal paths.
-            if (Voxels.kind(me) == Voxels.K.LIQUID && r.nextFloat() < liquidDeformChance(me)) {
-                int hd = getHeading(x, y, z);
-                int s = hd >= 0 && hd < 4 && r.nextFloat() < headingKeep(0.8F) ? hd : r.nextInt(4);
-                for (int i = 0; i < 4; i++) {
-                    int dx = HX[(s + i) & 3], dz = HZ[(s + i) & 3];
-                    // Horizontal cell at same Y: liquid can flow past same-liquid neighbors while
-                    // descending. Diagonal-down target: empty/gas, or same liquid (liquid-liquid
-                    // diagonal displacement breaks vertical column alignment).
-                    int hCell = get(x + dx, y, z + dz);
-                    boolean hOk = hCell >= 0 && Voxels.kind(hCell) != Voxels.K.STATIC;
-                    int dCell = get(x + dx, y - 1, z + dz);
-                    boolean dOk = dCell >= 0 && (dCell == 0 || Voxels.kind(dCell) == Voxels.K.GAS
-                            || (Voxels.kind(me) == Voxels.K.LIQUID
-                                    && Voxels.kind(dCell) == Voxels.K.LIQUID));
-                    if (hOk && dOk && tensionAllows(me, x, y, z, x + dx, y - 1, z + dz)) {
-                        if (!swap(x, y, z, x + dx, y - 1, z + dz)) return false;
-                        setHeading(x + dx, y - 1, z + dz, (s + i) & 3);
-                        return true;
-                    }
-                }
-            }
             // Propagate refusal: callers advance their coordinates on a reported success,
             // so a silently refused swap would "fall" the empty cell and desync the mover.
             return swap(x, y, z, x, y - 1, z);
-        }
-        // When below is same liquid, allow downward movement with a chance to shift diagonally as part of that step. This breaks vertical column alignment without requiring exposedSide(): interior falling voxels naturally redistribute. Viscosity-gated: water spreads more readily than thicker liquids.
-        if (Voxels.kind(me) == Voxels.K.LIQUID) {
-            int tBelow = get(x, y - 1, z);
-            if (Voxels.kind(tBelow) == Voxels.K.LIQUID && Voxels.kind(tBelow) == Voxels.kind(me)) {
-                if (r.nextFloat() < liquidDeformChance(me)) {
-                    int hd = getHeading(x, y, z);
-                    int s = hd >= 0 && hd < 4 && r.nextFloat() < headingKeep(0.8F) ? hd : r.nextInt(4);
-                    for (int i = 0; i < 4; i++) {
-                        int dx = HX[(s + i) & 3], dz = HZ[(s + i) & 3];
-                        // Horizontal cell at same Y: liquid can flow past same-liquid neighbors.
-                        // Diagonal-down target: empty/gas, or same liquid (liquid-liquid diagonal displacement).
-                        int hCell = get(x + dx, y, z + dz);
-                        boolean hOk = hCell >= 0 && Voxels.kind(hCell) != Voxels.K.STATIC;
-                        int dCell = get(x + dx, y - 1, z + dz);
-                        boolean dOk = dCell >= 0 && (dCell == 0 || Voxels.kind(dCell) == Voxels.K.GAS
-                                || (Voxels.kind(me) == Voxels.K.LIQUID && Voxels.kind(dCell) == Voxels.K.LIQUID));
-                        if (hOk && dOk && tensionAllows(me, x, y, z, x + dx, y - 1, z + dz)) {
-                            if (swap(x, y, z, x + dx, y - 1, z + dz)) {
-                                setHeading(x + dx, y - 1, z + dz, (s + i) & 3);
-                                return true;
-                            }
-                        }
-                    }
-                }
-                // Fall back to straight-down movement even when below is same liquid.
-                return swap(x, y, z, x, y - 1, z);
-            }
         }
         // Individual particles deform freely: no blob-interior lock and no "the body below is
         // moving" veto. A grain that cannot fall straight may still slide around an obstacle.
@@ -3064,7 +3000,8 @@ public final class VoxelSim {
                 if (!sideDrop && lss <= 1.0F) return false;
             }
         }
-        int volumeBoost = count(x, y, z, me) + (pressured ? 2 : 0); // more nearby liquid = faster leveling
+        int same = count(x, y, z, me);
+        int volumeBoost = same + (pressured ? 2 : 0); // more nearby liquid = faster leveling
         // High-volume/pressured liquids should flow much faster.
         if (!pressured && volumeBoost < 4) {
             if (visc > 1 && r.nextInt(visc) != 0) return false;
@@ -3098,7 +3035,6 @@ public final class VoxelSim {
         int travelCap = waterLike ? 5 : me == Voxels.OIL ? 3 : lava ? 1 : Integer.MAX_VALUE;
         range = Math.min(range, Math.max(1, travelCap));
         // Settled pools: only rest when fully supported and level, so lakes can still fill.
-        int same = count(x, y, z, me);
         if (!pressured && same >= 5) {
             int below = get(x, y - 1, z);
             boolean supported = below > 0 && (below == me || Voxels.kind(below) != Voxels.K.GAS);

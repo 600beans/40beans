@@ -1,0 +1,149 @@
+package com.powdercraft.entity;
+
+import com.powdercraft.block.DustWorld;
+import com.powdercraft.registry.ModEntities;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.EntityDataSerializers;
+import net.minecraft.network.syncher.SynchedEntityData;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.MoverType;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * Cohesive Portal-gel-style falling liquid blob entity.
+ * Falls smoothly under Minecraft gravity without hitting 16x16x16 voxel field boundaries,
+ * and splats into voxels on impact with solid ground.
+ */
+public class GelBlobEntity extends Entity {
+    private static final EntityDataAccessor<Integer> DATA_VOXEL_ID =
+            SynchedEntityData.defineId(GelBlobEntity.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Integer> DATA_RADIUS =
+            SynchedEntityData.defineId(GelBlobEntity.class, EntityDataSerializers.INT);
+
+    private int ageTicks = 0;
+
+    public GelBlobEntity(EntityType<? extends GelBlobEntity> type, Level level) {
+        super(type, level);
+        this.blocksBuilding = false;
+    }
+
+    public GelBlobEntity(Level level, double x, double y, double z, int voxelId, int voxelRadius) {
+        this(ModEntities.GEL_BLOB.get(), level);
+        this.setPos(x, y, z);
+        this.entityData.set(DATA_VOXEL_ID, voxelId);
+        this.entityData.set(DATA_RADIUS, Mth.clamp(voxelRadius, 1, 10));
+        // Very tight horizontal spread (10x tighter) so blob streams stay compact.
+        double jx = (level.getRandom().nextDouble() - 0.5D) * 0.014D;
+        double jz = (level.getRandom().nextDouble() - 0.5D) * 0.014D;
+        this.setDeltaMovement(jx, -0.05D, jz);
+    }
+
+    public int voxelId() {
+        return this.entityData.get(DATA_VOXEL_ID);
+    }
+
+    public int voxelRadius() {
+        return this.entityData.get(DATA_RADIUS);
+    }
+
+    @Override
+    protected void defineSynchedData() {
+        this.entityData.define(DATA_VOXEL_ID, 0);
+        this.entityData.define(DATA_RADIUS, 3);
+    }
+
+    @Override
+    public void tick() {
+        super.tick();
+        if (com.powdercraft.SimPause.isPaused()) return;
+        ageTicks++;
+
+        Vec3 vel = this.getDeltaMovement();
+        // Let players gently push falling blobs out of the way on contact.
+        for (net.minecraft.world.entity.player.Player p : this.level().getEntitiesOfClass(
+                net.minecraft.world.entity.player.Player.class, this.getBoundingBox().inflate(0.25D))) {
+            Vec3 away = this.position().subtract(p.position().add(0.0D, p.getBbHeight() * 0.5D, 0.0D));
+            double dist = Math.max(0.05D, away.length());
+            vel = vel.add(away.scale(0.08D / dist));
+        }
+        // Smooth gravity + gentle air drag.
+        vel = vel.add(0.0D, -0.04D, 0.0D).scale(0.985D);
+        this.setDeltaMovement(vel);
+        this.move(MoverType.SELF, vel);
+
+        if (this.level().isClientSide) return;
+        if (!(this.level() instanceof ServerLevel sl)) return;
+
+        // Splat when hitting a solid block or after a long safety lifetime.
+        if (this.onGround() || this.verticalCollision || ageTicks > 600) {
+            splat(sl);
+            this.discard();
+        }
+    }
+
+    private void splat(ServerLevel sl) {
+        int id = voxelId();
+        if (id <= 0) return;
+        int r = voxelRadius();
+        int cx = Mth.floor(this.getX() * 16.0D);
+        int cy = Mth.floor((this.getY() + 0.05D) * 16.0D);
+        int cz = Mth.floor(this.getZ() * 16.0D);
+
+        // Compact impact splat matching the falling blob size (prevents huge voxel domes).
+        int rx = Math.max(1, r);
+        int ry = Math.max(1, (r + 1) / 2);
+        double rx2 = (rx + 0.35D) * (rx + 0.35D);
+        double ry2 = (ry + 0.35D) * (ry + 0.35D);
+
+        // Rise above existing voxels at the impact column so new blobs fill deep structures
+        // (boats, tanks, basins) instead of capping out at 8 voxels high.
+        int baseDy = 0;
+        while (baseDy < 32 && DustWorld.readVoxel(sl, cx, cy + baseDy, cz) != 0) {
+            baseDy++;
+        }
+        cy += baseDy;
+
+        for (int dy = 0; dy <= ry; dy++) {
+            double ny = (dy * dy) / ry2;
+            for (int dx = -rx; dx <= rx; dx++) {
+                double nx = (dx * dx) / rx2;
+                if (nx + ny > 1.0D) continue;
+                for (int dz = -rx; dz <= rx; dz++) {
+                    double nz = (dz * dz) / rx2;
+                    if (nx + ny + nz <= 1.0D && DustWorld.readVoxel(sl, cx + dx, cy + dy, cz + dz) == 0) {
+                        DustWorld.putExact(sl, cx + dx, cy + dy, cz + dz, id);
+                    }
+                }
+            }
+        }
+    }
+
+    @Override
+    public boolean shouldRenderAtSqrDistance(double distSqr) {
+        return distSqr < 16384.0D;
+    }
+
+    @Override
+    public boolean isPickable() {
+        return false;
+    }
+
+    @Override
+    protected void readAdditionalSaveData(CompoundTag tag) {
+        this.entityData.set(DATA_VOXEL_ID, tag.getInt("VoxelId"));
+        this.entityData.set(DATA_RADIUS, Math.max(2, tag.getInt("Radius")));
+        this.ageTicks = tag.getInt("Age");
+    }
+
+    @Override
+    protected void addAdditionalSaveData(CompoundTag tag) {
+        tag.putInt("VoxelId", voxelId());
+        tag.putInt("Radius", voxelRadius());
+        tag.putInt("Age", ageTicks);
+    }
+}

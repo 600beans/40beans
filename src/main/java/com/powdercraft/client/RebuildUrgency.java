@@ -18,12 +18,12 @@ package com.powdercraft.client;
  * Pure and unit-testable; the renderer feeds it measured per-frame rebuild time.
  */
 public final class RebuildUrgency {
-    /** Measured mesh-rebuild time allowed per frame (~6 ms target). */
-    public static final long TIME_BUDGET_NS = 6_000_000L;
+    /** Measured mesh-rebuild time allowed per frame (~3 ms target to avoid frame-time spikes). */
+    public static final long TIME_BUDGET_NS = 3_000_000L;
     /** Tail of the time budget reserved for urgent fields only. */
     public static final long RESERVE_NS = TIME_BUDGET_NS * 3 / 4;
-    /** Generous hard bound on rebuilds per frame (safety, not the normal limit). */
-    public static final int HARD_MAX_REBUILDS = 64;
+    /** Hard bound on rebuilds per frame (prevents bursty stutter frames). */
+    public static final int HARD_MAX_REBUILDS = 24;
     /** Deferred frames after which fairness alone makes a field urgent. */
     public static final int FAIR_STALE_FRAMES = 120;
     /** Version lag that makes a field urgent on its own. */

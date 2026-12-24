@@ -652,6 +652,23 @@ public class PowderWandItem extends Item {
             } else if (exact > 0) {
                 placed = DustWorld.brushExact(level, loc, exactN, vid, maxVoxels,
                         (net.minecraft.server.level.ServerPlayer) player);
+            } else if (!isEraser(idx) && vid > 0 && radius >= 1
+                    && Voxels.kind(vid) == Voxels.K.LIQUID
+                    && !(level.getBlockState(net.minecraft.core.BlockPos.containing(loc).below()).blocksMotion())) {
+                // Spawn smaller, more plentiful falling gel blobs that spread out noticeably with radius.
+                int blobCount = Math.min(Math.max(1, radius * 3), 24);
+                int blobRadius = 1;
+                net.minecraft.util.RandomSource rand = level.getRandom();
+                double spread = (radius <= 1) ? 0.0D : 0.008D * radius;
+                for (int b = 0; b < blobCount; b++) {
+                    double ox = (b == 0) ? 0.0D : (rand.nextDouble() - 0.5D) * 2.0D * spread;
+                    double oy = (b == 0) ? 0.0D : (rand.nextDouble() - 0.5D) * 1.2D * spread;
+                    double oz = (b == 0) ? 0.0D : (rand.nextDouble() - 0.5D) * 2.0D * spread;
+                    com.powdercraft.entity.GelBlobEntity blob = new com.powdercraft.entity.GelBlobEntity(
+                            level, loc.x + ox, loc.y + oy, loc.z + oz, vid, blobRadius);
+                    level.addFreshEntity(blob);
+                }
+                placed = blobCount;
             } else {
                 float density = isEraser(idx) ? 1.0F : brushDensity(Math.max(1, radius), vid) * emission;
                 placed = DustWorld.brush(level, loc, radius, vid, density,

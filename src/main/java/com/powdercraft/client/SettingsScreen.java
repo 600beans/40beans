@@ -173,10 +173,29 @@ public class SettingsScreen extends Screen {
         }
         if (debug) {
             // Hot toggles first: deep rows near the viewport edge can be visible yet inactive.
-            dbgCfg(px, py, y, "Fast billboard (0/1)", "Specialised emitter for ordinary billboards (A/B toggle).", 0, 1, false,
-                    PowderConfig.RENDER_FAST_EMIT); y += ROW_GAP;
-            dbgCfg(px, py, y, "Instanced billboards (0/1)", "Experimental GPU-instanced static billboards (off by default).", 0, 1, false,
-                    PowderConfig.RENDER_INSTANCED); y += ROW_GAP;
+            // On/off debug switches are buttons, not 0/1 sliders (hard to hit reliably).
+            toggleSetting(px, py, y, () -> viewLabel("Fast billboard", PowderConfig.RENDER_FAST_EMIT.get() == 1),
+                    () -> {
+                        PowderConfig.RENDER_FAST_EMIT.set(PowderConfig.RENDER_FAST_EMIT.get() == 1 ? 0 : 1);
+                        applyLiveTuning();
+                    },
+                    () -> { PowderConfig.RENDER_FAST_EMIT.set(1); applyLiveTuning(); });
+            y += ROW_GAP;
+            // Dedicated ON/OFF button (the 0/1 slider was hard to hit reliably).
+            toggleSetting(px, py, y, () -> viewLabel("Instanced billboards", PowderConfig.RENDER_INSTANCED.get() == 1),
+                    () -> {
+                        int v = PowderConfig.RENDER_INSTANCED.get() == 1 ? 0 : 1;
+                        PowderConfig.RENDER_INSTANCED.set(v);
+                        applyLiveTuning();
+                        // Immediate feedback: the two renderers can otherwise look identical.
+                        if (net.minecraft.client.Minecraft.getInstance().player != null) {
+                            net.minecraft.client.Minecraft.getInstance().player.displayClientMessage(
+                                    net.minecraft.network.chat.Component.literal(
+                                            "Instanced billboards: " + (v == 1 ? "ON" : "OFF")), true);
+                        }
+                    },
+                    () -> { PowderConfig.RENDER_INSTANCED.set(0); applyLiveTuning(); });
+            y += ROW_GAP;
             dbgCfg(px, py, y, "Instanced texture (%)", "Per-voxel brightness variation in the instanced path (0 = off).", 0, 100, false,
                     PowderConfig.INSTANCED_TEXTURE); y += ROW_GAP;
             voxelSlider = sliderRow(px, py, y, "Voxel size (%)",
@@ -272,7 +291,7 @@ public class SettingsScreen extends Screen {
                     PowderConfig.LIQUID_SPEED_PERCENT); y += ROW_GAP;
             dbgCfg(px, py, y, "Stream speed", "Motion-direction spray extension multiplier.", 1, 8, false,
                     PowderConfig.STREAM_SPEED); y += ROW_GAP;
-            dbgCfg(px, py, y, "Brush radius", "Default brush radius in voxels.", 1, 512, false,
+            dbgCfg(px, py, y, "Brush radius", "Default brush radius in voxels.", 1, 32, false,
                     PowderConfig.BRUSH_RADIUS); y += ROW_GAP;
             dbg(px, py, y, "Gravity pull (0.1 blk/s)", "GRAV pull travel, in tenths of a block per second.", 0, 160, false,
                     Math.round(PowderConfig.GRAVITY_PULL_BLOCKS_PER_SECOND.get().floatValue() * 10.0F),
@@ -317,7 +336,7 @@ public class SettingsScreen extends Screen {
             // ---- More live config knobs ----
             dbgCfg(px, py, y, "Placed sphere radius", "Radius of the globe laid by placing an element item.", 0, 32, false,
                     PowderConfig.PLACED_VOXEL_SPHERE_RADIUS); y += ROW_GAP;
-            dbgCfg(px, py, y, "Max brush radius", "Largest Atomizer brush radius in voxels.", 8, 2048, true,
+            dbgCfg(px, py, y, "Max brush radius", "Largest Atomizer brush radius in voxels.", 8, 64, true,
                     PowderConfig.MAX_BRUSH_RADIUS); y += ROW_GAP;
             dbgCfg(px, py, y, "Brush block radius", "Brush radius in whole blocks for static elements.", 0, 6, false,
                     PowderConfig.BRUSH_BLOCK_RADIUS); y += ROW_GAP;

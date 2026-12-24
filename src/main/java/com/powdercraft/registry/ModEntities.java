@@ -28,5 +28,14 @@ public final class ModEntities {
                     .updateInterval(20)
                     .build("voxel"));
 
+    /** Cohesive Portal-gel-style falling liquid blob that splats into voxels on impact. */
+    public static final RegistryObject<EntityType<com.powdercraft.entity.GelBlobEntity>> GEL_BLOB =
+            ENTITY_TYPES.register("gel_blob", () -> EntityType.Builder
+                    .<com.powdercraft.entity.GelBlobEntity>of(com.powdercraft.entity.GelBlobEntity::new, MobCategory.MISC)
+                    .sized(0.35F, 0.35F)
+                    .clientTrackingRange(10)
+                    .updateInterval(1)
+                    .build("gel_blob"));
+
     private ModEntities() {}
 }

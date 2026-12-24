@@ -104,5 +104,6 @@ public final class ClientSetup {
         event.<VoxelBlockEntity>registerBlockEntityRenderer(ModBlockEntities.DUST.get(), VoxelRenderer::new);
         event.registerEntityRenderer(ModEntities.VOXEL_SHOT.get(), ThrownItemRenderer::new);
         event.registerEntityRenderer(ModEntities.VOXEL.get(), VoxelEntityRenderer::new);
+        event.registerEntityRenderer(ModEntities.GEL_BLOB.get(), GelBlobRenderer::new);
     }
 }

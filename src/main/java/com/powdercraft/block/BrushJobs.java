@@ -61,6 +61,16 @@ public final class BrushJobs {
         double fx = loc.x * 16.0D;
         double fy = loc.y * 16.0D;
         double fz = loc.z * 16.0D;
+        // For liquids painted in open air, spawn a cohesive Portal-gel-style falling blob
+        // entity instead of voxels that pancake across 16x16x16 field boundaries.
+        if (id > 0 && radius >= 2 && Voxels.kind(id) == Voxels.K.LIQUID
+                && level.isEmptyBlock(pos) && level.isEmptyBlock(pos.below())) {
+            com.powdercraft.entity.GelBlobEntity blob = new com.powdercraft.entity.GelBlobEntity(
+                    level, loc.x, loc.y, loc.z, id, Math.min(radius, 8));
+            level.addFreshEntity(blob);
+            return new Result(1, true);
+        }
+
         double reach = Math.max(0.5D, radius + 0.5D);
         int shellLimit = (int) Math.ceil(reach) + 1;
         int budget = DustWorld.brushBudget(radius, max);
@@ -101,6 +111,14 @@ public final class BrushJobs {
         int cy = (int) Math.floor(job.fy);
         int cz = (int) Math.floor(job.fz);
 
+        // Hollow out the dead center of large spawned globs (keep a 2-voxel thick
+        // outer shell) to save TPS and FPS while keeping them looking solid 3D.
+        double innerR2 = 0.0D;
+        if (!job.erase && job.radius >= 3) {
+            double innerR = Math.sqrt(job.reach2) - 2.0D;
+            if (innerR > 0.0D) innerR2 = innerR * innerR;
+        }
+
         int placed = 0;
         while (job.shell <= job.shellLimit && job.placed < job.budget) {
             int shell = job.shell;
@@ -118,7 +136,8 @@ public final class BrushJobs {
                         }
                         if (job.placed >= job.budget) return placed;
                         double dz = vz + 0.5D - job.fz;
-                        if (dx * dx + dy * dy + dz * dz > job.reach2) continue;
+                        double dist2 = dx * dx + dy * dy + dz * dz;
+                        if (dist2 > job.reach2 || (innerR2 > 0.0D && dist2 < innerR2)) continue;
                         if (!job.erase && density < 1.0F && r.nextFloat() > density) continue;
                         boolean wrote = job.erase
                                 ? DustWorld.clearVoxel(level, vx, vy, vz, player)
