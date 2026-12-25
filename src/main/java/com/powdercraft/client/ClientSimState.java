@@ -29,7 +29,7 @@ public final class ClientSimState {
     public static volatile int atomizerBackground = 0;
     /** Analysis views and eye candy (all render-side only). */
     public static volatile boolean thermalView = false;
-    public static volatile boolean voxelShading = false;
+
     public static volatile boolean fieldGrid = false;
     public static volatile boolean motionTrails = false;
     public static volatile boolean ditherDissolve = false;

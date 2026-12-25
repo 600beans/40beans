@@ -26,15 +26,11 @@ public class GelBlobRenderer extends EntityRenderer<GelBlobEntity> {
     private static final class BlobMesh {
         final float[] verts; // 12 floats per quad (4 vertices * xyz)
         final float[] norms; // 3 floats per quad (nx, ny, nz)
-        final float[] shade; // 1 float per quad (face shade)
-        final int[] hash;    // 1 int per quad (position hash for per-pixel jitter)
         final int count;
 
-        BlobMesh(float[] verts, float[] norms, float[] shade, int[] hash, int count) {
+        BlobMesh(float[] verts, float[] norms, int count) {
             this.verts = verts;
             this.norms = norms;
-            this.shade = shade;
-            this.hash = hash;
             this.count = count;
         }
     }
@@ -56,14 +52,12 @@ public class GelBlobRenderer extends EntityRenderer<GelBlobEntity> {
         double r2 = (r + 0.35D) * (r + 0.35D);
         List<float[]> vList = new ArrayList<>();
         List<float[]> nList = new ArrayList<>();
-        List<Float> sList = new ArrayList<>();
-        List<Integer> hList = new ArrayList<>();
 
         for (int dx = -r; dx <= r; dx++) {
             for (int dy = -r; dy <= r; dy++) {
                 for (int dz = -r; dz <= r; dz++) {
                     if (!filled(dx, dy, dz, r2)) continue;
-                    int h = (dx * 73856093) ^ (dy * 19349663) ^ (dz * 83492791);
+
                     float x0 = (dx - 0.5F) * px, x1 = (dx + 0.5F) * px;
                     float y0 = (dy - 0.5F) * px, y1 = (dy + 0.5F) * px;
                     float z0 = (dz - 0.5F) * px, z1 = (dz + 0.5F) * px;
@@ -71,38 +65,32 @@ public class GelBlobRenderer extends EntityRenderer<GelBlobEntity> {
                     if (!filled(dx, dy + 1, dz, r2)) {
                         vList.add(new float[]{x0, y1, z0, x0, y1, z1, x1, y1, z1, x1, y1, z0});
                         nList.add(new float[]{0, 1, 0});
-                        sList.add(1.14F);
-                        hList.add(h);
+
                     }
                     if (!filled(dx, dy - 1, dz, r2)) {
                         vList.add(new float[]{x0, y0, z1, x0, y0, z0, x1, y0, z0, x1, y0, z1});
                         nList.add(new float[]{0, -1, 0});
-                        sList.add(0.70F);
-                        hList.add(h);
+
                     }
                     if (!filled(dx, dy, dz - 1, r2)) {
                         vList.add(new float[]{x1, y0, z0, x0, y0, z0, x0, y1, z0, x1, y1, z0});
                         nList.add(new float[]{0, 0, -1});
-                        sList.add(0.88F);
-                        hList.add(h);
+
                     }
                     if (!filled(dx, dy, dz + 1, r2)) {
                         vList.add(new float[]{x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1});
                         nList.add(new float[]{0, 0, 1});
-                        sList.add(0.95F);
-                        hList.add(h);
+
                     }
                     if (!filled(dx - 1, dy, dz, r2)) {
                         vList.add(new float[]{x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0});
                         nList.add(new float[]{-1, 0, 0});
-                        sList.add(0.84F);
-                        hList.add(h);
+
                     }
                     if (!filled(dx + 1, dy, dz, r2)) {
                         vList.add(new float[]{x1, y0, z1, x1, y0, z0, x1, y1, z0, x1, y1, z1});
                         nList.add(new float[]{1, 0, 0});
-                        sList.add(0.97F);
-                        hList.add(h);
+
                     }
                 }
             }
@@ -111,15 +99,11 @@ public class GelBlobRenderer extends EntityRenderer<GelBlobEntity> {
         int count = vList.size();
         float[] verts = new float[count * 12];
         float[] norms = new float[count * 3];
-        float[] shade = new float[count];
-        int[] hash = new int[count];
         for (int i = 0; i < count; i++) {
             System.arraycopy(vList.get(i), 0, verts, i * 12, 12);
             System.arraycopy(nList.get(i), 0, norms, i * 3, 3);
-            shade[i] = sList.get(i);
-            hash[i] = hList.get(i);
         }
-        return new BlobMesh(verts, norms, shade, hash, count);
+        return new BlobMesh(verts, norms, count);
     }
 
     public GelBlobRenderer(EntityRendererProvider.Context ctx) {
@@ -137,7 +121,7 @@ public class GelBlobRenderer extends EntityRenderer<GelBlobEntity> {
         int id = entity.voxelId();
         if (id <= 0) return;
 
-        int col = Voxels.color(id);
+        int col = VoxelColors.fastColor(id, Voxels.baseTemp(id));
         int baseR = (col >>> 16) & 255;
         int baseG = (col >>> 8) & 255;
         int baseB = col & 255;
@@ -158,9 +142,6 @@ public class GelBlobRenderer extends EntityRenderer<GelBlobEntity> {
         BlobMesh mesh = MESHES[r];
         float[] v = mesh.verts;
         float[] n = mesh.norms;
-        float[] s = mesh.shade;
-        int[] h = mesh.hash;
-        int seed = entity.getId() * 31;
 
         // Local vector from blob center toward camera for fast backface culling (~50% fewer quads).
         net.minecraft.world.phys.Vec3 camPos = this.entityRenderDispatcher.camera.getPosition();
@@ -172,16 +153,12 @@ public class GelBlobRenderer extends EntityRenderer<GelBlobEntity> {
             int ni = i * 3;
             float nx = n[ni], ny = n[ni + 1], nz = n[ni + 2];
             if (nx * lx + ny * ly + nz * lz <= -0.15F) continue;
-            float jitter = 0.90F + (((h[i] ^ seed) & 15) * (0.20F / 15.0F));
-            float mul = jitter * s[i];
-            int sr = Math.min(255, (int) (baseR * mul));
-            int sg = Math.min(255, (int) (baseG * mul));
-            int sb = Math.min(255, (int) (baseB * mul));
+
             int vi = i * 12;
-            vc.vertex(m, v[vi], v[vi + 1], v[vi + 2]).color(sr, sg, sb, 240).normal(nx, ny, nz).endVertex();
-            vc.vertex(m, v[vi + 3], v[vi + 4], v[vi + 5]).color(sr, sg, sb, 240).normal(nx, ny, nz).endVertex();
-            vc.vertex(m, v[vi + 6], v[vi + 7], v[vi + 8]).color(sr, sg, sb, 240).normal(nx, ny, nz).endVertex();
-            vc.vertex(m, v[vi + 9], v[vi + 10], v[vi + 11]).color(sr, sg, sb, 240).normal(nx, ny, nz).endVertex();
+            vc.vertex(m, v[vi], v[vi + 1], v[vi + 2]).color(baseR, baseG, baseB, 255).normal(nx, ny, nz).endVertex();
+            vc.vertex(m, v[vi + 3], v[vi + 4], v[vi + 5]).color(baseR, baseG, baseB, 255).normal(nx, ny, nz).endVertex();
+            vc.vertex(m, v[vi + 6], v[vi + 7], v[vi + 8]).color(baseR, baseG, baseB, 255).normal(nx, ny, nz).endVertex();
+            vc.vertex(m, v[vi + 9], v[vi + 10], v[vi + 11]).color(baseR, baseG, baseB, 255).normal(nx, ny, nz).endVertex();
         }
 
         pose.popPose();

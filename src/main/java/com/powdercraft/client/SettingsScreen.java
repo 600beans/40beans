@@ -134,10 +134,7 @@ public class SettingsScreen extends Screen {
                     () -> { ClientSimState.thermalView = !ClientSimState.thermalView; VoxelRenderer.invalidateAll(); },
                     () -> { ClientSimState.thermalView = false; VoxelRenderer.invalidateAll(); });
             y += ROW_GAP;
-            toggleSetting(px, py, y, () -> viewLabel("Voxel shading", ClientSimState.voxelShading),
-                    () -> { ClientSimState.voxelShading = !ClientSimState.voxelShading; VoxelRenderer.invalidateAll(); },
-                    () -> { ClientSimState.voxelShading = false; VoxelRenderer.invalidateAll(); });
-            y += ROW_GAP;
+
             toggleSetting(px, py, y, () -> viewLabel("Field grid", ClientSimState.fieldGrid),
                     () -> ClientSimState.fieldGrid = !ClientSimState.fieldGrid,
                     () -> ClientSimState.fieldGrid = false);
@@ -472,7 +469,6 @@ public class SettingsScreen extends Screen {
     private static Component styleLabel() {
         return PowdercraftFonts.text("Voxel style: " + (ClientSimState.fullBits ? "FULL BITS" : "ONE FACE"));
     }
-
 
     /**
      * Voxel tick-rate slider (1..120 steps per second), mapped onto the particle delay and the

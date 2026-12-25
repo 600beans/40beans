@@ -29,6 +29,7 @@ public class GelBlobEntity extends Entity {
             SynchedEntityData.defineId(GelBlobEntity.class, EntityDataSerializers.BOOLEAN);
 
     private static final int GRAV_FORM_TICKS = 18;
+    private static final int GRAV_SPLAT_TICKS = 120;
     private int ageTicks = 0;
     private int gravFormationAge = 0;
     private int gravFormationCount = 1;
@@ -37,6 +38,7 @@ public class GelBlobEntity extends Entity {
     private double gravStartRadius, gravStartAngle, gravStartYOffset;
     private double gravAx, gravAy, gravAz;
     private boolean nearGravCached = false;
+    private int gravPullTicks = 0;
 
     public GelBlobEntity(EntityType<? extends GelBlobEntity> type, Level level) {
         super(type, level);
@@ -168,6 +170,9 @@ public class GelBlobEntity extends Entity {
             updateGravPull();
         }
         boolean nearGrav = nearGravCached;
+        // Measure GRAV exposure from when the pull starts, not from entity spawn.
+        // A blob already older than the old 60-tick threshold should still get time to orbit.
+        gravPullTicks = nearGrav ? Math.min(GRAV_SPLAT_TICKS, gravPullTicks + 1) : 0;
         boolean isGas = com.powdercraft.block.Voxels.kind(voxelId()) == com.powdercraft.block.Voxels.K.GAS;
         if (nearGrav) {
             // Pull smoothly into the center of GRAV with strong damping so blobs never slingshot past it.
@@ -197,7 +202,7 @@ public class GelBlobEntity extends Entity {
 
         // Gases unblob in the sky after rising briefly; GRAV-pulled blobs splat after orbiting briefly;
         // liquids & powders splat on impact with solid ground OR the top of an existing voxel pile.
-        if ((isGas && ageTicks >= 7) || (nearGrav && ageTicks >= 60)
+        if ((isGas && ageTicks >= 7) || (nearGrav && gravPullTicks >= GRAV_SPLAT_TICKS)
                 || hitPile || this.onGround() || this.verticalCollision || ageTicks > 600) {
             splat(sl);
             this.discard();

@@ -1244,16 +1244,16 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             if (id == Voxels.GRAVITY) {
                 if (wellTick) {
                     int sn = be.simN();
-                    packed = dimRgb(VoxelColors.fastColor(id, be.t[i], be.press[i], 0.0F,
-                            i % sn, (i / sn) % sn, i / (sn * sn), wellTime, cache.smallRainbow[j], cache.smallTints[j], be.life[i] & 0xFF));
+                    packed = VoxelColors.fastColor(id, be.t[i], be.press[i], 0.0F,
+                            i % sn, (i / sn) % sn, i / (sn * sn), wellTime, cache.smallRainbow[j], cache.smallTints[j], be.life[i] & 0xFF);
                     cache.smallRgba[j] = packed;
                 }
             } else if (cache.hasDynamic && cache.smallDynamic[j] != 0) {
                 int sn = be.simN(); int x = i % sn, y = (i / sn) % sn, z = i / (sn * sn);
                 float sp2 = be.vx[i] * be.vx[i] + be.vy[i] * be.vy[i] + be.vz[i] * be.vz[i];
                 float speed = sp2 > 0.0001F ? (float) Math.sqrt(sp2) : 0.0F;
-                packed = dimRgb(VoxelColors.fastColor(id, be.t[i], be.press[i], speed, x, y, z,
-                        time, cache.smallRainbow[j], cache.smallTints[j], be.life[i] & 0xFF));
+                packed = VoxelColors.fastColor(id, be.t[i], be.press[i], speed, x, y, z,
+                        time, cache.smallRainbow[j], cache.smallTints[j], be.life[i] & 0xFF);
             }
             int sn = be.simN();
             float secScale = t.secondaryScale;
@@ -1932,21 +1932,6 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         return a;
     }
 
-    /** The secondary pixels are always drawn at 85% brightness; bake that into the cached colour. */
-    private static int dimRgb(int rgb) {
-        return ((int) (((rgb >>> 16) & 255) * 0.85F) << 16)
-                | ((int) (((rgb >>> 8) & 255) * 0.85F) << 8)
-                | (int) ((rgb & 255) * 0.85F);
-    }
-
-    /** Multiply an RGB colour by a brightness factor, clamping each channel. */
-    private static int scaleRgb(int rgb, float k) {
-        int r = Math.min(255, Math.max(0, (int) (((rgb >> 16) & 255) * k)));
-        int g = Math.min(255, Math.max(0, (int) (((rgb >> 8) & 255) * k)));
-        int b = Math.min(255, Math.max(0, (int) ((rgb & 255) * k)));
-        return (r << 16) | (g << 8) | b;
-    }
-
     /** Ease an RGB triple toward a new one by {@code k} (0 = keep, 1 = jump), ignoring alpha. */
     static int blendRgb(int oldPacked, int newRgb, float k) {
         int or = (oldPacked >> 16) & 255, og = (oldPacked >> 8) & 255, ob = oldPacked & 255;
@@ -1955,15 +1940,6 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         int bg = (int) (og + (ng - og) * k);
         int bb = (int) (ob + (nb - ob) * k);
         return (br << 16) | (bg << 8) | bb;
-    }
-
-    /** Cheap ambient occlusion: darker where a voxel is packed against its neighbours. */
-    private static float shadeAt(short[] c, int sn, int x, int y, int z) {
-        int occ = 0;
-        for (int d = 0; d < 6; d++) {
-            if (cellId(c, sn, x + GX[d], y + GY[d], z + GZ[d]) != 0) occ++;
-        }
-        return 1.0F - occ * 0.075F;
     }
 
     /** Colour-only invalidation: keep the sampled geometry and refresh just the cached RGB values. */
@@ -1981,10 +1957,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                     i % sn, (i / sn) % sn, i / (sn * sn), time, cache.rainbow[j], cache.tints[j], be.life[i] & 0xFF);
             // Temporal colour: ease toward the new shade instead of snapping palette-to-palette.
             rgb = blendRgb(rgba[j], rgb, 0.35F);
-            if (ClientSimState.voxelShading) {
-                int x = i % sn, y = (i / sn) % sn, z = i / (sn * sn);
-                rgb = scaleRgb(rgb, shadeAt(be.c, sn, x, y, z));
-            }
+
             rgba[j] = ((rgba[j] & 0xFF000000) != 0 ? (rgba[j] & 0xFF000000) : 0xFF000000) | rgb;
         }
         int[] smallRgba = cache.smallRgba;
@@ -1993,8 +1966,8 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             int id = cache.smallIds[j];
             float s2 = vx[i] * vx[i] + vy[i] * vy[i] + vz[i] * vz[i];
             float speed = s2 > 0.0001F ? (float) Math.sqrt(s2) : 0.0F;
-            smallRgba[j] = dimRgb(VoxelColors.fastColor(id, temp[i], press[i], speed,
-                    i % sn, (i / sn) % sn, i / (sn * sn), time, cache.smallRainbow[j], cache.smallTints[j], be.life[i] & 0xFF));
+            smallRgba[j] = VoxelColors.fastColor(id, temp[i], press[i], speed,
+                    i % sn, (i / sn) % sn, i / (sn * sn), time, cache.smallRainbow[j], cache.smallTints[j], be.life[i] & 0xFF);
         }
         cache.color = be.colorVersion;
         cache.meshTime = nowMs;
@@ -2067,7 +2040,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                             if (nid != 0 && Voxels.kind(nid) == Voxels.K.GAS) same++;
                         }
                         a = 110 + same * 16;
-                        rgb = scaleRgb(rgb, 0.92F + same * 0.02F);
+
                     } else if (kind == Voxels.K.LIQUID) {
                         int above;
                         if (y + 1 < sn) {
@@ -2092,7 +2065,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             int lf = be.life[i] & 0xFF;
             if (lf > 0) { int ml = VoxelColors.maxLifeOf(id); float fw = ml > 0 ? 0.75F * ml : 40.0F;
                 if (lf < fw) { float f = lf / fw; a = (int) (a * f * f * (3.0F - 2.0F * f)); } }
-            if (ClientSimState.voxelShading) rgb = scaleRgb(rgb, shadeAt(c, sn, x, y, z));
+
                     boolean dyn = animated(id) || be.rainbow[i] == VoxelSim.RAINBOW_ACTIVE
                             || ClientSimState.thermalView || ClientSimState.partyPalette;
                     SCRATCH_VISIBLE[n] = i;
@@ -2296,7 +2269,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                     if (nid != 0 && Voxels.kind(nid) == Voxels.K.GAS) same++;
                 }
                 a = 110 + same * 16;
-                rgb = scaleRgb(rgb, 0.92F + same * 0.02F);
+
             } else if (kind == Voxels.K.LIQUID) {
                 int above;
                 if (y + 1 < sn) {
@@ -2326,7 +2299,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             int lf = be.life[i] & 0xFF;
             if (lf > 0) { int ml = VoxelColors.maxLifeOf(id); float fw = ml > 0 ? 0.75F * ml : 40.0F;
                 if (lf < fw) { float f = lf / fw; a = (int) (a * f * f * (3.0F - 2.0F * f)); } }
-            if (ClientSimState.voxelShading) rgb = scaleRgb(rgb, shadeAt(c, sn, x, y, z));
+
             boolean dyn = animated(id) || be.rainbow[i] == VoxelSim.RAINBOW_ACTIVE
                     || ClientSimState.thermalView || ClientSimState.partyPalette;
             SCRATCH_VISIBLE[n] = i;
@@ -2439,7 +2412,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                 if (!keptPrimary && ss < extra && (pick(seed ^ 0x9E3779B9L, cell) & 0x7FFFFFFFL) < smallLimit) {
                     small[ss] = SCRATCH_VISIBLE[j];
                     smallIds[ss] = SCRATCH_IDS[j];
-                    smallRgba[ss] = dimRgb(SCRATCH_COLORS[j]);
+                    smallRgba[ss] = SCRATCH_COLORS[j];
                     smallRainbows[ss] = SCRATCH_RAINBOW[j];
                     smallDynamic[ss] = SCRATCH_DYNAMIC[j];
                     smallTints[ss] = SCRATCH_TINT[j];
@@ -2603,13 +2576,6 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
 
     /** One offset billboard part of a creature, measured in base half-pixels. */
     /** Precomputed top-edge lift (x1.18) and bottom-edge dim (x0.80) per channel - identical values, no float math per quad. */
-    static final int[] LIFT = new int[256];
-    static final int[] DIM = new int[256];    static {
-        for (int v = 0; v < 256; v++) {
-            LIFT[v] = Math.min(255, (int) (v * 1.18F));
-            DIM[v] = (int) (v * 0.80F);
-        }
-    }
 
     // Draw record: one byte per slot holding only decisions that depend on the element id alone.
     private static final int DR_WALL = 1, DR_CREATURE = 2, DR_GAS_OR_ENERGY = 4;
@@ -2649,12 +2615,10 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         float cy = 0.5F + ((y + 0.5F) - c0) * wy + CREATURE_OFF[1];
         float cz = 0.5F + ((z + 0.5F) - c0) * wz + CREATURE_OFF[2];
         cx += FORWARD.x * DEPTH_PUSH; cy += FORWARD.y * DEPTH_PUSH; cz += FORWARD.z * DEPTH_PUSH;
-        int rt = LIFT[r], gt = LIFT[g], bt = LIFT[b];
-        int rb = DIM[r], gb = DIM[g], bb = DIM[b];
-        emit(vc, m, cx - F_RPX, cy - F_RPY, cz - F_RPZ).color(rb, gb, bb, a).endVertex();
-        emit(vc, m, cx + F_RMX, cy + F_RMY, cz + F_RMZ).color(rb, gb, bb, a).endVertex();
-        emit(vc, m, cx + F_RPX, cy + F_RPY, cz + F_RPZ).color(rt, gt, bt, a).endVertex();
-        emit(vc, m, cx - F_RMX, cy - F_RMY, cz - F_RMZ).color(rt, gt, bt, a).endVertex();
+        emit(vc, m, cx - F_RPX, cy - F_RPY, cz - F_RPZ).color(r, g, b, a).endVertex();
+        emit(vc, m, cx + F_RMX, cy + F_RMY, cz + F_RMZ).color(r, g, b, a).endVertex();
+        emit(vc, m, cx + F_RPX, cy + F_RPY, cz + F_RPZ).color(r, g, b, a).endVertex();
+        emit(vc, m, cx - F_RMX, cy - F_RMY, cz - F_RMZ).color(r, g, b, a).endVertex();
     }
 
     private static void birdQuad(VertexConsumer vc, Matrix4f m, int x, int y, int z, int sn,
@@ -2674,20 +2638,17 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
         float rpx = rx + ux, rpy = ry + uy, rpz = rz + uz;
         float rmx = rx - ux, rmy = ry - uy, rmz = rz - uz;
         cx += FORWARD.x * DEPTH_PUSH; cy += FORWARD.y * DEPTH_PUSH; cz += FORWARD.z * DEPTH_PUSH;
-        // Soft top-light: the upper edge of each speck is a little brighter than the lower one, so
-        // a flat square reads as a tiny lit volume instead of a solid sticker. No extra quads.
-        int rt = LIFT[r], gt = LIFT[g], bt = LIFT[b];
-        int rb = DIM[r], gb = DIM[g], bb = DIM[b];
+
         if (profSample) {
             long now = System.nanoTime();
             profCatNs[PC_BIRD_GEOM] += now - profBirdTp;
             profCatN[PC_BIRD_GEOM]++;
             profBirdTp = now;
         }
-        emit(vc, m, cx - rpx, cy - rpy, cz - rpz).color(rb, gb, bb, a).endVertex();
-        emit(vc, m, cx + rmx, cy + rmy, cz + rmz).color(rb, gb, bb, a).endVertex();
-        emit(vc, m, cx + rpx, cy + rpy, cz + rpz).color(rt, gt, bt, a).endVertex();
-        emit(vc, m, cx - rmx, cy - rmy, cz - rmz).color(rt, gt, bt, a).endVertex();
+        emit(vc, m, cx - rpx, cy - rpy, cz - rpz).color(r, g, b, a).endVertex();
+        emit(vc, m, cx + rmx, cy + rmy, cz + rmz).color(r, g, b, a).endVertex();
+        emit(vc, m, cx + rpx, cy + rpy, cz + rpz).color(r, g, b, a).endVertex();
+        emit(vc, m, cx - rmx, cy - rmy, cz - rmz).color(r, g, b, a).endVertex();
         if (profSample) {
             profCatNs[PC_SUBMIT] += System.nanoTime() - profBirdTp;
             profCatN[PC_SUBMIT]++;

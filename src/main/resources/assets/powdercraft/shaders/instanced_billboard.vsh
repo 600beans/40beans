@@ -18,9 +18,6 @@ uniform vec3 uOffScale;
 uniform float uFracScale;
 
 out vec4 vColor;
-out vec3 vWorld;
-out float vFlags;
-out float vMotion;
 
 void main() {
     vec3 mov = aOffset * uOffScale;
@@ -38,12 +35,5 @@ void main() {
 
     vec3 p = aPos + mov + c3 * halfExtent;
     gl_Position = uProj * uPose * vec4(p, 1.0);
-
-    // Crisp directional face tinting matching GelBlobRenderer so 3D cubes read clearly.
-    vec4 base = aCorner.y > 0.0 ? aColTop : aColBot;
-    float sideShade = 0.88 + 0.08 * aCorner.x + 0.04 * aCorner.z;
-    vColor = vec4(base.rgb * sideShade, base.a);
-    vWorld = aPos;
-    vFlags = aFlags;
-    vMotion = clamp(speed * 16.0, 0.0, 1.0);
+    vColor = aColBot;
 }

@@ -39,8 +39,7 @@ final class InstancedBillboards {
     private static boolean failed;
     private static boolean ready;
     private static int program = -1, vao = -1, quadVbo = -1;
-    private static int uProj = -1, uPose = -1, uRight = -1, uUp = -1, uOffScale = -1, uFracScale = -1,
-            uTime = -1;
+    private static int uProj = -1, uPose = -1, uRight = -1, uUp = -1, uOffScale = -1, uFracScale = -1;
     private static ByteBuffer scratch;
 
     /**
@@ -117,7 +116,7 @@ final class InstancedBillboards {
             uUp = GL20.glGetUniformLocation(program, "uUp");
             uOffScale = GL20.glGetUniformLocation(program, "uOffScale");
             uFracScale = GL20.glGetUniformLocation(program, "uFracScale");
-            uTime = GL20.glGetUniformLocation(program, "uTime");
+
             vao = GL30.glGenVertexArrays();
             quadVbo = GL15.glGenBuffers();
             int prevVao = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
@@ -165,7 +164,7 @@ final class InstancedBillboards {
         float secondaryScale, secondaryDrop;
         boolean applyOff;
         float offScaleX, offScaleY, offScaleZ, fracScale;
-        float time;
+
     }
 
     private static final int MAX_BATCH = 1024;
@@ -204,7 +203,7 @@ final class InstancedBillboards {
         e.secondaryScale = secondaryScale; e.secondaryDrop = secondaryDrop;
         e.applyOff = applyOff;
         e.offScaleX = offScaleX; e.offScaleY = offScaleY; e.offScaleZ = offScaleZ; e.fracScale = fracScale;
-        e.time = time;
+
         batchCount++;
         return true;
     }
@@ -297,7 +296,7 @@ final class InstancedBillboards {
         GL20.glVertexAttribPointer(8, 1, GL11.GL_FLOAT, false, 24, 20L);
         GlStateManager._glBindBuffer(GL15.GL_ARRAY_BUFFER, cache.instColorVbo);
         if (cache.instColorStamp != cache.instColorGen) {
-            if (!uploadColors(cache, be)) { VoxelRenderer.instStatus = 3; return; }
+            if (!uploadColors(cache)) { VoxelRenderer.instStatus = 3; return; }
             cache.instColorStamp = cache.instColorGen;
         }
         GL20.glVertexAttribPointer(2, 4, GL11.GL_UNSIGNED_BYTE, true, 8, 0L);
@@ -319,7 +318,7 @@ final class InstancedBillboards {
             GL20.glUniform3f(uUp, e.bux, e.buy, e.buz);
             GL20.glUniform3f(uOffScale, e.offScaleX, e.offScaleY, e.offScaleZ);
             GL20.glUniform1f(uFracScale, e.fracScale);
-            GL20.glUniform1f(uTime, e.time);
+
         }
         GL31.glDrawArraysInstanced(GL11.GL_TRIANGLE_STRIP, 0, 14, cache.instCount);
         frameDrawCalls++;
@@ -700,7 +699,6 @@ final class InstancedBillboards {
                 && Math.max(patchMinZ[p], patchMinZ[q]) <= Math.min(patchMaxZ[p], patchMaxZ[q]);
     }
 
-
     /**
      * Render one patch's surviving instances onto its shared ellipsoid volume. Instances are
      * distributed by a deterministic golden-angle spiral; deep-interior donors are dropped in
@@ -1005,7 +1003,7 @@ final class InstancedBillboards {
      * order, re-applying the world-coordinate brightness variation. Uploaded only when the
      * colour generation changes (dynamic animation, recolor, texture strength).
      */
-    private static boolean uploadColors(VoxelRenderer.Cached cache, VoxelBlockEntity be) {
+    private static boolean uploadColors(VoxelRenderer.Cached cache) {
         int[] order = cache.instOrder;
         int count = cache.visible.length;
         int n = cache.instCount;
@@ -1014,22 +1012,16 @@ final class InstancedBillboards {
             colorScratch = ByteBuffer.allocateDirect(Math.max(need, 1 << 16)).order(ByteOrder.nativeOrder());
         }
         colorScratch.clear();
-        int sn = be.simN();
-        int worldX = be.getBlockPos().getX() * sn;
-        int worldY = be.getBlockPos().getY() * sn;
-        int worldZ = be.getBlockPos().getZ() * sn;
-        float strength = com.powdercraft.PowderConfig.INSTANCED_TEXTURE.get() / 100.0F * 0.6F;
+
         for (int oi = 0; oi < n; oi++) {
             int ordered = order[oi];
             if (ordered < count) {
-                int cell = cache.visible[ordered];
-                float f = brightness(worldX + cell % sn, worldY + (cell / sn) % sn, worldZ + cell / (sn * sn), strength);
                 int packed = cache.rgba[ordered];
-                int r = vary((packed >>> 16) & 255, f);
-                int g = vary((packed >>> 8) & 255, f);
-                int b = vary(packed & 255, f);
-                colorScratch.put((byte) VoxelRenderer.DIM[r]).put((byte) VoxelRenderer.DIM[g]).put((byte) VoxelRenderer.DIM[b]).put((byte) 255);
-                colorScratch.put((byte) VoxelRenderer.LIFT[r]).put((byte) VoxelRenderer.LIFT[g]).put((byte) VoxelRenderer.LIFT[b]).put((byte) 255);
+                byte r = (byte) ((packed >>> 16) & 255);
+                byte g = (byte) ((packed >>> 8) & 255);
+                byte b = (byte) (packed & 255);
+                colorScratch.put(r).put(g).put(b).put((byte) 255);
+                colorScratch.put(r).put(g).put(b).put((byte) 255);
             } else {
                 int packed = cache.smallRgba[ordered - count];
                 byte r = (byte) ((packed >>> 16) & 255), g = (byte) ((packed >>> 8) & 255), b = (byte) (packed & 255);
@@ -1146,17 +1138,6 @@ final class InstancedBillboards {
 
     private static long mixHash(long h, float v) {
         return (h ^ Float.floatToIntBits(v)) * 1099511628211L;
-    }
-
-    /** Centred brightness factor in [1 - s/2, 1 + s/2], averaged over positions it is 1. */    private static float brightness(int x, int y, int z, float strength) {
-        if (strength <= 0.0F) return 1.0F;
-        int h = (x * 73856093) ^ (y * 19349663) ^ (z * 83492791);
-        float u = ((h >>> 8) & 255) / 255.0F;
-        return 1.0F + (u - 0.5F) * strength;
-    }
-
-    private static int vary(int c, float f) {
-        return Math.max(0, Math.min(255, Math.round(c * f)));
     }
 
     /**
