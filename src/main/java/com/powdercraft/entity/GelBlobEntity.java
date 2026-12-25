@@ -60,19 +60,12 @@ public class GelBlobEntity extends Entity {
 
     public GelBlobEntity(Level level, double x, double y, double z, int voxelId, int voxelRadius) {
         this(ModEntities.GEL_BLOB.get(), level);
-        // Keep the visible release just off the exact voxel center without changing the final
-        // voxel cell. The spray bounds reserve this offset so one-block brushes stay contained.
-        double positionJitter = 0.024D;
-        double spawnJitterX = (level.getRandom().nextDouble() - 0.5D) * positionJitter;
-        double spawnJitterY = (level.getRandom().nextDouble() - 0.5D) * positionJitter;
-        double spawnJitterZ = (level.getRandom().nextDouble() - 0.5D) * positionJitter;
-        this.setPos(x + spawnJitterX, y + spawnJitterY, z + spawnJitterZ);
+        // Spawn exactly at the requested point. Random sub-voxel offsets looked like a constant
+        // vibration and GRAV steering amplified that motion immediately after release.
+        this.setPos(x, y, z);
         this.entityData.set(DATA_VOXEL_ID, voxelId);
         this.entityData.set(DATA_RADIUS, Mth.clamp(voxelRadius, 1, 10));
-        // Very tight horizontal spread (10x tighter) so blob streams stay compact.
-        double jx = (level.getRandom().nextDouble() - 0.5D) * 0.014D;
-        double jz = (level.getRandom().nextDouble() - 0.5D) * 0.014D;
-        this.setDeltaMovement(jx, -0.05D, jz);
+        this.setDeltaMovement(0.0D, -0.05D, 0.0D);
     }
 
     public int voxelId() {
