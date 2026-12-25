@@ -1,5 +1,6 @@
 package com.powdercraft.entity;
 
+import com.powdercraft.PowderConfig;
 import com.powdercraft.block.DustWorld;
 import com.powdercraft.block.Voxels;
 import com.powdercraft.registry.ModEntities;
@@ -269,7 +270,9 @@ public class GelBlobEntity extends Entity {
         double ax = -ux * inward + tangentX * tangentAccel + gravAx * 0.01D;
         double az = -uz * inward + tangentZ * tangentAccel + gravAz * 0.01D;
         double dy = y - gravCenterY;
-        double ay = Mth.clamp(-dy * 0.0005D, -0.003D, 0.003D) + gravAy * 0.01D;
+        boolean diskOrbit = PowderConfig.GRAV_BLOB_DISK_ORBIT.get();
+        double ay = diskOrbit ? -velocity.y * 0.12D
+                : Mth.clamp(-dy * 0.0005D, -0.003D, 0.003D) + gravAy * 0.01D;
         return velocity.scale(0.985D).add(ax, ay, az);
     }
 

@@ -145,9 +145,10 @@ public class GelBlobRenderer extends EntityRenderer<GelBlobEntity> {
 
         // Local vector from blob center toward camera for fast backface culling (~50% fewer quads).
         net.minecraft.world.phys.Vec3 camPos = this.entityRenderDispatcher.camera.getPosition();
-        float lx = (float) (camPos.x - entity.getX());
-        float ly = (float) (camPos.y - (entity.getY() + (r + 0.5F) * px));
-        float lz = (float) (camPos.z - entity.getZ());
+        net.minecraft.world.phys.Vec3 renderPos = entity.getPosition(partialTick);
+        float lx = (float) (camPos.x - renderPos.x);
+        float ly = (float) (camPos.y - (renderPos.y + (r + 0.5F) * px));
+        float lz = (float) (camPos.z - renderPos.z);
 
         for (int i = 0; i < mesh.count; i++) {
             int ni = i * 3;

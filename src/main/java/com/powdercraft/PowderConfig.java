@@ -236,6 +236,7 @@ public final class PowderConfig {
     /** Master switch for falling: false freezes every loose voxel in place. */
     public static final ForgeConfigSpec.BooleanValue GRAVITY_ENABLED;
     public static final ForgeConfigSpec.BooleanValue NEWTONIAN_GRAVITY;
+    public static final ForgeConfigSpec.BooleanValue GRAV_BLOB_DISK_ORBIT;
     public static final ForgeConfigSpec.BooleanValue AMBIENT_HEAT;
     public static final ForgeConfigSpec.BooleanValue WATER_EQUALISATION;
     public static final ForgeConfigSpec.BooleanValue AIR_SIMULATION;
@@ -788,6 +789,8 @@ public final class PowderConfig {
                 .define("gravityEnabled", true);
         NEWTONIAN_GRAVITY = b.comment("GRAV pulls with F ∝ 1/r² (Newtonian). Disable for cheaper radial suck.")
                 .define("newtonianGravity", true);
+        GRAV_BLOB_DISK_ORBIT = b.comment("Use a flat accretion disk for GRAV-pulled blob entities instead of a 3D orbit.")
+                .define("gravBlobDiskOrbit", false);
         AMBIENT_HEAT = b.comment("Particles slowly drift toward ambient air temperature.")
                 .define("ambientHeatSimulation", true);
         WATER_EQUALISATION = b.comment("Liquids equalize height more aggressively (PT water equalisation).")

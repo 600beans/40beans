@@ -109,6 +109,10 @@ public class SettingsScreen extends Screen {
                     () -> { PowderConfig.GRAVITY_ENABLED.set(!PowderConfig.GRAVITY_ENABLED.get()); VoxelSim.refreshTuning(); },
                     () -> { PowderConfig.GRAVITY_ENABLED.set(true); VoxelSim.refreshTuning(); });
             y += ROW_GAP;
+            toggleSetting(px, py, y, SettingsScreen::gravOrbitLabel,
+                    () -> PowderConfig.GRAV_BLOB_DISK_ORBIT.set(!PowderConfig.GRAV_BLOB_DISK_ORBIT.get()),
+                    () -> PowderConfig.GRAV_BLOB_DISK_ORBIT.set(false));
+            y += ROW_GAP;
             toggleSetting(px, py, y, SettingsScreen::airLabel,
                     () -> PowderConfig.AIR_SIMULATION.set(!PowderConfig.AIR_SIMULATION.get()),
                     () -> PowderConfig.AIR_SIMULATION.set(true));
@@ -438,6 +442,11 @@ public class SettingsScreen extends Screen {
 
     private static Component gravityLabel() {
         return PowdercraftFonts.text("Gravity: " + (PowderConfig.GRAVITY_ENABLED.get() ? "ON" : "OFF"));
+    }
+
+    private static Component gravOrbitLabel() {
+        return PowdercraftFonts.text("GRAV blob orbit: "
+                + (PowderConfig.GRAV_BLOB_DISK_ORBIT.get() ? "Disk" : "3D"));
     }
 
     private static Component airLabel() {
