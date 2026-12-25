@@ -113,6 +113,7 @@ public final class VoxelSim {
                 || id == Voxels.HSWC || id == Voxels.FRAY || id == Voxels.PPIP || id == Voxels.PVOD
                 || id == Voxels.PBCN || id == Voxels.VSNS || id == Voxels.LDTC || id == Voxels.INVS
                 || id == Voxels.DMG
+                || Voxels.isLed(id)
                 // Portals are STATIC (no gravity) but still need their per-tick facing/frame tint and
                 // gentle orb wobble, so they must pass the reaction gate.
                 || id == Voxels.PORTAL_ORANGE || id == Voxels.PORTAL_BLUE
@@ -1295,6 +1296,7 @@ public final class VoxelSim {
             nextGravGen();       // each GRAV cluster pulls once per step
             buildGravLists();    // cluster GRAV sources so one orb pulls from its centre
         }
+        updatePoweredLeds();
         // Pressure diffusion is O(4096 * 6) per block, but the interval is config-only so players can
         // trade responsiveness for load without an in-game slider. All of these switches are read from
         // one reload-time snapshot instead of NightConfig inside every voxel loop.
@@ -1360,6 +1362,7 @@ public final class VoxelSim {
         int occupied = 0;
         for (long w : self.occupancy()) occupied += Long.bitCount(w);
         if (occupied == 0) return;
+        updatePoweredLeds();
         SimTuning tuning = simTuning();
         simStride = tuning.simStride;
         simPhase = stepCounter++ % simStride;
@@ -3428,6 +3431,8 @@ public final class VoxelSim {
     private void settleStatic(int id, int x, int y, int z) {
         if (id == Voxels.DMND) return; // diamond defies gravity
         if (isGravSource(id)) return;  // wells float in place: never shed, never creep
+        // GRAV core voxels remain packed; the old undersurface creep produced the downward jet.
+        if (id == Voxels.GRAVITY && nearestGravSourceWithin3(x, y, z) >= 0) return;
         // Bridge posts are structure: they anchor spans and must never creep or shed.
         if (id == Voxels.BRIDGE_POST || id == Voxels.BRIDGE_PLANK || id == Voxels.ROPE) return;
         if (get(x, y - 1, z) != 0) return; // supported
@@ -3442,6 +3447,37 @@ public final class VoxelSim {
         // of strays hovering forever (dotted leftovers from sparse brush emission).
         if (hot && r.nextInt(2) != 0) return;
         if (fall(id, x, y, z)) recordMotion(mvX, mvY, mvZ, mvX - x, mvY - y, mvZ - z);
+    }
+
+    /** Powered LEDs keep their chosen hue and tint only the six touching voxels. */
+    private void updateLed(int id, int x, int y, int z) {
+        if (!Voxels.isLed(id) || !self.sealed() || self.level() == null || self.blockPos() == null) return;
+        int color = Voxels.ledColor(id);
+        boolean powered = self.level().hasNeighborSignal(self.blockPos());
+        if (self.level() instanceof ServerLevel server) {
+            powered |= RedstoneWire.signalAt(server, self.blockPos()) > 0;
+        }
+        int ownTint = powered ? color : 0;
+        if (tintAt(x, y, z) != ownTint) setTint(x, y, z, ownTint);
+        for (int d = 0; d < 6; d++) {
+            int nx = x + DX[d], ny = y + DY[d], nz = z + DZ[d];
+            int neighbour = get(nx, ny, nz);
+            if (neighbour > 0 && !Voxels.isLed(neighbour)) {
+                int tint = powered ? blend(Voxels.color(neighbour), color, 0.32F) : 0;
+                if (tintAt(nx, ny, nz) != tint) setTint(nx, ny, nz, tint);
+            }
+        }
+    }
+
+    private void updatePoweredLeds() {
+        if (!self.sealed() || self.level() == null || self.blockPos() == null) return;
+        short[] cells = self.c();
+        int mask = sn - 1;
+        for (int i = 0; i < cells.length; i++) {
+            int id = cells[i];
+            if (!Voxels.isLed(id)) continue;
+            updateLed(id, i & mask, (i >> snShift) & mask, i >> (snShift * 2));
+        }
     }
 
     /* ------------------------------------------------------------ energy particles */

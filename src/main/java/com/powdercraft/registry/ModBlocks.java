@@ -844,6 +844,31 @@ public final class ModBlocks {
     public static final RegistryObject<Block> YOLK = reg("yolk",
             () -> new Elements.Yolk(fluid(MapColor.COLOR_YELLOW)));
 
+    public static final RegistryObject<Block> LED_RED = reg("led_red", () -> led(MapColor.COLOR_RED));
+    public static final RegistryObject<Block> LED_ORANGE = reg("led_orange", () -> led(MapColor.COLOR_ORANGE));
+    public static final RegistryObject<Block> LED_YELLOW = reg("led_yellow", () -> led(MapColor.COLOR_YELLOW));
+    public static final RegistryObject<Block> LED_CHARTREUSE = reg("led_chartreuse", () -> led(MapColor.COLOR_LIGHT_GREEN));
+    public static final RegistryObject<Block> LED_GREEN = reg("led_green", () -> led(MapColor.COLOR_GREEN));
+    public static final RegistryObject<Block> LED_SPRING = reg("led_spring", () -> led(MapColor.COLOR_LIGHT_GREEN));
+    public static final RegistryObject<Block> LED_CYAN = reg("led_cyan", () -> led(MapColor.COLOR_CYAN));
+    public static final RegistryObject<Block> LED_AZURE = reg("led_azure", () -> led(MapColor.COLOR_LIGHT_BLUE));
+    public static final RegistryObject<Block> LED_BLUE = reg("led_blue", () -> led(MapColor.COLOR_BLUE));
+    public static final RegistryObject<Block> LED_VIOLET = reg("led_violet", () -> led(MapColor.COLOR_PURPLE));
+    public static final RegistryObject<Block> LED_MAGENTA = reg("led_magenta", () -> led(MapColor.COLOR_MAGENTA));
+    public static final RegistryObject<Block> LED_ROSE = reg("led_rose", () -> led(MapColor.COLOR_PINK));
+    public static final RegistryObject<Block> LED_RED_DARK = reg("led_red_dark", () -> led(MapColor.COLOR_RED));
+    public static final RegistryObject<Block> LED_ORANGE_DARK = reg("led_orange_dark", () -> led(MapColor.COLOR_ORANGE));
+    public static final RegistryObject<Block> LED_YELLOW_DARK = reg("led_yellow_dark", () -> led(MapColor.COLOR_YELLOW));
+    public static final RegistryObject<Block> LED_CHARTREUSE_DARK = reg("led_chartreuse_dark", () -> led(MapColor.COLOR_LIGHT_GREEN));
+    public static final RegistryObject<Block> LED_GREEN_DARK = reg("led_green_dark", () -> led(MapColor.COLOR_GREEN));
+    public static final RegistryObject<Block> LED_SPRING_DARK = reg("led_spring_dark", () -> led(MapColor.COLOR_LIGHT_GREEN));
+    public static final RegistryObject<Block> LED_CYAN_DARK = reg("led_cyan_dark", () -> led(MapColor.COLOR_CYAN));
+    public static final RegistryObject<Block> LED_AZURE_DARK = reg("led_azure_dark", () -> led(MapColor.COLOR_LIGHT_BLUE));
+    public static final RegistryObject<Block> LED_BLUE_DARK = reg("led_blue_dark", () -> led(MapColor.COLOR_BLUE));
+    public static final RegistryObject<Block> LED_VIOLET_DARK = reg("led_violet_dark", () -> led(MapColor.COLOR_PURPLE));
+    public static final RegistryObject<Block> LED_MAGENTA_DARK = reg("led_magenta_dark", () -> led(MapColor.COLOR_MAGENTA));
+    public static final RegistryObject<Block> LED_ROSE_DARK = reg("led_rose_dark", () -> led(MapColor.COLOR_PINK));
+
     /** Invisible container for loose voxels. No item. */
     public static final RegistryObject<Block> DUST = BLOCKS.register("dust",
             () -> new DustBlock(BlockBehaviour.Properties.of().mapColor(MapColor.NONE).strength(0.0F)
@@ -913,6 +938,11 @@ public final class ModBlocks {
     }
 
     private static boolean never(BlockState state, BlockGetter level, BlockPos pos) { return false; }
+
+    private static Block led(MapColor color) {
+        return new Block(BlockBehaviour.Properties.of().mapColor(color).strength(0.25F)
+                .noOcclusion().lightLevel(state -> 12));
+    }
 }
 
 

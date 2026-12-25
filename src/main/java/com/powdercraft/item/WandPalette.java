@@ -318,7 +318,15 @@ public final class WandPalette {
                             e(ModBlocks.VENT), e(ModBlocks.VACU), e(ModBlocks.PIPE), e(ModBlocks.PPIP),
                             e(ModBlocks.PUMP), e(ModBlocks.STOR), e(ModBlocks.BTRY), e(ModBlocks.ACEL),
                             e(ModBlocks.DCEL), e(ModBlocks.RPEL), e(ModBlocks.PSTN), e(ModBlocks.FRME),
-                            e(ModBlocks.HSWC)
+                            e(ModBlocks.HSWC),
+                            e(ModBlocks.LED_RED), e(ModBlocks.LED_ORANGE), e(ModBlocks.LED_YELLOW),
+                            e(ModBlocks.LED_CHARTREUSE), e(ModBlocks.LED_GREEN), e(ModBlocks.LED_SPRING),
+                            e(ModBlocks.LED_CYAN), e(ModBlocks.LED_AZURE), e(ModBlocks.LED_BLUE),
+                            e(ModBlocks.LED_VIOLET), e(ModBlocks.LED_MAGENTA), e(ModBlocks.LED_ROSE),
+                            e(ModBlocks.LED_RED_DARK), e(ModBlocks.LED_ORANGE_DARK), e(ModBlocks.LED_YELLOW_DARK),
+                            e(ModBlocks.LED_CHARTREUSE_DARK), e(ModBlocks.LED_GREEN_DARK), e(ModBlocks.LED_SPRING_DARK),
+                            e(ModBlocks.LED_CYAN_DARK), e(ModBlocks.LED_AZURE_DARK), e(ModBlocks.LED_BLUE_DARK),
+                            e(ModBlocks.LED_VIOLET_DARK), e(ModBlocks.LED_MAGENTA_DARK), e(ModBlocks.LED_ROSE_DARK)
                             )),
                     new DisplayCategory("Sensors", 0xFF8FC0A8, List.of(
                             e(ModBlocks.DLAY), e(ModBlocks.DTEC), e(ModBlocks.TSNS), e(ModBlocks.PSNS),

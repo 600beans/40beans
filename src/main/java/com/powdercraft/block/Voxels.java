@@ -1461,6 +1461,32 @@ public final class Voxels {
     /** Carpet absorbed into voxels so other voxels can share its block; tinted to the carpet colour. */
     public static final int CARPET = def("carpet", K.STATIC, 6, 0xE8E8E8, 22, 0.30F, 0, 20, 0.40F);
 
+    // Static powered rainbow LEDs. IDs are appended to preserve every saved voxel index.
+    public static final int LED_RED = def("led_red", K.STATIC, 0, 0x4A1018, 22, 0.30F, 0, 20, 0.20F);
+    public static final int LED_ORANGE = def("led_orange", K.STATIC, 0, 0x4A2410, 22, 0.30F, 0, 20, 0.20F);
+    public static final int LED_YELLOW = def("led_yellow", K.STATIC, 0, 0x4A4010, 22, 0.30F, 0, 20, 0.20F);
+    public static final int LED_CHARTREUSE = def("led_chartreuse", K.STATIC, 0, 0x304A10, 22, 0.30F, 0, 20, 0.20F);
+    public static final int LED_GREEN = def("led_green", K.STATIC, 0, 0x104A18, 22, 0.30F, 0, 20, 0.20F);
+    public static final int LED_SPRING = def("led_spring", K.STATIC, 0, 0x104A30, 22, 0.30F, 0, 20, 0.20F);
+    public static final int LED_CYAN = def("led_cyan", K.STATIC, 0, 0x104A4A, 22, 0.30F, 0, 20, 0.20F);
+    public static final int LED_AZURE = def("led_azure", K.STATIC, 0, 0x10304A, 22, 0.30F, 0, 20, 0.20F);
+    public static final int LED_BLUE = def("led_blue", K.STATIC, 0, 0x10184A, 22, 0.30F, 0, 20, 0.20F);
+    public static final int LED_VIOLET = def("led_violet", K.STATIC, 0, 0x30104A, 22, 0.30F, 0, 20, 0.20F);
+    public static final int LED_MAGENTA = def("led_magenta", K.STATIC, 0, 0x4A1040, 22, 0.30F, 0, 20, 0.20F);
+    public static final int LED_ROSE = def("led_rose", K.STATIC, 0, 0x4A1028, 22, 0.30F, 0, 20, 0.20F);
+    public static final int LED_RED_DARK = def("led_red_dark", K.STATIC, 0, 0x20080C, 22, 0.30F, 0, 20, 0.20F);
+    public static final int LED_ORANGE_DARK = def("led_orange_dark", K.STATIC, 0, 0x201008, 22, 0.30F, 0, 20, 0.20F);
+    public static final int LED_YELLOW_DARK = def("led_yellow_dark", K.STATIC, 0, 0x201B08, 22, 0.30F, 0, 20, 0.20F);
+    public static final int LED_CHARTREUSE_DARK = def("led_chartreuse_dark", K.STATIC, 0, 0x152008, 22, 0.30F, 0, 20, 0.20F);
+    public static final int LED_GREEN_DARK = def("led_green_dark", K.STATIC, 0, 0x08200B, 22, 0.30F, 0, 20, 0.20F);
+    public static final int LED_SPRING_DARK = def("led_spring_dark", K.STATIC, 0, 0x082015, 22, 0.30F, 0, 20, 0.20F);
+    public static final int LED_CYAN_DARK = def("led_cyan_dark", K.STATIC, 0, 0x082020, 22, 0.30F, 0, 20, 0.20F);
+    public static final int LED_AZURE_DARK = def("led_azure_dark", K.STATIC, 0, 0x081520, 22, 0.30F, 0, 20, 0.20F);
+    public static final int LED_BLUE_DARK = def("led_blue_dark", K.STATIC, 0, 0x080B20, 22, 0.30F, 0, 20, 0.20F);
+    public static final int LED_VIOLET_DARK = def("led_violet_dark", K.STATIC, 0, 0x150820, 22, 0.30F, 0, 20, 0.20F);
+    public static final int LED_MAGENTA_DARK = def("led_magenta_dark", K.STATIC, 0, 0x20081B, 22, 0.30F, 0, 20, 0.20F);
+    public static final int LED_ROSE_DARK = def("led_rose_dark", K.STATIC, 0, 0x200812, 22, 0.30F, 0, 20, 0.20F);
+
     /** Short, human-readable reaction hints used by the Atomizer hover guide. */
     private static final Map<Integer, String> REACTION_GUIDE = new HashMap<>();
     static {
@@ -2132,6 +2158,7 @@ public final class Voxels {
      * Kept softer than "always full-bright block" so glow feels more like small hot pixels.
      */
     public static int lightEmission(int id) {
+        if (isLed(id)) return 12;
         if (id == FLAME) return 9;
         if (id == LAVA_ELEMENT) return 11;
         if (id == GLOW || id == GLOWSTONE) return 10;
@@ -2141,6 +2168,29 @@ public final class Voxels {
         if (id == PLASMA) return 12;
         if (id == SPRK) return 6;
         return 0;
+    }
+
+    public static boolean isLed(int id) {
+        return id >= LED_RED && id <= LED_ROSE || id >= LED_RED_DARK && id <= LED_ROSE_DARK;
+    }
+
+    public static int ledColor(int id) {
+        int hue = id >= LED_RED_DARK ? id - LED_RED_DARK : id - LED_RED;
+        return switch (hue) {
+            case 0 -> 0xFF2038;
+            case 1 -> 0xFF8018;
+            case 2 -> 0xFFE830;
+            case 3 -> 0xA8F020;
+            case 4 -> 0x20F050;
+            case 5 -> 0x20F0A0;
+            case 6 -> 0x20E8F0;
+            case 7 -> 0x2088FF;
+            case 8 -> 0x3048FF;
+            case 9 -> 0x8838F0;
+            case 10 -> 0xF030C8;
+            case 11 -> 0xFF3878;
+            default -> 0;
+        };
     }
 
     /**

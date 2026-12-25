@@ -427,8 +427,11 @@ public abstract class VoxelBlockEntity extends BlockEntity implements FieldOwner
     private int computeLightEmission() {
         int max = 0;
         int glowing = 0;
+        boolean powered = false;
+        for (int id : c) if (Voxels.isLed(id)) { powered = levelLedPowered(id); if (powered) break; }
         for (int id : c) {
-            int level = Voxels.lightEmission(id);
+            int level = Voxels.isLed(id) ? (powered ? Voxels.lightEmission(id) : 0)
+                    : Voxels.lightEmission(id);
             if (level > 0) {
                 glowing++;
                 if (level > max) max = level;
@@ -441,6 +444,14 @@ public abstract class VoxelBlockEntity extends BlockEntity implements FieldOwner
         float share = glowing >= 25 ? 1.0F : glowing >= 10 ? 0.8F : glowing >= 4 ? 0.6F : 0.45F;
         int scaled = Math.max(2, Math.round(max * share));
         return Math.min(max, Math.max(1, scaled));
+    }
+
+    private boolean levelLedPowered(int id) {
+        Level level = getLevel();
+        if (level == null) return false;
+        if (level.hasNeighborSignal(getBlockPos())) return true;
+        return level instanceof net.minecraft.server.level.ServerLevel server
+                && com.powdercraft.block.RedstoneWire.signalAt(server, getBlockPos()) > 0;
     }
 
     private void refreshLight(Level level, BlockPos pos) {
