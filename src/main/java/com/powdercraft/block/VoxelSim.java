@@ -353,6 +353,10 @@ public final class VoxelSim {
     private int gravSourceCursor;
     /** Voxel moves already spent by GRAV this step, shared by every source and post pass. */
     private int gravMovesThisStep;
+    private static final int GRAV_MIX_INTERVAL = 4;
+    private static final int GRAV_MIX_SCAN_LIMIT = 256;
+    private static final int GRAV_MIX_SWAP_LIMIT = 16;
+    private int gravMixCursor;
     /** Per-step cap on new lightning cells: bounds branch growth no matter how big a bolt gets. */
     private int lightningCellsThisStep = 0;
     // Cached 2^(1-smoothness) for acceleratedSteps: Math.pow per voxel per step was pure waste
@@ -1316,8 +1320,11 @@ public final class VoxelSim {
         // through it and shoot out the far side before the pull ever sees it. Held voxels also
         // stop resting on the GRAV core like a solid floor; the pull itself does the work.
         com.powdercraft.PerfProbe.begin();
-        if (gravTuning().enabled) orbitStep();
-        if (gravTuning().enabled) gravityPostPasses();
+        if (gravTuning().enabled) {
+            orbitStep();
+            gravityPostPasses();
+            gravSurfaceMixStep();
+        }
         com.powdercraft.PerfProbe.end(com.powdercraft.PerfProbe.GRAV);
         com.powdercraft.PerfProbe.begin();
         for (int y = 0; y < sn; y++) layer(y, false, tuning);
@@ -6138,6 +6145,84 @@ public final class VoxelSim {
         }
     }
 
+    /**
+     * Periodic, bounded tangential swaps make loose matter churn around the GRAV surface
+     * without adding a second full volume sweep or moving static machinery.
+     */
+    private void gravSurfaceMixStep() {
+        if (self.gravCount() <= 0 || (stepCounter % GRAV_MIX_INTERVAL) != 0) return;
+        short[] cells = self.c();
+        int size = cells.length;
+        if (size == 0) return;
+
+        int scan = Math.min(GRAV_MIX_SCAN_LIMIT, size);
+        int swaps = 0;
+        for (int visited = 0; visited < scan && swaps < GRAV_MIX_SWAP_LIMIT; visited++) {
+            int i = Math.floorMod(gravMixCursor++, size);
+            int id = cells[i];
+            if (id <= 0 || isGravSource(id) || Voxels.kind(id) == Voxels.K.STATIC) continue;
+
+            int x = i % sn;
+            int y = (i / sn) % sn;
+            int z = i / (sn * sn);
+            int source = nearestGravSourceWithin3(x, y, z);
+            if (source < 0) continue;
+
+            int gx = (source & 255) - sn;
+            int gy = ((source >> 8) & 255) - sn;
+            int gz = ((source >> 16) & 255) - sn;
+            int rx = x - gx;
+            int rz = z - gz;
+            int tangentX = -rz;
+            int tangentZ = rx;
+            int absX = Math.abs(tangentX);
+            int absZ = Math.abs(tangentZ);
+            int tx = x;
+            int tz = z;
+            if (absX + absZ == 0) {
+                if (r.nextBoolean()) tx += r.nextBoolean() ? 1 : -1;
+                else tz += r.nextBoolean() ? 1 : -1;
+            } else if (r.nextInt(absX + absZ) < absX) {
+                tx += Integer.signum(tangentX);
+            } else {
+                tz += Integer.signum(tangentZ);
+            }
+
+            int target = local(tx, y, tz) ? localId(tx, y, tz) : get(tx, y, tz);
+            if (target <= 0 || target == id || isGravSource(target)
+                    || Voxels.kind(target) == Voxels.K.STATIC) continue;
+            boolean swapped = local(tx, y, tz)
+                    ? swapLocal(x, y, z, tx, y, tz)
+                    : swap(x, y, z, tx, y, tz);
+            if (!swapped) continue;
+
+            markGravHeldAnywhere(x, y, z);
+            markGravHeldAnywhere(tx, y, tz);
+            swaps++;
+            changed = true;
+            busy = true;
+        }
+    }
+
+    /** Returns the nearest actual GRAV-source cell within three voxels, packed in field coordinates. */
+    private int nearestGravSourceWithin3(int x, int y, int z) {
+        int bestDistanceSq = 10;
+        int best = -1;
+        for (int dy = -3; dy <= 3; dy++) {
+            for (int dx = -3; dx <= 3; dx++) {
+                for (int dz = -3; dz <= 3; dz++) {
+                    int distanceSq = dx * dx + dy * dy + dz * dz;
+                    if (distanceSq > 9 || distanceSq >= bestDistanceSq) continue;
+                    int sx = x + dx, sy = y + dy, sz = z + dz;
+                    int id = local(sx, sy, sz) ? localId(sx, sy, sz) : get(sx, sy, sz);
+                    if (!isGravSource(id)) continue;
+                    bestDistanceSq = distanceSq;
+                    best = packCell(sx, sy, sz);
+                }
+            }
+        }
+        return best;
+    }
     private boolean gravHeld(int at) {
         return at >= 0 && at < gravHeldUntil.length && gravHeldUntil[at] > stepCounter;
     }

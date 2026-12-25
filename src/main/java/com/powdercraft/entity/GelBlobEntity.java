@@ -30,6 +30,12 @@ public class GelBlobEntity extends Entity {
 
     private static final int GRAV_FORM_TICKS = 18;
     private static final int GRAV_SPLAT_TICKS = 480;
+    private static final double GRAV_PULL_RADIUS = 40.0D;
+    private static final double GRAV_CORE_RADIUS = 0.35D;
+    private static final double DISK_GM = 5.0D;
+    private static final double DISK_ALPHA = 0.20D;
+    private static final double DISK_MAX_TANGENTIAL_SPEED = 0.60D;
+    private static final double DISK_MAX_TOTAL_SPEED = 0.75D;
     private int ageTicks = 0;
     private int gravFormationAge = 0;
     private int gravFormationCount = 1;
@@ -37,7 +43,9 @@ public class GelBlobEntity extends Entity {
     private double gravOriginX, gravOriginY, gravOriginZ;
     private double gravStartRadius, gravStartAngle, gravStartYOffset;
     private double gravAx, gravAy, gravAz;
+    private double gravCenterX, gravCenterY, gravCenterZ;
     private boolean nearGravCached = false;
+    private boolean gravPullScanned = false;
     private int gravPullTicks = 0;
 
     public GelBlobEntity(EntityType<? extends GelBlobEntity> type, Level level) {
@@ -166,17 +174,18 @@ public class GelBlobEntity extends Entity {
         }
         // Re-scan GRAV / GPMP / GRAVITON wells only every 10 ticks (staggered by entity id)
         // on the server only to eliminate heavy getBlockEntity scans.
-        if (!this.level().isClientSide && ((ageTicks + this.getId()) % 10 == 0)) {
+        if (!this.level().isClientSide
+                && (!gravPullScanned || (ageTicks + this.getId()) % 10 == 0)) {
             updateGravPull();
+            gravPullScanned = true;
         }
         boolean nearGrav = nearGravCached;
         // Measure GRAV exposure from when the pull starts, not from entity spawn.
-        // A blob already older than the old 60-tick threshold should still get time to orbit.
+        // A blob should get a full GRAV exposure window even if it was spawned earlier.
         gravPullTicks = nearGrav ? Math.min(GRAV_SPLAT_TICKS, gravPullTicks + 1) : 0;
         boolean isGas = com.powdercraft.block.Voxels.kind(voxelId()) == com.powdercraft.block.Voxels.K.GAS;
         if (nearGrav) {
-            // Pull smoothly into the center of GRAV with strong damping so blobs never slingshot past it.
-            vel = vel.add(gravAx, gravAy, gravAz).scale(0.75D);
+            vel = steerInAccretionDisk(vel, px, py, pz);
         } else if (isGas) {
             // Gases float upward gently and unblob slightly lower in the sky.
             vel = vel.add(0.0D, 0.015D, 0.0D).scale(0.96D);
@@ -190,6 +199,16 @@ public class GelBlobEntity extends Entity {
         if (this.level().isClientSide) return;
         if (!(this.level() instanceof ServerLevel sl)) return;
 
+        // Capture on the swept path as well as at the endpoint, so a fast blob cannot cross
+        // the softened core between ticks and emerge on the far side.
+        if (nearGrav && crossesGravCore(px, py, pz, this.getX(), this.getY(), this.getZ())) {
+            this.setPos(gravCenterX, gravCenterY, gravCenterZ);
+            this.setDeltaMovement(Vec3.ZERO);
+            splat(sl);
+            this.discard();
+            return;
+        }
+
         // Stop and splat immediately when touching the top of an existing voxel pile
         // (DustBlock has no Minecraft block collision, so otherwise blobs fall through the pile).
         boolean hitPile = false;
@@ -202,11 +221,75 @@ public class GelBlobEntity extends Entity {
 
         // Gases unblob in the sky after rising briefly; GRAV-pulled blobs splat after orbiting briefly;
         // liquids & powders splat on impact with solid ground OR the top of an existing voxel pile.
-        if ((isGas && ageTicks >= 7) || (nearGrav && gravPullTicks >= GRAV_SPLAT_TICKS)
-                || hitPile || this.onGround() || this.verticalCollision || ageTicks > 600) {
+        if ((isGas && !nearGrav && ageTicks >= 7) || (nearGrav && gravPullTicks >= GRAV_SPLAT_TICKS)
+                || hitPile || this.onGround() || this.verticalCollision || (!nearGrav && ageTicks > 600)) {
             splat(sl);
             this.discard();
         }
+    }
+
+    private Vec3 steerInAccretionDisk(Vec3 velocity, double x, double y, double z) {
+        double rx = x - gravCenterX;
+        double rz = z - gravCenterZ;
+        double radius = Math.sqrt(rx * rx + rz * rz);
+        double ux, uz;
+        if (radius > 1.0E-6D) {
+            ux = rx / radius;
+            uz = rz / radius;
+        } else {
+            // Stable per-entity direction at the axis; avoid random angle flips near the core.
+            double angle = (this.getId() * 2.399963229728653D) % (Math.PI * 2.0D);
+            ux = Math.cos(angle);
+            uz = Math.sin(angle);
+        }
+
+        double tangentX = -uz;
+        double tangentZ = ux;
+        double softenedRadius = Math.max(GRAV_CORE_RADIUS, radius);
+        double vPhi = Math.min(DISK_MAX_TANGENTIAL_SPEED, Math.sqrt(DISK_GM / softenedRadius));
+        double vR = -DISK_ALPHA * vPhi;
+        double targetX = ux * vR + tangentX * vPhi;
+        double targetZ = uz * vR + tangentZ * vPhi;
+
+        // Suppress existing radial momentum near the core before blending toward the disk flow.
+        double radialVelocity = velocity.x * ux + velocity.z * uz;
+        double tangentVelocity = velocity.x * tangentX + velocity.z * tangentZ;
+        double radialDamping = Mth.clamp(radius / 3.0D, 0.12D, 1.0D);
+        radialVelocity *= radialDamping;
+        double currentX = ux * radialVelocity + tangentX * tangentVelocity;
+        double currentZ = uz * radialVelocity + tangentZ * tangentVelocity;
+        double steer = radius < 2.0D ? 0.28D : 0.16D;
+        double vx = currentX + (targetX - currentX) * steer + gravAx * 0.20D;
+        double vz = currentZ + (targetZ - currentZ) * steer + gravAz * 0.20D;
+
+        double dy = y - gravCenterY;
+        double omegaSq = Math.min(0.12D, DISK_GM / (softenedRadius * softenedRadius * softenedRadius));
+        double verticalAcceleration = Mth.clamp(-omegaSq * dy, -0.08D, 0.08D) + gravAy * 0.20D;
+        double vy = velocity.y * 0.72D + verticalAcceleration * 0.28D;
+
+        double speedSq = vx * vx + vy * vy + vz * vz;
+        double maxSpeedSq = DISK_MAX_TOTAL_SPEED * DISK_MAX_TOTAL_SPEED;
+        if (speedSq > maxSpeedSq) {
+            double scale = DISK_MAX_TOTAL_SPEED / Math.sqrt(speedSq);
+            vx *= scale;
+            vy *= scale;
+            vz *= scale;
+        }
+        return new Vec3(vx, vy, vz);
+    }
+
+    private boolean crossesGravCore(double x0, double y0, double z0, double x1, double y1, double z1) {
+        double sx = x1 - x0, sy = y1 - y0, sz = z1 - z0;
+        double lengthSq = sx * sx + sy * sy + sz * sz;
+        double t = 0.0D;
+        if (lengthSq > 1.0E-12D) {
+            t = Mth.clamp(((gravCenterX - x0) * sx + (gravCenterY - y0) * sy
+                    + (gravCenterZ - z0) * sz) / lengthSq, 0.0D, 1.0D);
+        }
+        double dx = x0 + sx * t - gravCenterX;
+        double dy = y0 + sy * t - gravCenterY;
+        double dz = z0 + sz * t - gravCenterZ;
+        return dx * dx + dy * dy + dz * dz <= GRAV_CORE_RADIUS * GRAV_CORE_RADIUS;
     }
 
     private void tickGravFormation(ServerLevel sl) {
@@ -263,18 +346,26 @@ public class GelBlobEntity extends Entity {
         }
         double gx = 0.0D, gy = 0.0D, gz = 0.0D;
         boolean found = false;
+        double nearestD2 = Double.POSITIVE_INFINITY;
+        double nearestX = 0.0D, nearestY = 0.0D, nearestZ = 0.0D;
         double ex = this.getX(), ey = this.getY(), ez = this.getZ();
         for (net.minecraft.core.BlockPos bp : wells) {
             double tx = bp.getX() + 0.5D - ex;
             double ty = bp.getY() + 0.5D - ey;
             double tz = bp.getZ() + 0.5D - ez;
             double rawD2 = tx * tx + ty * ty + tz * tz;
-            if (rawD2 > 576.0D) continue; // 24-block pull radius
+            if (rawD2 > GRAV_PULL_RADIUS * GRAV_PULL_RADIUS) continue;
             if (!(this.level().getBlockEntity(bp) instanceof com.powdercraft.block.VoxelBlockEntity)) {
                 com.powdercraft.block.GravWells.remove(bp);
                 continue;
             }
             found = true;
+            if (rawD2 < nearestD2) {
+                nearestD2 = rawD2;
+                nearestX = bp.getX() + 0.5D;
+                nearestY = bp.getY() + 0.5D;
+                nearestZ = bp.getZ() + 0.5D;
+            }
             double dist2 = Math.max(0.25D, rawD2);
             double dist = Math.sqrt(dist2);
             double accel = Math.min(0.18D, 0.65D / dist2);
@@ -283,9 +374,21 @@ public class GelBlobEntity extends Entity {
             gy += ty * scale;
             gz += tz * scale;
         }
+        double accelerationSq = gx * gx + gy * gy + gz * gz;
+        if (accelerationSq > 0.18D * 0.18D) {
+            double scale = 0.18D / Math.sqrt(accelerationSq);
+            gx *= scale;
+            gy *= scale;
+            gz *= scale;
+        }
         gravAx = gx;
         gravAy = gy;
         gravAz = gz;
+        if (found) {
+            gravCenterX = nearestX;
+            gravCenterY = nearestY;
+            gravCenterZ = nearestZ;
+        }
         nearGravCached = found;
     }
 
