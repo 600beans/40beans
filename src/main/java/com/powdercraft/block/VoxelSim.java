@@ -6013,10 +6013,12 @@ public final class VoxelSim {
                 int my = cy + (axis == 1 ? stepDir : 0);
                 int mz = cz + (axis == 2 ? stepDir : 0);
                 boolean inField = local(mx, my, mz);
-                // The well core is not a solid obstacle: every ordinary voxel swaps through
-                // anything (canGravSwap refuses only the sources themselves), so matter packs
-                // right up against the well instead of stopping on a shell around it. Stepping
-                // into an empty centroid cell is allowed too.
+                // GRAV may rearrange occupied matter and enter an empty centroid cell, but no
+                // accepted step may hold its radius steady or increase it. This rejects the old
+                // rim fallback's random sideways step when it would send matter back outward.
+                int nextDx = wx - mx, nextDy = wy - my, nextDz = wz - mz;
+                int nextDist2 = nextDx * nextDx + nextDy * nextDy + nextDz * nextDz;
+                if (nextDist2 >= dist2) continue;
                 int tid = inField ? localId(mx, my, mz) : get(mx, my, mz);
                 if (tid == 0 || canGravSwap(id, tid)) {
                     boolean swapped = inField && local(cx, cy, cz)
