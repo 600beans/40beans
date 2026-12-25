@@ -254,20 +254,23 @@ public class GelBlobEntity extends Entity {
         double transition = Mth.clamp((radius - gravOrbitTargetRadius) / transitionRange, 0.0D, 1.0D);
         transition = transition * transition * (3.0D - 2.0D * transition);
         double inwardScale = 0.35D + 0.65D * transition;
-        double vR = -DISK_ALPHA * vPhi * inwardScale;
-        double targetX = ux * vR + tangentX * vPhi;
-        double targetZ = uz * vR + tangentZ * vPhi;
-
-        // Suppress existing radial momentum near the core before blending toward the disk flow.
         double radialVelocity = velocity.x * ux + velocity.z * uz;
         double tangentVelocity = velocity.x * tangentX + velocity.z * tangentZ;
         double radialDamping = Mth.clamp(radius / 3.0D, 0.12D, 1.0D);
         radialVelocity *= radialDamping;
-        double currentX = ux * radialVelocity + tangentX * tangentVelocity;
-        double currentZ = uz * radialVelocity + tangentZ * tangentVelocity;
-        double steer = radius < 2.0D ? 0.28D : 0.16D;
-        double vx = currentX + (targetX - currentX) * steer + gravAx * DISK_GRAV_ACCEL_BLEND;
-        double vz = currentZ + (targetZ - currentZ) * steer + gravAz * DISK_GRAV_ACCEL_BLEND;
+
+        // Correct outward drift directly, while keeping the inward speed capped and gradual.
+        double outsideTarget = Math.max(0.0D, radius - gravOrbitTargetRadius);
+        double radialCorrection = Math.min(0.06D, outsideTarget * 0.004D);
+        double targetRadialVelocity = -(DISK_ALPHA * vPhi * inwardScale + radialCorrection);
+        double radialSteer = radius > gravOrbitTargetRadius ? 0.45D : 0.28D;
+        radialVelocity += (targetRadialVelocity - radialVelocity) * radialSteer;
+
+        // Steer the tangential component independently so inward correction cannot cancel the orbit.
+        double tangentSteer = radius < 2.0D ? 0.28D : 0.16D;
+        tangentVelocity += (vPhi - tangentVelocity) * tangentSteer;
+        double vx = ux * radialVelocity + tangentX * tangentVelocity + gravAx * DISK_GRAV_ACCEL_BLEND;
+        double vz = uz * radialVelocity + tangentZ * tangentVelocity + gravAz * DISK_GRAV_ACCEL_BLEND;
 
         double dy = y - gravCenterY;
         double omegaSq = Math.min(0.12D, DISK_GM / (softenedRadius * softenedRadius * softenedRadius));
