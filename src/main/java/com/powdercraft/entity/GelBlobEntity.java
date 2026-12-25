@@ -1,6 +1,7 @@
 package com.powdercraft.entity;
 
 import com.powdercraft.block.DustWorld;
+import com.powdercraft.block.Voxels;
 import com.powdercraft.registry.ModEntities;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.syncher.EntityDataAccessor;
@@ -51,6 +52,40 @@ public class GelBlobEntity extends Entity {
 
     public int voxelRadius() {
         return this.entityData.get(DATA_RADIUS);
+    }
+
+    @Override
+    public net.minecraft.network.chat.Component getName() {
+        if (this.hasCustomName()) return this.getCustomName();
+
+        int id = voxelId();
+        if (id > 0 && id < Voxels.count()) {
+            String elementKey = Voxels.name(id);
+            net.minecraft.resources.ResourceLocation key = new net.minecraft.resources.ResourceLocation(
+                    "powdercraft", elementKey);
+            net.minecraft.world.level.block.Block block =
+                    net.minecraftforge.registries.ForgeRegistries.BLOCKS.getValue(key);
+            if (block != null && block != net.minecraft.world.level.block.Blocks.AIR) {
+                return block.getName();
+            }
+
+            String readable = elementKey.replace('_', ' ').trim();
+            if (!readable.isEmpty()) {
+                String[] words = readable.split("\\s+");
+                StringBuilder label = new StringBuilder();
+                for (String word : words) {
+                    if (label.length() > 0) label.append(' ');
+                    label.append(Character.toUpperCase(word.charAt(0))).append(word.substring(1));
+                }
+                return net.minecraft.network.chat.Component.literal(label.toString());
+            }
+        }
+        return net.minecraft.network.chat.Component.translatable("entity.powdercraft.gel_blob");
+    }
+
+    @Override
+    public net.minecraft.network.chat.Component getTypeName() {
+        return net.minecraft.network.chat.Component.translatable("entity.powdercraft.gel_blob");
     }
 
     @Override

@@ -8,6 +8,7 @@
   "message.powdercraft.brush": "Brush: %s",
   "key.powdercraft.range_lock": "Lock Paint Range (middle mouse)",
   "key.powdercraft.info": "Element Info / Ponder",
+  "entity.powdercraft.gel_blob": "Voxel Blob",
   "itemGroup.powdercraft": "Powdercraft",
   "itemGroup.powdercraft.solids": "Powdercraft Solids",
   "item.powdercraft.powder_wand": "Atomizer",

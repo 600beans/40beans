@@ -195,6 +195,47 @@ public class PowderWandItem extends Item {
                 : "radius " + brushRadius(level) + " voxels (scaler " + level + ")";
     }
 
+    private static final int MAX_SUB_BLOBS_PER_EMISSION = 48;
+
+    private static double subBlobSide(int level) {
+        int clamped = Math.max(1, Math.min(brushLevelMax(), level));
+        return clamped <= 12 ? 1.0D : 1.0D + (clamped - 12) * 0.1D;
+    }
+
+    private static int subBlobCount(int level) {
+        int clamped = Math.max(1, Math.min(brushLevelMax(), level));
+        if (clamped <= 12) return clamped;
+        double side = subBlobSide(clamped);
+        return Math.min(MAX_SUB_BLOBS_PER_EMISSION, (int) Math.ceil(12.0D * side * side * side));
+    }
+
+    private static int spawnSubBlobs(ServerLevel level, Vec3 center, int voxelId, int brushLevel, int maxBlobs) {
+        int count = Math.min(subBlobCount(brushLevel), Math.max(0, maxBlobs));
+        if (count == 0) return 0;
+
+        double side = subBlobSide(brushLevel);
+        int nx = Math.max(1, (int) Math.ceil(Math.cbrt(count)));
+        int ny = Math.max(1, (int) Math.ceil(Math.sqrt((double) count / nx)));
+        int nz = Math.max(1, (int) Math.ceil((double) count / (nx * ny)));
+        RandomSource random = level.getRandom();
+        int spawned = 0;
+        for (int i = 0; i < count; i++) {
+            double ox = 0.0D, oy = 0.0D, oz = 0.0D;
+            if (count > 1) {
+                int gx = i % nx;
+                int gy = (i / nx) % ny;
+                int gz = i / (nx * ny);
+                ox = ((gx + random.nextDouble()) / nx - 0.5D) * side;
+                oy = ((gy + random.nextDouble()) / ny - 0.5D) * side;
+                oz = ((gz + random.nextDouble()) / nz - 0.5D) * side;
+            }
+            com.powdercraft.entity.GelBlobEntity blob = new com.powdercraft.entity.GelBlobEntity(
+                    level, center.x + ox, center.y + oy, center.z + oz, voxelId, 1);
+            if (level.addFreshEntity(blob)) spawned++;
+        }
+        return spawned;
+    }
+
     /** Blocks placed by the wand keep their registered state; Tiny World is always one block. */
     private static BlockState placementState(Block block, int level) {
         return block.defaultBlockState();
@@ -490,6 +531,7 @@ public class PowderWandItem extends Item {
                 if (maxVoxels <= 0) return;
             }
             int placed;
+            boolean subBlobMode = false;
             boolean cageMode = (!isEraser(idx) && vid > 0 && front != null && paintDist < 0 && !Voxels.isWall(vid));
             boolean bitWall = !isEraser(idx) && Voxels.isBitWall(vid);
             // The exact voxel under the crosshair, used for precise bit editing and for anchoring
@@ -647,27 +689,14 @@ public class PowderWandItem extends Item {
                 // Range 0 places exactly one voxel: one tall, one wide.
                 placed = DustWorld.putExact(level, ox, oy, oz, vid,
                         (net.minecraft.server.level.ServerPlayer) player) ? 1 : 0;
+            } else if (!isEraser(idx) && vid > 0) {
+                // All voxel materials use the same small, spaced cloud. The volume expands
+                // after level 12; a fixed cap keeps high-level spraying bounded.
+                subBlobMode = true;
+                placed = spawnSubBlobs(level, loc, vid, scaler, maxVoxels);
             } else if (exact > 0) {
                 placed = DustWorld.brushExact(level, loc, exactN, vid, maxVoxels,
                         (net.minecraft.server.level.ServerPlayer) player);
-            } else if (!isEraser(idx) && vid > 0 && radius >= 1
-                    && (Voxels.kind(vid) == Voxels.K.LIQUID || Voxels.kind(vid) == Voxels.K.POWDER || Voxels.kind(vid) == Voxels.K.GAS)
-                    && !(level.getBlockState(net.minecraft.core.BlockPos.containing(loc).below()).blocksMotion())) {
-                // Keep blobs small (blobRadius = 1) and scale count + spread up to ~20x wider
-                // across the atomizer scaler range.
-                int blobCount = Math.min(Math.max(1, radius * 3), 96);
-                int blobRadius = 1;
-                net.minecraft.util.RandomSource rand = level.getRandom();
-                double spread = (radius <= 1) ? 0.0D : Math.min(1.12D, 0.04D * radius);
-                for (int b = 0; b < blobCount; b++) {
-                    double ox = (blobCount <= 1) ? 0.0D : (rand.nextDouble() - 0.5D) * 2.0D * spread;
-                    double oy = (blobCount <= 1) ? 0.0D : (rand.nextDouble() - 0.5D) * 1.2D * spread;
-                    double oz = (blobCount <= 1) ? 0.0D : (rand.nextDouble() - 0.5D) * 2.0D * spread;
-                    com.powdercraft.entity.GelBlobEntity blob = new com.powdercraft.entity.GelBlobEntity(
-                            level, loc.x + ox, loc.y + oy, loc.z + oz, vid, blobRadius);
-                    level.addFreshEntity(blob);
-                }
-                placed = blobCount;
             } else {
                 float density = (isEraser(idx) || Voxels.isGel(vid)) ? 1.0F : brushDensity(Math.max(1, radius), vid) * emission;
                 placed = DustWorld.brush(level, loc, radius, vid, density,
@@ -677,7 +706,7 @@ public class PowderWandItem extends Item {
             }
             // Never block normal placement: if the auto-centered spot is fully occupied, nudge toward the
             // player until the layer finds empty voxels to fill. (Skip for cage mode to avoid duplicate shells.)
-            if (placed == 0 && !isEraser(idx) && vid > 0 && !cageMode && !Voxels.isBitWall(vid)
+            if (placed == 0 && !subBlobMode && !isEraser(idx) && vid > 0 && !cageMode && !Voxels.isBitWall(vid)
                     && vid != Voxels.BRIDGE_POST && vid != Voxels.BRIDGE_PLANK && vid != Voxels.ROPE) {
                 Vec3 center = (front != null) ? DustWorld.blobCenter(level, front[0], front[1], front[2], radius) : loc;
                 Vec3 towardPlayer = player.getLookAngle().scale(-1.0D / 16.0D);
