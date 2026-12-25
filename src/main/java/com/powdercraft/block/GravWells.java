@@ -3,6 +3,7 @@ package com.powdercraft.block;
 import net.minecraft.core.BlockPos;
 
 import java.util.Set;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -12,6 +13,7 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class GravWells {
     private static final Set<BlockPos> WELLS = ConcurrentHashMap.newKeySet();
+    private static final Map<BlockPos, Double> WELL_STRENGTH = new ConcurrentHashMap<>();
 
     private GravWells() {}
 
@@ -19,8 +21,20 @@ public final class GravWells {
         WELLS.add(pos.immutable());
     }
 
+    /** Registers an atomizer-created well center and its size-scaled pull multiplier. */
+    public static void addWell(BlockPos pos, double strength) {
+        BlockPos key = pos.immutable();
+        WELLS.add(key);
+        WELL_STRENGTH.put(key, strength);
+    }
+
+    public static double strength(BlockPos pos) {
+        return WELL_STRENGTH.getOrDefault(pos, 1.0D);
+    }
+
     public static void remove(BlockPos pos) {
         WELLS.remove(pos);
+        WELL_STRENGTH.remove(pos);
     }
 
     public static Set<BlockPos> all() {

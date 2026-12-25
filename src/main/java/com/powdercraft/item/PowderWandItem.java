@@ -248,7 +248,7 @@ public class PowderWandItem extends Item {
             com.powdercraft.entity.GelBlobEntity blob = new com.powdercraft.entity.GelBlobEntity(
                     level, x, y, z, voxelId, 1);
             boolean leader = gravFormation && !leaderAssigned;
-            if (gravFormation) blob.beginGravFormation(center.x, center.y, center.z, count, leader);
+            if (gravFormation) blob.beginGravFormation(center.x, center.y, center.z, count, brushLevel, leader);
             if (level.addFreshEntity(blob)) {
                 spawned++;
                 if (leader) leaderAssigned = true;

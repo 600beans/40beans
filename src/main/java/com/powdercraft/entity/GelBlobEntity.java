@@ -124,12 +124,12 @@ public class GelBlobEntity extends Entity {
     }
 
     /** Starts the short, server-authoritative inward spiral used by atomizer-placed GRAV. */
-    public void beginGravFormation(double originX, double originY, double originZ, int count, boolean leader) {
+    public void beginGravFormation(double originX, double originY, double originZ, int count, int brushLevel, boolean leader) {
         if (this.level().isClientSide || voxelId() != Voxels.GRAVITY) return;
         this.gravOriginX = originX;
         this.gravOriginY = originY;
         this.gravOriginZ = originZ;
-        this.gravFormationCount = Mth.clamp(count, 1, 16);
+        this.gravFormationCount = gravSizeForBrushLevel(brushLevel);
         this.gravFormationLeader = leader;
         this.gravFormationAge = 0;
         double dx = this.getX() - originX;
@@ -139,6 +139,14 @@ public class GelBlobEntity extends Entity {
         this.gravStartYOffset = this.getY() - originY;
         this.setDeltaMovement(Vec3.ZERO);
         this.entityData.set(DATA_GRAV_FORMING, true);
+    }
+
+    private static int gravSizeForBrushLevel(int brushLevel) {
+        int level = Math.max(1, brushLevel);
+        if (level <= 5) return 0; // small
+        if (level <= 10) return 1; // medium
+        if (level <= 30) return 2; // large
+        return 3; // largest
     }
 
     private boolean isGravForming() {
@@ -355,7 +363,13 @@ public class GelBlobEntity extends Entity {
         int cx = Mth.floor(this.gravOriginX * 16.0D);
         int cy = Mth.floor(this.gravOriginY * 16.0D);
         int cz = Mth.floor(this.gravOriginZ * 16.0D);
-        double radius = Math.min(2.9D, 0.90D + 0.47D * Math.sqrt(this.gravFormationCount));
+        // Rounded voxel spheres scale by level band; the largest is a rounded 3x3x3 orb.
+        double radius = switch (this.gravFormationCount) {
+            case 0 -> 0.90D;
+            case 1 -> 1.30D;
+            case 2 -> 1.85D;
+            default -> 2.90D;
+        };
         double radiusSq = radius * radius;
         int bound = (int) Math.ceil(radius);
         int minBuildVoxel = sl.getMinBuildHeight() << 4;
@@ -374,6 +388,13 @@ public class GelBlobEntity extends Entity {
                 }
             }
         }
+        double pullStrength = switch (this.gravFormationCount) {
+            case 0 -> 0.45D;
+            case 1 -> 0.70D;
+            case 2 -> 1.00D;
+            default -> 1.35D;
+        };
+        com.powdercraft.block.GravWells.addWell(new net.minecraft.core.BlockPos(cx, cy, cz), pullStrength);
     }
 
     private void updateGravPull() {
@@ -409,7 +430,7 @@ public class GelBlobEntity extends Entity {
             }
             double dist2 = Math.max(0.25D, rawD2);
             double dist = Math.sqrt(dist2);
-            double accel = Math.min(0.18D, 0.65D / dist2);
+            double accel = Math.min(0.18D, (0.65D * com.powdercraft.block.GravWells.strength(bp)) / dist2);
             double scale = accel / dist;
             gx += tx * scale;
             gy += ty * scale;
