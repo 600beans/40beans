@@ -5972,7 +5972,10 @@ public final class VoxelSim {
             // Pull every voxel in reach; no probability gate. Uniform speed: every material takes
             // the same number of steps, so a blob collapses as one shape instead of light/near
             // voxels racing ahead of heavy/far ones.
-            int done = pullToward(gx, gy, gz, cx, cy, cz, nid, d2 <= 9, gravPullSpeed);
+            // Give matter below the well a stronger inward/upward capture so the underside
+            // cannot trail behind as a hanging plume.
+            float localPullSpeed = gravPullSpeed * (dy < 0 ? 1.65F : 1.0F);
+            int done = pullToward(gx, gy, gz, cx, cy, cz, nid, d2 <= 9, localPullSpeed);
             if (done > 0) {
                 moves += done;
                 gravMovesThisStep += done;

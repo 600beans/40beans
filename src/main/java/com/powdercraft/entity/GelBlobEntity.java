@@ -230,7 +230,6 @@ public class GelBlobEntity extends Entity {
             this.discard();
             return;
         }
-        if (nearGrav) constrainGravOrbitRadius();
 
         // Stop and splat immediately when touching the top of an existing voxel pile
         // (DustBlock has no Minecraft block collision, so otherwise blobs fall through the pile).
@@ -268,13 +267,14 @@ public class GelBlobEntity extends Entity {
 
         double tangentX = -uz;
         double tangentZ = ux;
-        double softenedRadius = Math.max(GRAV_CORE_RADIUS, radius);
+        // Smooth softening has no abrupt derivative at the core, unlike max(radius, core).
+        double softenedRadius = Math.sqrt(radius * radius + GRAV_CORE_RADIUS * GRAV_CORE_RADIUS);
         double vPhi = Math.min(DISK_MAX_TANGENTIAL_SPEED, Math.sqrt(DISK_GM / softenedRadius));
         double radialVelocity = velocity.x * ux + velocity.z * uz;
         double tangentVelocity = velocity.x * tangentX + velocity.z * tangentZ;
         // Fade the outward component near the core so the orbit cannot alternate across it
         // from one tick to the next (the visible sub-blob jitter/shake).
-        double radialDamping = Mth.clamp(radius / 3.0D, 0.04D, 0.82D);
+        double radialDamping = Mth.clamp(radius / 3.0D, 0.0D, 0.82D);
         radialVelocity *= radialDamping;
 
         // Reach the core on the 480-tick release schedule instead of settling into a permanent ring.
@@ -288,12 +288,12 @@ public class GelBlobEntity extends Entity {
         double tangentSteer = 0.07D;
         tangentVelocity += (targetTangentialSpeed - tangentVelocity) * tangentSteer;
         double tangentExpansion = Math.sqrt(radius * radius + tangentVelocity * tangentVelocity) - radius;
-        double outsideLimit = Math.max(0.0D, radius - gravOrbitMaxRadius);
-        double boundaryCorrection = Math.min(0.18D, outsideLimit * 0.45D);
+        double outsideLimit = gravOrbitMaxRadius > 0.0D ? radius - gravOrbitMaxRadius : 0.0D;
+        double boundaryCorrection = Math.max(-0.08D, Math.min(0.12D, outsideLimit * 0.18D));
         double targetRadialVelocity = -Math.min(DISK_MAX_RADIAL_SPEED,
                 targetInwardSpeed + tangentExpansion + boundaryCorrection);
-        boolean nearOrbitLimit = gravOrbitMaxRadius > 0.0D && radius >= gravOrbitMaxRadius * 0.97D;
-        double radialSteer = nearOrbitLimit ? 0.38D : 0.28D;
+        double orbitRatio = gravOrbitMaxRadius > 1.0E-6D ? radius / gravOrbitMaxRadius : 0.0D;
+        double radialSteer = 0.24D + 0.10D * Mth.clamp(orbitRatio, 0.0D, 1.0D);
         radialVelocity += (targetRadialVelocity - radialVelocity) * radialSteer;
 
         double vx = ux * radialVelocity + tangentX * tangentVelocity + gravAx * DISK_GRAV_ACCEL_BLEND;
@@ -313,23 +313,6 @@ public class GelBlobEntity extends Entity {
             vz *= scale;
         }
         return new Vec3(vx, vy, vz);
-    }
-
-    private void constrainGravOrbitRadius() {
-        if (gravOrbitMaxRadius <= 0.0D) return;
-        double rx = this.getX() - gravCenterX;
-        double rz = this.getZ() - gravCenterZ;
-        double radius = Math.sqrt(rx * rx + rz * rz);
-        if (radius <= gravOrbitMaxRadius || radius < 1.0E-6D) return;
-
-        double ux = rx / radius;
-        double uz = rz / radius;
-        this.setPos(gravCenterX + ux * gravOrbitMaxRadius, this.getY(), gravCenterZ + uz * gravOrbitMaxRadius);
-        Vec3 velocity = this.getDeltaMovement();
-        double radialVelocity = velocity.x * ux + velocity.z * uz;
-        if (radialVelocity > 0.0D) {
-            this.setDeltaMovement(velocity.subtract(ux * radialVelocity, 0.0D, uz * radialVelocity));
-        }
     }
 
     private boolean crossesGravCore(double x0, double y0, double z0, double x1, double y1, double z1) {
