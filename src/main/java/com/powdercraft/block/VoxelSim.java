@@ -2985,6 +2985,7 @@ public final class VoxelSim {
             return false;
         }
         float ownP = pressure(x, y, z);
+        int stackDepth = columnHeight(x, y, z, me);
         int above = get(x, y + 1, z);
         boolean pressured = (above > 0 && Voxels.kind(above) == Voxels.K.LIQUID) || ownP > 4.0F;
         // Deterministic surface rest: a supported, unpressured voxel with no sideways drop has
@@ -3018,14 +3019,14 @@ public final class VoxelSim {
         }
 
         int source = sourceDist(x, y, z);
-        // Settling spread reach doubled (water 8->16 etc.): pools level wider once they land.
-        // Moves are still one adjacent cell per call, so this widens reach, not step size.
-        int range = waterLike ? 16
-                : me == Voxels.ACID ? 10
-                : me == Voxels.OIL ? 8
-                : lava ? 6
-                : moltenFlow ? 6
-                : visc > 1 ? 4 : 10;
+        // Short scan reach keeps a pool from flattening across a container in a few simulation steps.
+        // Moves remain adjacent and pressure still widens the scan before the material cap below.
+        int range = waterLike ? 8
+                : me == Voxels.ACID ? 6
+                : me == Voxels.OIL ? 5
+                : lava ? 4
+                : moltenFlow ? 4
+                : visc > 1 ? 4 : 6;
         if (pressured) range += (waterLike ? 4 : 2);
         if (volumeBoost >= 4) range += 2;
         if (ownP > 10.0F) range += 2;
@@ -3033,9 +3034,9 @@ public final class VoxelSim {
         // The farther a pixel has travelled from its source, the weaker its sideways run: the pool
         // thins into smaller pixels instead of spreading forever (the renderer shrinks it as well).
         range = Math.max(2, range - source / (waterLike ? 80 : 64));
-        // Horizontal travel limit per material: water reaches 5 cells, oil 3, lava 1. This caps
-        // the scan/advance distance; moves are still one checked adjacent cell per call.
-        int travelCap = waterLike ? 5 : me == Voxels.OIL ? 3 : lava ? 1 : Integer.MAX_VALUE;
+        // Horizontal travel limits bound liquid reach per step; the actual swap remains adjacent.
+        int travelCap = waterLike ? 3 : me == Voxels.OIL ? 2 : lava ? 1
+                : visc > 1 ? 2 : 3;
         range = Math.min(range, Math.max(1, travelCap));
         // Settled pools: only rest when fully supported and level, so lakes can still fill.
         if (!pressured && same >= 5) {
@@ -3095,7 +3096,10 @@ public final class VoxelSim {
         // Every reasonably thin liquid levels with several passes, not just water. "Liquid solids"
         // like mercury and molten metals used to crawl because they only got one scan per step.
         boolean thin = Voxels.kind(me) == Voxels.K.LIQUID && me != Voxels.GEL && me != Voxels.NAPALM;
-        int passes = waterLike ? 4 : (thin ? 3 : 1);
+        int passes;
+        if (waterLike) passes = pressured ? 3 : (stackDepth >= 2 ? 1 : 2);
+        else if (thin) passes = pressured ? 2 : (stackDepth >= 2 ? 1 : 2);
+        else passes = 1;
         for (int pass = 0; pass < passes; pass++) {
             for (int i = 0; i < 4; i++) {
                 int dx = HX[(s + i) & 3], dz = HZ[(s + i) & 3];
@@ -3137,7 +3141,7 @@ public final class VoxelSim {
                     // taller to shorter columns cannot oscillate), replacing the spread-speed-
                     // scaled coin flip that let blobs shuffle sideways forever.
                     if (!drop && destP >= ownP - 1.0F
-                            && columnHeight(x + dx, y, z + dz, me) >= columnHeight(x, y, z, me)) continue;
+                            && columnHeight(x + dx, y, z + dz, me) >= stackDepth) continue;
                     // One adjacent step (recorded), not a leap to the furthest scanned cell.
                     if (!tensionAllows(me, x, y, z, x + dx, y, z + dz)) continue;
                     swap(x, y, z, x + dx, y, z + dz);
@@ -11769,6 +11773,13 @@ public final class VoxelSim {
             return RX_FALSE;
         }
         if (id == Voxels.STEAM) {
+            // Cool steam wets soot into fog while the steam itself condenses into a droplet.
+            int smoke = randomNeighbour(x, y, z, Voxels.SMOKE);
+            if (smoke >= 0 && self.t()[at] <= 140.0F && r.nextInt(24) == 0) {
+                put(x + DX[smoke], y + DY[smoke], z + DZ[smoke], Voxels.FOG, 45.0F);
+                morph(x, y, z, Voxels.WATER_ELEMENT);
+                return RX_TRUE;
+            }
             // condense on ice / cold ceiling
             int d = randomNeighbour(x, y, z, Voxels.ICE);
             if (d >= 0 && r.nextInt(4) == 0) {
@@ -11783,6 +11794,12 @@ public final class VoxelSim {
             return RX_FALSE;
         }
         if (id == Voxels.FLAME) {
+            int steam = randomNeighbour(x, y, z, Voxels.STEAM);
+            if (steam >= 0 && r.nextInt(40) == 0) {
+                put(x + DX[steam], y + DY[steam], z + DZ[steam], Voxels.FOG, 90.0F);
+                put(x, y, z, Voxels.SMOKE, 120.0F);
+                return RX_TRUE;
+            }
             int d = randomNeighbour(x, y, z, Voxels.WATER_ELEMENT);
             if (d >= 0 && r.nextInt(16) == 0) {
                 // Water extinguishes fire cleanly. Drowned powder must not turn into smoke.
@@ -11846,6 +11863,14 @@ public final class VoxelSim {
         return RX_NONE;
     }
 
+    private int openGasFaces(int x, int y, int z) {
+        int open = 0;
+        for (int d = 0; d < 6; d++) {
+            if (get(x + DX[d], y + DY[d], z + DZ[d]) == 0) open++;
+        }
+        return open;
+    }
+
     /**
      * Extracted reaction family 2, verbatim from reactInner, so the parent method stays under
      * HotSpot's 8000-byte huge-method limit and can be JIT-compiled. Returns RX_TRUE/RX_FALSE
@@ -11868,14 +11893,39 @@ public final class VoxelSim {
                 morph(x, y, z, Voxels.FOG);          // cold haze
                 return RX_TRUE;
             }
-            if (r.nextInt(60) == 0) { put(x, y, z, 0, AMBIENT); return RX_TRUE; }
+            // Hot soot can oxidise when oxygen is adjacent, leaving CO2 and a small pressure/heat pulse.
+            if (temp(x, y, z) >= 160.0F) {
+                int oxygen = randomNeighbour(x, y, z, Voxels.OXYGEN);
+                if (oxygen >= 0 && r.nextInt(20) == 0) {
+                    put(x + DX[oxygen], y + DY[oxygen], z + DZ[oxygen], 0, AMBIENT);
+                    morph(x, y, z, Voxels.CO2);
+                    addPressure(x, y, z, 1.2F);
+                    addAirHeat(x, y, z, 12.0F);
+                    return RX_TRUE;
+                }
+            }
+            int open = openGasFaces(x, y, z);
+            int decayRoll = Math.max(36, 108 - open * 12);
+            if (r.nextInt(decayRoll) == 0) { put(x, y, z, 0, AMBIENT); return RX_TRUE; }
         }
         if (id == Voxels.POISON_GAS) {
-            if ((count(x, y, z, Voxels.WATER_ELEMENT) > 0 && r.nextInt(8) == 0) || r.nextInt(200) == 0) {
-                put(x, y, z, 0, AMBIENT);
+            int water = randomNeighbourAny(x, y, z, Voxels.WATER_ELEMENT, Voxels.DISTILLED_WATER, Voxels.SALTWATER);
+            if (water >= 0 && r.nextInt(8) == 0) {
+                put(x, y, z, 0, AMBIENT); // wet surfaces scrub a small amount of airborne toxin
                 return RX_TRUE;
             }
+            int open = openGasFaces(x, y, z);
+            int decayRoll = Math.max(120, 300 - open * 30);
+            if (r.nextInt(decayRoll) == 0) { put(x, y, z, 0, AMBIENT); return RX_TRUE; }
             return RX_FALSE;
+        }
+        if (id == Voxels.CHLORINE) {
+            int water = randomNeighbourAny(x, y, z, Voxels.WATER_ELEMENT, Voxels.DISTILLED_WATER, Voxels.SALTWATER);
+            if (water >= 0 && r.nextInt(28) == 0) {
+                put(x + DX[water], y + DY[water], z + DZ[water], Voxels.ACID, 35.0F);
+                put(x, y, z, 0, AMBIENT); // chlorine dissolves into an acidic aqueous reaction product
+                return RX_TRUE;
+            }
         }
 
     /* ---- life tab ----------------------------------------------------------------- */
@@ -12408,6 +12458,11 @@ public final class VoxelSim {
             }
             self.charge()[ai] = (byte) life;
             if (life <= 50) { put(x, y, z, 0, AMBIENT); return true; } // spent acid is gone
+            // Hot acid gives off a bounded amount of corrosive fume instead of remaining liquid forever.
+            if (self.t()[ai] >= 180.0F && r.nextInt(80) == 0) {
+                put(x, y, z, Voxels.POISON_GAS, self.t()[ai]);
+                return true;
+            }
             if (near(x, y, z, Voxels.WATER_ELEMENT) && r.nextInt(20) == 0) {
                 put(x, y, z, Voxels.WATER_ELEMENT); // dilute the acid
                 return true;

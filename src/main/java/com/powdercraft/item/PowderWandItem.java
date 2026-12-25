@@ -193,6 +193,7 @@ public class PowderWandItem extends Item {
     }
 
     private static final int MAX_SUB_BLOBS_PER_EMISSION = 48;
+    private static final int MAX_GRAV_SUB_BLOBS_PER_EMISSION = 16;
 
     private static double subBlobSide(int level) {
         int clamped = Math.max(1, Math.min(brushLevelMax(), level));
@@ -207,12 +208,15 @@ public class PowderWandItem extends Item {
     }
 
     private static int spawnSubBlobs(ServerLevel level, Vec3 center, int voxelId, int brushLevel, int maxBlobs) {
+        boolean gravFormation = voxelId == Voxels.GRAVITY;
         int count = Math.min(subBlobCount(brushLevel), Math.max(0, maxBlobs));
+        if (gravFormation) count = Math.min(count, MAX_GRAV_SUB_BLOBS_PER_EMISSION);
         if (count == 0) return 0;
 
         double side = subBlobSide(brushLevel);
         BlockPos anchor = BlockPos.containing(center);
-        double halfBlob = 0.175D; // half of the registered 0.35-block Gel Blob width/height
+        // Include the entity's tiny spawn jitter and half-width so low levels stay inside one block.
+        double halfBlob = 0.190D;
         double minX = anchor.getX() + 0.5D - side * 0.5D + halfBlob;
         double minY = anchor.getY() + 0.5D - side * 0.5D + halfBlob;
         double minZ = anchor.getZ() + 0.5D - side * 0.5D + halfBlob;
@@ -222,11 +226,18 @@ public class PowderWandItem extends Item {
         int nz = Math.max(1, (int) Math.ceil((double) count / (nx * ny)));
         RandomSource random = level.getRandom();
         int spawned = 0;
+        boolean leaderAssigned = false;
         for (int i = 0; i < count; i++) {
             double x = anchor.getX() + 0.5D;
             double y = anchor.getY() + 0.5D;
             double z = anchor.getZ() + 0.5D;
-            if (count > 1) {
+            if (count == 1 && gravFormation) {
+                double angle = random.nextDouble() * Math.PI * 2.0D;
+                double ring = 0.22D;
+                x = anchor.getX() + 0.5D + Math.cos(angle) * ring;
+                y = anchor.getY() + 0.5D + (random.nextDouble() - 0.5D) * 0.16D;
+                z = anchor.getZ() + 0.5D + Math.sin(angle) * ring;
+            } else if (count > 1) {
                 int gx = i % nx;
                 int gy = (i / nx) % ny;
                 int gz = i / (nx * ny);
@@ -236,7 +247,12 @@ public class PowderWandItem extends Item {
             }
             com.powdercraft.entity.GelBlobEntity blob = new com.powdercraft.entity.GelBlobEntity(
                     level, x, y, z, voxelId, 1);
-            if (level.addFreshEntity(blob)) spawned++;
+            boolean leader = gravFormation && !leaderAssigned;
+            if (gravFormation) blob.beginGravFormation(center.x, center.y, center.z, count, leader);
+            if (level.addFreshEntity(blob)) {
+                spawned++;
+                if (leader) leaderAssigned = true;
+            }
         }
         return spawned;
     }
