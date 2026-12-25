@@ -33,7 +33,8 @@ public class GelBlobEntity extends Entity {
     private static final double GRAV_PULL_RADIUS = 40.0D;
     private static final double GRAV_CORE_RADIUS = 0.35D;
     private static final double DISK_GM = 5.0D;
-    private static final double DISK_ALPHA = 0.20D;
+    private static final double DISK_ALPHA = 0.06D;
+    private static final double DISK_GRAV_ACCEL_BLEND = 0.05D;
     private static final double DISK_MAX_TANGENTIAL_SPEED = 0.60D;
     private static final double DISK_MAX_TOTAL_SPEED = 0.75D;
     private int ageTicks = 0;
@@ -47,6 +48,7 @@ public class GelBlobEntity extends Entity {
     private boolean nearGravCached = false;
     private boolean gravPullScanned = false;
     private int gravPullTicks = 0;
+    private double gravOrbitTargetRadius = -1.0D;
 
     public GelBlobEntity(EntityType<? extends GelBlobEntity> type, Level level) {
         super(type, level);
@@ -247,7 +249,12 @@ public class GelBlobEntity extends Entity {
         double tangentZ = ux;
         double softenedRadius = Math.max(GRAV_CORE_RADIUS, radius);
         double vPhi = Math.min(DISK_MAX_TANGENTIAL_SPEED, Math.sqrt(DISK_GM / softenedRadius));
-        double vR = -DISK_ALPHA * vPhi;
+        // Ease toward a half-entry-radius ring, then keep spiraling inward at a gentler rate.
+        double transitionRange = Math.max(1.0D, gravOrbitTargetRadius * 0.25D);
+        double transition = Mth.clamp((radius - gravOrbitTargetRadius) / transitionRange, 0.0D, 1.0D);
+        transition = transition * transition * (3.0D - 2.0D * transition);
+        double inwardScale = 0.35D + 0.65D * transition;
+        double vR = -DISK_ALPHA * vPhi * inwardScale;
         double targetX = ux * vR + tangentX * vPhi;
         double targetZ = uz * vR + tangentZ * vPhi;
 
@@ -259,12 +266,12 @@ public class GelBlobEntity extends Entity {
         double currentX = ux * radialVelocity + tangentX * tangentVelocity;
         double currentZ = uz * radialVelocity + tangentZ * tangentVelocity;
         double steer = radius < 2.0D ? 0.28D : 0.16D;
-        double vx = currentX + (targetX - currentX) * steer + gravAx * 0.20D;
-        double vz = currentZ + (targetZ - currentZ) * steer + gravAz * 0.20D;
+        double vx = currentX + (targetX - currentX) * steer + gravAx * DISK_GRAV_ACCEL_BLEND;
+        double vz = currentZ + (targetZ - currentZ) * steer + gravAz * DISK_GRAV_ACCEL_BLEND;
 
         double dy = y - gravCenterY;
         double omegaSq = Math.min(0.12D, DISK_GM / (softenedRadius * softenedRadius * softenedRadius));
-        double verticalAcceleration = Mth.clamp(-omegaSq * dy, -0.08D, 0.08D) + gravAy * 0.20D;
+        double verticalAcceleration = Mth.clamp(-omegaSq * dy, -0.08D, 0.08D) + gravAy * DISK_GRAV_ACCEL_BLEND;
         double vy = velocity.y * 0.72D + verticalAcceleration * 0.28D;
 
         double speedSq = vx * vx + vy * vy + vz * vz;
@@ -341,6 +348,7 @@ public class GelBlobEntity extends Entity {
         java.util.Set<net.minecraft.core.BlockPos> wells = com.powdercraft.block.GravWells.all();
         if (wells.isEmpty()) {
             nearGravCached = false;
+            gravOrbitTargetRadius = -1.0D;
             gravAx = gravAy = gravAz = 0.0D;
             return;
         }
@@ -385,9 +393,21 @@ public class GelBlobEntity extends Entity {
         gravAy = gy;
         gravAz = gz;
         if (found) {
+            boolean newCenter = !nearGravCached
+                    || Math.abs(nearestX - gravCenterX) > 1.0E-6D
+                    || Math.abs(nearestY - gravCenterY) > 1.0E-6D
+                    || Math.abs(nearestZ - gravCenterZ) > 1.0E-6D;
             gravCenterX = nearestX;
             gravCenterY = nearestY;
             gravCenterZ = nearestZ;
+            if (newCenter) {
+                double dx = ex - nearestX;
+                double dz = ez - nearestZ;
+                double entryRadius = Math.sqrt(dx * dx + dz * dz);
+                gravOrbitTargetRadius = Math.max(0.75D, entryRadius * 0.5D);
+            }
+        } else {
+            gravOrbitTargetRadius = -1.0D;
         }
         nearGravCached = found;
     }
