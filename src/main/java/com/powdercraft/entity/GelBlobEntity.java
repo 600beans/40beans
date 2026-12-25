@@ -44,6 +44,7 @@ public class GelBlobEntity extends Entity {
     private boolean gravFormationLeader = false;
     private double gravOriginX, gravOriginY, gravOriginZ;
     private double gravStartRadius, gravStartAngle, gravStartYOffset;
+    private double[] gravFormationX, gravFormationY, gravFormationZ;
     private double gravAx, gravAy, gravAz;
     private double gravCenterX, gravCenterY, gravCenterZ;
     private boolean nearGravCached = false;
@@ -137,6 +138,22 @@ public class GelBlobEntity extends Entity {
         this.gravStartRadius = Math.sqrt(dx * dx + dz * dz);
         this.gravStartAngle = Math.atan2(dz, dx);
         this.gravStartYOffset = this.getY() - originY;
+        // Precompute the exact existing eased spiral once per formation instead of evaluating
+        // trigonometry for every sub-blob on every tick.
+        this.gravFormationX = new double[GRAV_FORM_TICKS];
+        this.gravFormationY = new double[GRAV_FORM_TICKS];
+        this.gravFormationZ = new double[GRAV_FORM_TICKS];
+        for (int i = 1; i <= GRAV_FORM_TICKS; i++) {
+            double progress = i / (double) GRAV_FORM_TICKS;
+            double eased = progress * progress * (3.0D - 2.0D * progress);
+            double angle = this.gravStartAngle + progress * Math.PI * 1.5D;
+            double radius = this.gravStartRadius * (1.0D - eased);
+            double bob = Math.sin(progress * Math.PI * 4.0D + this.gravStartAngle)
+                    * 0.025D * (1.0D - progress);
+            this.gravFormationX[i - 1] = originX + Math.cos(angle) * radius;
+            this.gravFormationY[i - 1] = originY + this.gravStartYOffset * (1.0D - eased) + bob;
+            this.gravFormationZ[i - 1] = originZ + Math.sin(angle) * radius;
+        }
         this.setDeltaMovement(Vec3.ZERO);
         this.entityData.set(DATA_GRAV_FORMING, true);
     }
@@ -329,15 +346,8 @@ public class GelBlobEntity extends Entity {
 
     private void tickGravFormation(ServerLevel sl) {
         int tick = ++this.gravFormationAge;
-        double progress = Math.min(1.0D, tick / (double) GRAV_FORM_TICKS);
-        double eased = progress * progress * (3.0D - 2.0D * progress);
-        double angle = this.gravStartAngle + progress * Math.PI * 1.5D;
-        double radius = this.gravStartRadius * (1.0D - eased);
-        double bob = Math.sin(progress * Math.PI * 4.0D + this.gravStartAngle)
-                * 0.025D * (1.0D - progress);
-        this.setPos(this.gravOriginX + Math.cos(angle) * radius,
-                this.gravOriginY + this.gravStartYOffset * (1.0D - eased) + bob,
-                this.gravOriginZ + Math.sin(angle) * radius);
+        int waypoint = Math.min(GRAV_FORM_TICKS, tick) - 1;
+        this.setPos(this.gravFormationX[waypoint], this.gravFormationY[waypoint], this.gravFormationZ[waypoint]);
         this.setDeltaMovement(Vec3.ZERO);
         if (tick < GRAV_FORM_TICKS) return;
 
