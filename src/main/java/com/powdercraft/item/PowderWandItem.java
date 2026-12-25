@@ -189,15 +189,7 @@ public class PowderWandItem extends Item {
 
     /** HUD/tooltip label shared by the wand tooltip and the brush-change packet. */
     public static String brushLabel(int level) {
-        int clamped = Math.max(1, Math.min(brushLevelMax(), level));
-        int count = subBlobCount(clamped);
-        String unit = count == 1 ? "sub-blob" : "sub-blobs";
-        if (clamped <= 12) {
-            return count + " " + unit + " in 1x1x1 block (scaler " + clamped + ")";
-        }
-        String side = String.format(java.util.Locale.ROOT, "%.1f", subBlobSide(clamped));
-        return count + " " + unit + " in " + side + "x" + side + "x" + side
-                + " blocks (scaler " + clamped + ")";
+        return Integer.toString(Math.max(1, Math.min(brushLevelMax(), level)));
     }
 
     private static final int MAX_SUB_BLOBS_PER_EMISSION = 48;
@@ -219,23 +211,31 @@ public class PowderWandItem extends Item {
         if (count == 0) return 0;
 
         double side = subBlobSide(brushLevel);
+        BlockPos anchor = BlockPos.containing(center);
+        double halfBlob = 0.175D; // half of the registered 0.35-block Gel Blob width/height
+        double minX = anchor.getX() + 0.5D - side * 0.5D + halfBlob;
+        double minY = anchor.getY() + 0.5D - side * 0.5D + halfBlob;
+        double minZ = anchor.getZ() + 0.5D - side * 0.5D + halfBlob;
+        double span = Math.max(0.0D, side - halfBlob * 2.0D);
         int nx = Math.max(1, (int) Math.ceil(Math.cbrt(count)));
         int ny = Math.max(1, (int) Math.ceil(Math.sqrt((double) count / nx)));
         int nz = Math.max(1, (int) Math.ceil((double) count / (nx * ny)));
         RandomSource random = level.getRandom();
         int spawned = 0;
         for (int i = 0; i < count; i++) {
-            double ox = 0.0D, oy = 0.0D, oz = 0.0D;
+            double x = anchor.getX() + 0.5D;
+            double y = anchor.getY() + 0.5D;
+            double z = anchor.getZ() + 0.5D;
             if (count > 1) {
                 int gx = i % nx;
                 int gy = (i / nx) % ny;
                 int gz = i / (nx * ny);
-                ox = ((gx + random.nextDouble()) / nx - 0.5D) * side;
-                oy = ((gy + random.nextDouble()) / ny - 0.5D) * side;
-                oz = ((gz + random.nextDouble()) / nz - 0.5D) * side;
+                x = minX + ((gx + random.nextDouble()) / nx) * span;
+                y = minY + ((gy + random.nextDouble()) / ny) * span;
+                z = minZ + ((gz + random.nextDouble()) / nz) * span;
             }
             com.powdercraft.entity.GelBlobEntity blob = new com.powdercraft.entity.GelBlobEntity(
-                    level, center.x + ox, center.y + oy, center.z + oz, voxelId, 1);
+                    level, x, y, z, voxelId, 1);
             if (level.addFreshEntity(blob)) spawned++;
         }
         return spawned;

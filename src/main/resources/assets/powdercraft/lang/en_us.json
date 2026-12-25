@@ -5,7 +5,7 @@
   "key.powdercraft.clear_particles": "Clear Loose Particles",
   "key.powdercraft.step_simulation": "Step Simulation (1 tick)",
   "key.powdercraft.toggle_pause": "Toggle Simulation Pause",
-  "message.powdercraft.brush": "Brush: %s",
+  "message.powdercraft.brush": "range = %s",
   "key.powdercraft.range_lock": "Lock Paint Range (middle mouse)",
   "key.powdercraft.info": "Element Info / Ponder",
   "entity.powdercraft.gel_blob": "Voxel Blob",
