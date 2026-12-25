@@ -247,65 +247,20 @@ public class GelBlobEntity extends Entity {
         double rx = x - gravCenterX;
         double rz = z - gravCenterZ;
         double radius = Math.sqrt(rx * rx + rz * rz);
-        double ux, uz;
-        if (radius > 1.0E-6D) {
-            ux = rx / radius;
-            uz = rz / radius;
-        } else {
-            // Stable per-entity direction at the axis; avoid random angle flips near the core.
-            double angle = (this.getId() * 2.399963229728653D) % (Math.PI * 2.0D);
-            ux = Math.cos(angle);
-            uz = Math.sin(angle);
-        }
-
-        double tangentX = -uz;
-        double tangentZ = ux;
-        // Smooth softening has no abrupt derivative at the core, unlike max(radius, core).
-        double softenedRadius = Math.sqrt(radius * radius + GRAV_CORE_RADIUS * GRAV_CORE_RADIUS);
-        double vPhi = Math.min(DISK_MAX_TANGENTIAL_SPEED, Math.sqrt(DISK_GM / softenedRadius));
-        double radialVelocity = velocity.x * ux + velocity.z * uz;
-        double tangentVelocity = velocity.x * tangentX + velocity.z * tangentZ;
-        // Fade the outward component near the core so the orbit cannot alternate across it
-        // from one tick to the next (the visible sub-blob jitter/shake).
-        double radialDamping = Mth.clamp(radius / 3.0D, 0.0D, 0.82D);
-        radialVelocity *= radialDamping;
-
-        // Reach the core on the 480-tick release schedule instead of settling into a permanent ring.
-        double remainingPullTicks = Math.max(1.0D, GRAV_SPLAT_TICKS - gravPullTicks);
-        double distanceToCore = Math.max(0.0D, radius - GRAV_CORE_RADIUS);
-        double targetInwardSpeed = Math.min(0.55D, distanceToCore / Math.max(48.0D, remainingPullTicks * 0.25D));
-        double tangentSpeedBudget = Math.sqrt(2.0D * softenedRadius * targetInwardSpeed);
-        double targetTangentialSpeed = Math.min(vPhi, tangentSpeedBudget);
-
-        // Keep tangential movement inside the slow radial shrink budget instead of allowing it to widen the orbit.
-        double tangentSteer = 0.07D;
-        tangentVelocity += (targetTangentialSpeed - tangentVelocity) * tangentSteer;
-        double tangentExpansion = Math.sqrt(radius * radius + tangentVelocity * tangentVelocity) - radius;
-        double outsideLimit = gravOrbitMaxRadius > 0.0D ? radius - gravOrbitMaxRadius : 0.0D;
-        double boundaryCorrection = Math.max(-0.08D, Math.min(0.12D, outsideLimit * 0.18D));
-        double targetRadialVelocity = -Math.min(DISK_MAX_RADIAL_SPEED,
-                targetInwardSpeed + tangentExpansion + boundaryCorrection);
-        double orbitRatio = gravOrbitMaxRadius > 1.0E-6D ? radius / gravOrbitMaxRadius : 0.0D;
-        double radialSteer = 0.24D + 0.10D * Mth.clamp(orbitRatio, 0.0D, 1.0D);
-        radialVelocity += (targetRadialVelocity - radialVelocity) * radialSteer;
-
-        double vx = ux * radialVelocity + tangentX * tangentVelocity + gravAx * DISK_GRAV_ACCEL_BLEND;
-        double vz = uz * radialVelocity + tangentZ * tangentVelocity + gravAz * DISK_GRAV_ACCEL_BLEND;
-
+        // Use a bounded acceleration with velocity damping instead of steering toward a
+        // per-tick target velocity. Target-velocity feedback oscillated as the orbit radius
+        // and center estimates changed, which rendered as sub-voxel vibration.
+        double softenedRadiusSq = radius * radius + GRAV_CORE_RADIUS * GRAV_CORE_RADIUS;
+        double inverseRadius = 1.0D / Math.sqrt(softenedRadiusSq);
+        double ux = rx * inverseRadius;
+        double uz = rz * inverseRadius;
+        double inward = Math.min(0.018D, 0.004D + radius * 0.0012D);
+        double tangent = Math.min(0.010D, radius * 0.0008D);
+        double ax = -ux * inward - uz * tangent + gravAx * 0.02D;
+        double az = -uz * inward + ux * tangent + gravAz * 0.02D;
         double dy = y - gravCenterY;
-        double omegaSq = Math.min(0.12D, DISK_GM / (softenedRadius * softenedRadius * softenedRadius));
-        double verticalAcceleration = Mth.clamp(-omegaSq * dy, -0.035D, 0.035D) + gravAy * DISK_GRAV_ACCEL_BLEND;
-        double vy = velocity.y * 0.88D + verticalAcceleration * 0.12D;
-
-        double speedSq = vx * vx + vy * vy + vz * vz;
-        double maxSpeedSq = DISK_MAX_TOTAL_SPEED * DISK_MAX_TOTAL_SPEED;
-        if (speedSq > maxSpeedSq) {
-            double scale = DISK_MAX_TOTAL_SPEED / Math.sqrt(speedSq);
-            vx *= scale;
-            vy *= scale;
-            vz *= scale;
-        }
-        return new Vec3(vx, vy, vz);
+        double ay = Mth.clamp(-dy * 0.0015D, -0.008D, 0.008D) + gravAy * 0.02D;
+        return velocity.scale(0.94D).add(ax, ay, az);
     }
 
     private boolean crossesGravCore(double x0, double y0, double z0, double x1, double y1, double z1) {
