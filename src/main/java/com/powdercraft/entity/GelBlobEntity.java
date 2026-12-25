@@ -129,7 +129,7 @@ public class GelBlobEntity extends Entity {
         this.gravOriginX = originX;
         this.gravOriginY = originY;
         this.gravOriginZ = originZ;
-        this.gravFormationCount = gravSizeForBrushLevel(brushLevel);
+        this.gravFormationCount = Math.max(1, brushLevel);
         this.gravFormationLeader = leader;
         this.gravFormationAge = 0;
         double dx = this.getX() - originX;
@@ -139,14 +139,6 @@ public class GelBlobEntity extends Entity {
         this.gravStartYOffset = this.getY() - originY;
         this.setDeltaMovement(Vec3.ZERO);
         this.entityData.set(DATA_GRAV_FORMING, true);
-    }
-
-    private static int gravSizeForBrushLevel(int brushLevel) {
-        int level = Math.max(1, brushLevel);
-        if (level <= 5) return 0; // small
-        if (level <= 10) return 1; // medium
-        if (level <= 30) return 2; // large
-        return 3; // largest
     }
 
     private boolean isGravForming() {
@@ -363,9 +355,8 @@ public class GelBlobEntity extends Entity {
         int cx = Mth.floor(this.gravOriginX * 16.0D);
         int cy = Mth.floor(this.gravOriginY * 16.0D);
         int cz = Mth.floor(this.gravOriginZ * 16.0D);
-        // Smooth progression from a 3-voxel orb at level 1 to a 60-voxel orb at level 100.
-        double diameter = 3.0D + (57.0D * (Mth.clamp(this.gravFormationCount, 1, 100) - 1)) / 99.0D;
-        double radius = diameter * 0.5D;
+        // Increase radius by one voxel for every two atomizer levels, without a size cap.
+        double radius = 1.5D + Math.floor((Math.max(1, this.gravFormationCount) - 1) / 2.0D);
         double radiusSq = radius * radius;
         int bound = (int) Math.ceil(radius);
         int minBuildVoxel = sl.getMinBuildHeight() << 4;
@@ -550,7 +541,7 @@ public class GelBlobEntity extends Entity {
         this.ageTicks = tag.getInt("Age");
         this.entityData.set(DATA_GRAV_FORMING, tag.getBoolean("GravForming"));
         this.gravFormationAge = tag.getInt("GravFormationAge");
-        this.gravFormationCount = Mth.clamp(tag.getInt("GravFormationCount"), 1, 100);
+        this.gravFormationCount = Math.max(1, tag.getInt("GravFormationCount"));
         this.gravFormationLeader = tag.getBoolean("GravFormationLeader");
         this.gravOriginX = tag.getDouble("GravOriginX");
         this.gravOriginY = tag.getDouble("GravOriginY");
