@@ -149,12 +149,8 @@ public class GelBlobEntity extends Entity {
     public void tick() {
         super.tick();
         if (com.powdercraft.SimPause.isPaused()) {
-            // Forming GRAV is an intentional visual phase; pause it in place and let it resume.
-            // Ordinary blobs keep the established pause-to-voxel behavior.
-            if (!isGravForming() && !this.level().isClientSide && this.level() instanceof ServerLevel sl) {
-                splat(sl);
-                this.discard();
-            }
+            // Freeze every blob in place. Turning entities into voxels here made GRAV sub-blobs
+            // lose their formation state, so they could not resume after unpausing.
             return;
         }
         ageTicks++;
