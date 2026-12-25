@@ -35,7 +35,7 @@ public class GelBlobEntity extends Entity {
     private static final double DISK_GM = 5.0D;
     private static final double DISK_GRAV_ACCEL_BLEND = 0.05D;
     private static final double DISK_INITIAL_RADIUS_SCALE = 0.90D;
-    private static final double DISK_MAX_RADIAL_SPEED = 0.45D;
+    private static final double DISK_MAX_RADIAL_SPEED = 0.80D;
     private static final double DISK_MAX_TANGENTIAL_SPEED = 0.60D;
     private static final double DISK_MAX_TOTAL_SPEED = 0.75D;
     private int ageTicks = 0;
@@ -265,7 +265,7 @@ public class GelBlobEntity extends Entity {
         // Reach the core on the 480-tick release schedule instead of settling into a permanent ring.
         double remainingPullTicks = Math.max(1.0D, GRAV_SPLAT_TICKS - gravPullTicks);
         double distanceToCore = Math.max(0.0D, radius - GRAV_CORE_RADIUS);
-        double targetInwardSpeed = Math.min(0.16D, distanceToCore / remainingPullTicks);
+        double targetInwardSpeed = Math.min(0.32D, distanceToCore / Math.max(120.0D, remainingPullTicks * 0.55D));
         double tangentSpeedBudget = Math.sqrt(2.0D * softenedRadius * targetInwardSpeed);
         double targetTangentialSpeed = Math.min(vPhi, tangentSpeedBudget);
 
@@ -278,11 +278,11 @@ public class GelBlobEntity extends Entity {
         double targetRadialVelocity = -Math.min(DISK_MAX_RADIAL_SPEED,
                 targetInwardSpeed + tangentExpansion + boundaryCorrection);
         boolean nearOrbitLimit = gravOrbitMaxRadius > 0.0D && radius >= gravOrbitMaxRadius * 0.90D;
-        double radialSteer = nearOrbitLimit ? 0.80D : 0.45D;
+        double radialSteer = nearOrbitLimit ? 0.92D : 0.65D;
         radialVelocity += (targetRadialVelocity - radialVelocity) * radialSteer;
 
-        double vx = ux * radialVelocity + tangentX * tangentVelocity + gravAx * DISK_GRAV_ACCEL_BLEND;
-        double vz = uz * radialVelocity + tangentZ * tangentVelocity + gravAz * DISK_GRAV_ACCEL_BLEND;
+        double vx = ux * radialVelocity + tangentX * tangentVelocity + gravAx * 0.12D;
+        double vz = uz * radialVelocity + tangentZ * tangentVelocity + gravAz * 0.12D;
 
         double dy = y - gravCenterY;
         double omegaSq = Math.min(0.12D, DISK_GM / (softenedRadius * softenedRadius * softenedRadius));
