@@ -148,6 +148,24 @@ public class PowderWandItem extends Item {
         return Math.max(1, Math.min(max, PowderConfig.BRUSH_RADIUS.get()));
     }
 
+    /** Surface placement mode for range 0: 1 = Paint (no stack), 2 = Spiral, 3 = Normal (default). */
+    public static int surfaceMode(ItemStack stack) {
+        CompoundTag tag = stack.getTag();
+        if (tag == null || !tag.contains("SurfaceMode")) return 3;
+        int mode = tag.getInt("SurfaceMode");
+        return (mode >= 1 && mode <= 3) ? mode : 3;
+    }
+
+    public static int cycleSurfaceMode(ItemStack stack) {
+        int next = switch (surfaceMode(stack)) {
+            case 3 -> 1;
+            case 1 -> 2;
+            default -> 3;
+        };
+        stack.getOrCreateTag().putInt("SurfaceMode", next);
+        return next;
+    }
+
     private static int brushLevelMax() {
         return 100;
     }
@@ -385,6 +403,22 @@ public class PowderWandItem extends Item {
     @Override public UseAnim getUseAnimation(ItemStack stack) { return UseAnim.NONE; }
 
     @Override
+    public void releaseUsing(ItemStack stack, Level level, LivingEntity entity, int remaining) {
+        if (!level.isClientSide && entity instanceof Player player) {
+            clearSpiralState(player);
+        }
+        super.releaseUsing(stack, level, entity, remaining);
+    }
+
+    public static void clearSpiralState(Player player) {
+        CompoundTag data = player.getPersistentData();
+        data.remove("pcSpiralAnchor");
+        data.remove("pcSpiralNormal");
+        data.remove("pcSpiralCursor");
+        data.remove("pcSpiralStep");
+    }
+
+    @Override
     public void onUseTick(Level level, LivingEntity entity, ItemStack stack, int remaining) {
         if (!(level instanceof ServerLevel serverLevel) || !(entity instanceof Player player)) return;
         int used = getUseDuration(stack) - remaining;
@@ -505,6 +539,7 @@ public class PowderWandItem extends Item {
             // the usual paint distance, stretched from the nearest piece along the gaze.
             boolean bridgeSurface = bridgeTarget && hit.getType() == HitResult.Type.BLOCK;
             boolean surfaceMode = (paintDist == 0 || bridgeSurface) && !isEraser(idx) && vid > 0;
+            boolean rangeZeroSurface = (paintDist == 0 && !bridgeSurface) && !isEraser(idx) && vid > 0;
             if (paintDist > 0 && !bridgeSurface) {
                 // Mid-air painting: use the exact paintDist set by the distance slider.
                 loc = eye.add(player.getLookAngle().scale(paintDist));
@@ -552,6 +587,7 @@ public class PowderWandItem extends Item {
             }
             int placed;
             boolean subBlobMode = false;
+            boolean surfacePlaced = false;
             boolean cageMode = (!isEraser(idx) && vid > 0 && front != null && paintDist < 0 && !Voxels.isWall(vid));
             boolean bitWall = !isEraser(idx) && Voxels.isBitWall(vid);
             // The exact voxel under the crosshair, used for precise bit editing and for anchoring
@@ -708,16 +744,104 @@ public class PowderWandItem extends Item {
                 int inner = DustWorld.blobExtent(level, loc, front[0], front[1], front[2], radius);
                 placed = DustWorld.brushShell(level, loc, inner, thickness, vid, maxVoxels,
                         (net.minecraft.server.level.ServerPlayer) player);
-            } else if (surfaceNormal != null) {
-                // Range 0 draws a one-voxel-thick patch in the aimed surface plane (the same
-                // flat fill the bit walls use): repeated strokes spread along the face
-                // instead of piling outward toward the player.
-                int ox = front != null ? front[0] : (int) Math.floor(loc.x * 16.0D);
-                int oy = front != null ? front[1] : (int) Math.floor(loc.y * 16.0D);
-                int oz = front != null ? front[2] : (int) Math.floor(loc.z * 16.0D);
-                // Range 0 places exactly one voxel: one tall, one wide.
-                placed = DustWorld.putExact(level, ox, oy, oz, vid,
-                        (net.minecraft.server.level.ServerPlayer) player) ? 1 : 0;
+            } else if (rangeZeroSurface || surfaceNormal != null) {
+                surfacePlaced = true;
+                // Range 0 always places single voxels on real block surfaces (never sub-blobs, never fallback orb).
+                // Mode 1: No-stack paint (only on bare solid block face, never stacks on existing voxels)
+                // Mode 2: Flat spiral (anchors on block face and spirals outward flat along that face)
+                // Mode 3: Normal (default single-voxel placement, can stack on voxels or blocks)
+                var sp = (net.minecraft.server.level.ServerPlayer) player;
+                int mode = surfaceMode(stack);
+                placed = 0;
+
+                // Exact solid-block surface cell and outward face normal (never polluted by dust ray hit).
+                boolean hitBlock = hit.getType() == HitResult.Type.BLOCK;
+                Direction blockNormal = hitBlock ? hit.getDirection() : null;
+                int bx = 0, by = 0, bz = 0;
+                if (hitBlock) {
+                    Vec3 bp = hit.getLocation().add(
+                            blockNormal.getStepX() * 0.5D / 16.0D,
+                            blockNormal.getStepY() * 0.5D / 16.0D,
+                            blockNormal.getStepZ() * 0.5D / 16.0D);
+                    bx = (int) Math.floor(bp.x * 16.0D);
+                    by = (int) Math.floor(bp.y * 16.0D);
+                    bz = (int) Math.floor(bp.z * 16.0D);
+                }
+
+                if (mode == 1) {
+                    // Mode 1: Paint on the bare solid block face only — never stack onto an existing voxel.
+                    if (hitBlock && aimed == null && DustWorld.readVoxel(level, bx, by, bz) == 0) {
+                        placed = DustWorld.putExact(level, bx, by, bz, vid, sp) ? 1 : 0;
+                    }
+                } else if (mode == 2) {
+                    // Mode 2: Lock onto the initial solid block face cell for this hold and build a
+                    // flat square spiral outward on that exact surface plane (never stacking/floating).
+                    CompoundTag data = player.getPersistentData();
+                    int[] anchor = data.getIntArray("pcSpiralAnchor");
+                    int[] cursor = data.getIntArray("pcSpiralCursor");
+                    Direction spiralNormal;
+                    if (anchor.length == 3 && cursor.length == 6 && data.contains("pcSpiralNormal")) {
+                        spiralNormal = Direction.from3DDataValue(data.getInt("pcSpiralNormal"));
+                    } else if (hitBlock) {
+                        anchor = new int[]{bx, by, bz};
+                        spiralNormal = blockNormal;
+                        // cursor = {px, pz, dx, dz, segLen, segPassed}
+                        cursor = new int[]{0, 0, 1, 0, 1, 0};
+                        data.putIntArray("pcSpiralAnchor", anchor);
+                        data.putInt("pcSpiralNormal", spiralNormal.get3DDataValue());
+                        data.putIntArray("pcSpiralCursor", cursor);
+                        data.putInt("pcSpiralStep", 0);
+                    } else {
+                        spiralNormal = null;
+                    }
+
+                    if (spiralNormal != null) {
+                        int ux = 0, uy = 0, uz = 0, vx = 0, vy = 0, vz = 0;
+                        switch (spiralNormal.getAxis()) {
+                            case Y -> { ux = 1; vz = 1; }
+                            case X -> { uy = 1; vz = 1; }
+                            case Z -> { ux = 1; vy = 1; }
+                        }
+                        int nx = spiralNormal.getStepX();
+                        int ny = spiralNormal.getStepY();
+                        int nz = spiralNormal.getStepZ();
+                        // Scan outward from the anchor so any gap (including on vertical walls)
+                        // is always filled cleanly in spiral order.
+                        int px = 0, pz = 0, dx = 1, dz = 0, segLen = 1, segPassed = 0;
+                        for (int tries = 0; tries < 1024; tries++) {
+                            int sx = anchor[0] + px * ux + pz * vx;
+                            int sy = anchor[1] + px * uy + pz * vy;
+                            int sz = anchor[2] + px * uz + pz * vz;
+
+                            px += dx;
+                            pz += dz;
+                            segPassed++;
+                            if (segPassed == segLen) {
+                                segPassed = 0;
+                                int tmp = dx;
+                                dx = -dz;
+                                dz = tmp;
+                                if (dz == 0) segLen++;
+                            }
+
+                            // Stay strictly on real solid block surfaces (no floating off edges, no stacking).
+                            // A painted voxel is valid backing for the next spiral cell too;
+                            // only air behind the target means this wall position is unsupported.
+                            if (DustWorld.readVoxel(level, sx - nx, sy - ny, sz - nz) == 0) continue;
+                            if (DustWorld.readVoxel(level, sx, sy, sz) == 0) {
+                                placed = DustWorld.putExact(level, sx, sy, sz, vid, sp) ? 1 : 0;
+                                if (placed > 0) break;
+                            }
+                        }
+                    }
+                } else {
+                    // Mode 3 (default): Normal single-voxel placement on blocks or existing voxels (can stack).
+                    if (front != null) {
+                        placed = DustWorld.putExact(level, front[0], front[1], front[2], vid, sp) ? 1 : 0;
+                    } else if (hitBlock) {
+                        placed = DustWorld.putExact(level, bx, by, bz, vid, sp) ? 1 : 0;
+                    }
+                }
             } else if (!isEraser(idx) && vid > 0) {
                 // All voxel materials use the same small, spaced cloud. The volume expands
                 // after level 12; a fixed cap keeps high-level spraying bounded.
@@ -735,7 +859,7 @@ public class PowderWandItem extends Item {
             }
             // Never block normal placement: if the auto-centered spot is fully occupied, nudge toward the
             // player until the layer finds empty voxels to fill. (Skip for cage mode to avoid duplicate shells.)
-            if (placed == 0 && !subBlobMode && !isEraser(idx) && vid > 0 && !cageMode && !Voxels.isBitWall(vid)
+            if (placed == 0 && !subBlobMode && !surfacePlaced && !isEraser(idx) && vid > 0 && !cageMode && !Voxels.isBitWall(vid)
                     && vid != Voxels.BRIDGE_POST && vid != Voxels.BRIDGE_PLANK && vid != Voxels.ROPE) {
                 Vec3 center = (front != null) ? DustWorld.blobCenter(level, front[0], front[1], front[2], radius) : loc;
                 Vec3 towardPlayer = player.getLookAngle().scale(-1.0D / 16.0D);

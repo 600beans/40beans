@@ -1115,11 +1115,11 @@ public final class Elements {
             // absorb water slowly into muddy plant fuel
             for (Direction d : DIRS) {
                 BlockPos n = pos.relative(d);
-                if (level.getBlockState(n).is(ModBlocks.WATER_ELEMENT.get()) && r.nextInt(40) == 0) {
-                    if (r.nextInt(4) == 0) level.setBlock(n, ModBlocks.PLANT.get().defaultBlockState(), 3);
+                if (level.getBlockState(n).is(ModBlocks.WATER_ELEMENT.get()) && r.nextInt(16) == 0) {
+                    if (r.nextBoolean()) level.setBlock(n, ModBlocks.PLANT.get().defaultBlockState(), 3);
                     return true;
                 }
-                if (level.getBlockState(n).getBlock() instanceof Seed && r.nextInt(30) == 0) {
+                if (level.getBlockState(n).getBlock() instanceof Seed && r.nextInt(10) == 0) {
                     // nurture seed
                     return false;
                 }
@@ -1133,7 +1133,9 @@ public final class Elements {
     }
 
     public static class Leaf extends ParticleBlock {
-        public Leaf(Properties p) { super(p, Kind.POWDER, 400); }
+        // Tree foliage is anchored structure: treating it as powder made generated leaves
+        // immediately detach and fall away from their trunks.
+        public Leaf(Properties p) { super(p, Kind.STATIC, 400); }
         @Override protected boolean react(BlockState state, ServerLevel level, BlockPos pos, RandomSource r) {
             if (touchingHeat(level, pos) && r.nextInt(8) == 0) {
                 level.setBlock(pos, ModBlocks.FLAME.get().defaultBlockState(), 3);
@@ -1159,7 +1161,7 @@ public final class Elements {
                         || level.getBlockState(pos.relative(d)).is(Blocks.GRASS_BLOCK)) onDirt = true;
                 if (level.getBlockState(pos.relative(d)).is(ModBlocks.WATER_ELEMENT.get()) || level.getBlockState(pos.relative(d)).is(Blocks.WATER)) wet = true;
             }
-            if (onDirt && wet && r.nextInt(25) == 0) {
+            if (onDirt && wet && r.nextInt(12) == 0) {
                 growMiniTree(level, pos, r);
                 return true;
             }

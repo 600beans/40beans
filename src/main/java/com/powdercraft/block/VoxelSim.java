@@ -1803,10 +1803,11 @@ public final class VoxelSim {
                             || self.moved()[idxI(nx, ny, nz)] == moveStamp) { quiet = false; break; }
                 }
             }
-            boolean rxDue = !quiet || (((x * 73856093) ^ (y * 19349663) ^ (z * 83492791)) & 1) == 0;
+            boolean rxDue = !quiet || gravHeld(at) || (((x * 73856093) ^ (y * 19349663) ^ (z * 83492791)) & 1) == 0;
             // Tron must never be budget-starved: a skipped reaction step drops it into generic gas
             // drift, which makes the cycle wander off and "leak" out of its lane.
-            if (CAN_REACT[id] && rxDue && (id == Voxels.TRON || budget == 0 || reactionsThisStep < budget)) {
+            int effectiveBudget = gravHeld(at) ? budget * 2 : budget;
+            if (CAN_REACT[id] && rxDue && (id == Voxels.TRON || budget == 0 || reactionsThisStep < effectiveBudget)) {
                 if (react(id, x, y, z)) {
                     reactionsThisStep++;
                     sparkReaction(id, x, y, z);
@@ -2036,10 +2037,10 @@ public final class VoxelSim {
                                 || (belowSpread > 0 && Voxels.kind(belowSpread) == Voxels.K.GAS)
                                 || (belowSpread == id && getFallVel(x, y - 1, z) > 0.5F);
                         if (!airborneLiquid) {
-                        int attempts = Math.max(1, Math.round(lss));
+                        int attempts = Math.max(1, Math.round(lss * 0.85F));
                         // High-volume/pressured liquids get one extra attempt so pools fill fast.
                         if (pressure(x, y, z) > 10.0F || count(x, y, z, id) >= 4) attempts++;
-                        attempts = Math.min(attempts, 3); // chained spread is real per-voxel cost
+                        attempts = Math.min(attempts, 2); // keep pools compact and cap per-voxel work
                         int px = x, py = y, pz = z;
                         for (int a = 0; a < attempts; a++) {
                             spreadAttempts++;
@@ -2071,6 +2072,17 @@ public final class VoxelSim {
                 if (isGravSource(id)) continue;
                 if (!gravHeld(at)) {
                     if (Voxels.motionAllowed() && tuning.airSimulation && push(id, x, y, z)) continue;
+                    // Random turbulent jitter so smoke and reaction gases break out of tight pockets
+                    // instead of getting trapped in a 3x3 area.
+                    if (Voxels.motionAllowed() && r.nextInt(2) == 0) {
+                        int jx = x + r.nextInt(3) - 1;
+                        int jy = y + r.nextInt(3) - 1;
+                        int jz = z + r.nextInt(3) - 1;
+                        if ((jx != x || jy != y || jz != z) && get(jx, jy, jz) == 0) {
+                            swap(x, y, z, jx, jy, jz);
+                            continue;
+                        }
+                    }
                     // PT: fire/steam rise quickly; smoke slower; heavy gas sinks
                     drift(id, x, y, z);
                 }
@@ -2343,7 +2355,7 @@ public final class VoxelSim {
             self.setCell(at, 0);
             self.touch();
             changed = true;
-            explode(wx, wy, wz, id == Voxels.TNT ? 3 : 2, Boom.Kind.CHEMICAL, Voxels.color(id));
+            explode(wx, wy, wz, id == Voxels.TNT ? 10 : 6, Boom.Kind.CHEMICAL, Voxels.color(id));
             return true;
         }
         // HighPressure: steam is squeezed back into water
@@ -2643,10 +2655,10 @@ public final class VoxelSim {
         // moving" veto. A grain that cannot fall straight may still slide around an obstacle.
         // Powder slide tendency: sand slides readily, dirt less, heavy grit barely. Other
         // materials keep their friction-derived grip.
-        float grip = Voxels.friction(me) * 0.55F;
-        if (me == Voxels.SAND_ELEMENT) grip = 0.12F;
-        else if (me == Voxels.DIRT) grip = 0.40F;
-        else if (Voxels.kind(me) == Voxels.K.POWDER && Voxels.sinkWeight(me) >= 100) grip = 0.72F;
+        float grip = Voxels.friction(me) * 0.22F;
+        if (me == Voxels.SAND_ELEMENT) grip = 0.04F;
+        else if (me == Voxels.DIRT) grip = 0.035F;
+        else if (Voxels.kind(me) == Voxels.K.POWDER) grip = Math.min(grip, 0.11F);
         if (r.nextFloat() < grip) return false;
         // Heading persistence: prefer last step's diagonal direction (80%) over a fresh roll -
         // re-rolling every step made grains alternate left/right diagonals on slopes.
@@ -3031,22 +3043,22 @@ public final class VoxelSim {
         int source = sourceDist(x, y, z);
         // Short scan reach keeps a pool from flattening across a container in a few simulation steps.
         // Moves remain adjacent and pressure still widens the scan before the material cap below.
-        int range = waterLike ? 8
-                : me == Voxels.ACID ? 6
-                : me == Voxels.OIL ? 5
-                : lava ? 4
-                : moltenFlow ? 4
-                : visc > 1 ? 4 : 6;
-        if (pressured) range += (waterLike ? 4 : 2);
-        if (volumeBoost >= 4) range += 2;
-        if (ownP > 10.0F) range += 2;
+        int range = waterLike ? 5
+                : me == Voxels.ACID ? 4
+                : me == Voxels.OIL ? 4
+                : lava ? 3
+                : moltenFlow ? 3
+                : visc > 1 ? 3 : 4;
+        if (pressured) range += (waterLike ? 2 : 1);
+        if (volumeBoost >= 4) range += 1;
+        if (ownP > 10.0F) range += 1;
         range = Math.min(range, Math.max(4, sn)); // never scan farther than one field wide
         // The farther a pixel has travelled from its source, the weaker its sideways run: the pool
         // thins into smaller pixels instead of spreading forever (the renderer shrinks it as well).
-        range = Math.max(2, range - source / (waterLike ? 80 : 64));
+        range = Math.max(2, range - source / (waterLike ? 64 : 48));
         // Horizontal travel limits bound liquid reach per step; the actual swap remains adjacent.
-        int travelCap = waterLike ? 3 : me == Voxels.OIL ? 2 : lava ? 1
-                : visc > 1 ? 2 : 3;
+        int travelCap = waterLike ? 2 : me == Voxels.OIL ? 1 : lava ? 1
+                : visc > 1 ? 1 : 2;
         range = Math.min(range, Math.max(1, travelCap));
         // Settled pools: only rest when fully supported and level, so lakes can still fill.
         if (!pressured && same >= 5) {
@@ -3292,7 +3304,9 @@ public final class VoxelSim {
         int d = heading >= 0 && heading < 6 && r.nextFloat() < headingKeep(0.75F)
                 ? heading : gasDir(me, x, y, z, dens, sp, vx, vy, vz);
         heading = d;
-        int steps = Math.max(1, Math.round(Voxels.flowSteps((sp > 1.2F || ownP > 20.0F) ? 4 : 2)));
+        int steps = Math.max(1, Math.round(Voxels.flowSteps(
+                (me == Voxels.STEAM || me == Voxels.RAD_STEAM || me == Voxels.MERCURY_VAPOR) ? 5
+                : (sp > 1.2F || ownP > 20.0F) ? 4 : 2)));
         int cx = x, cy = y, cz = z;
         for (int s = 0; s < steps; s++) {
             int tx = cx + DX[d], ty = cy + DY[d], tz = cz + DZ[d];
@@ -3326,7 +3340,10 @@ public final class VoxelSim {
                 }
                 break;
             }
-            if (me == Voxels.FLAME || me == Voxels.STEAM
+            if (me == Voxels.STEAM || me == Voxels.RAD_STEAM || me == Voxels.MERCURY_VAPOR) {
+                // All steam types rise briskly with gentle organic billow.
+                d = (r.nextFloat() < 0.22F) ? (r.nextInt(4) < 2 ? (r.nextBoolean() ? 0 : 1) : (r.nextBoolean() ? 4 : 5)) : 2;
+            } else if (me == Voxels.FLAME
                     || (me == Voxels.SMOKE && temp(cx, cy, cz) > 180.0F)) {
                 // Billow organically while rising instead of shooting straight up in blocky columns.
                 d = (r.nextFloat() < 0.40F) ? (r.nextInt(4) < 2 ? (r.nextBoolean() ? 0 : 1) : (r.nextBoolean() ? 4 : 5)) : 2;
@@ -3372,8 +3389,8 @@ public final class VoxelSim {
             d = clump;
         } else if (me == Voxels.FLAME) {
             d = r.nextInt(10) < 8 ? 2 : r.nextInt(6);
-        } else if (me == Voxels.STEAM) {
-            d = r.nextInt(10) < 7 ? 2 : r.nextInt(6);
+        } else if (me == Voxels.STEAM || me == Voxels.RAD_STEAM || me == Voxels.MERCURY_VAPOR) {
+            d = r.nextInt(10) < 9 ? 2 : r.nextInt(6);
         } else if (me == Voxels.SMOKE) {
             // Smoke billows sideways and only slowly settles: it should wisp, not clot.
             boolean hotSmoke = temp(x, y, z) > 180.0F;
@@ -4195,7 +4212,8 @@ public final class VoxelSim {
         Level lv = self.level();
         if (!(lv instanceof ServerLevel sl)) return;
         ReactionFxTuning fx = reactionFx();
-        if (r.nextFloat() >= fx.sparkChance) return;
+        float sparkChance = gravHeld(idxI(x, y, z)) ? Math.max(fx.sparkChance, 0.45F) : fx.sparkChance;
+        if (r.nextFloat() >= sparkChance) return;
         float t = temp(x, y, z);
         int other = nearestPartner(id, x, y, z);
         int rgb = reactionColor(id, t, other);
@@ -4209,20 +4227,71 @@ public final class VoxelSim {
         int count = fx.sparkCount + (radioactive ? 1 : 0);
         int primary = (count + 1) / 2;
         int secondary = count - primary;
-        // Both reacting elements contribute a hue, so a flash reads as a collision, not one flat blob.
+        // Both reacting elements contribute a hue, with random spread/jitter so reaction
+        // particles disperse naturally instead of clumping in a tight spot.
         sl.sendParticles(com.powdercraft.PlusParticleOptions.color(rgb, 0.92F, 0.13F),
-                wx, wy, wz, primary, 0.02D, 0.02D, 0.02D, 0.0D);
+                wx, wy, wz, primary, 0.10D, 0.10D, 0.10D, 0.04D);
         if (secondary > 0) {
             int partner = other > 0 ? reactionColor(other, t, id) : rgb;
             sl.sendParticles(com.powdercraft.PlusParticleOptions.color(partner, 0.88F, 0.11F),
-                    wx, wy, wz, secondary, 0.03D, 0.03D, 0.03D, 0.0D);
+                    wx, wy, wz, secondary, 0.12D, 0.12D, 0.12D, 0.05D);
         }
         if (radioactive) {
             // radioactive glow: each element keeps its own hue, brightening as it gets hotter
             int rad = radSparkColor(id);
             if (t > 600) rad = blend(rad, 0xFFFFFF, Math.min(1.0F, (t - 600) / 800.0F));
             sl.sendParticles(com.powdercraft.PlusParticleOptions.color(rad, 0.95F, 0.10F),
-                    wx, wy, wz, 1, 0.04D, 0.04D, 0.04D, 0.01D);
+                    wx, wy, wz, 1, 0.12D, 0.12D, 0.12D, 0.04D);
+        }
+
+        // Reaction-specific silhouettes, acid fizz, and molten droplets:
+        if (id == Voxels.ACID || id == Voxels.CAUS || other == Voxels.ACID || other == Voxels.CAUS) {
+            // Acid crawling color front + fizz bubbles.
+            sl.sendParticles(com.powdercraft.PlusParticleOptions.animated(0xA8FF44, 0xEEFF99, 0.90F, 0.08F, 0.25F),
+                    wx, wy, wz, 0, (r.nextDouble() - 0.5) * 0.4, 0.85, (r.nextDouble() - 0.5) * 0.4, 0.07);
+            int nd = randomNeighbour(x, y, z, other);
+            if (nd >= 0) {
+                setTint(x + DX[nd], y + DY[nd], z + DZ[nd], 0x8CF53A);
+            }
+        } else if (id == Voxels.MOLTEN_IRON || id == Voxels.MOLTEN_COPPER || id == Voxels.MOLTEN_GOLD
+                || id == Voxels.LAVA_ELEMENT || id == Voxels.THERMITE) {
+            // Lingering molten droplets: arc down, glow bright orange, cool toward dark red.
+            var dropOpt = com.powdercraft.PlusParticleOptions.animated(0xFFAA33, 0x551200, 0.95F, 0.09F, 0.22F);
+            for (int k = 0; k < 2; k++) {
+                sl.sendParticles(dropOpt, wx, wy, wz, 0,
+                        (r.nextDouble() - 0.5) * 1.2, 0.4 + r.nextDouble() * 0.5, (r.nextDouble() - 0.5) * 1.2, 0.08);
+            }
+        } else if (Voxels.isEnergy(id) || id == Voxels.BTRY || id == Voxels.REDSTONE) {
+            // Branching arc silhouette for electrical reactions.
+            double ax = wx, ay = wy, az = wz;
+            double dx = (r.nextDouble() - 0.5) * 0.14;
+            double dy = (r.nextDouble() - 0.5) * 0.14;
+            double dz = (r.nextDouble() - 0.5) * 0.14;
+            var arcOpt = com.powdercraft.PlusParticleOptions.animated(0x88EEFF, 0xFFFFFF, 0.95F, 0.07F, 0.20F);
+            for (int seg = 0; seg < 3; seg++) {
+                ax += dx + (r.nextDouble() - 0.5) * 0.06;
+                ay += dy + (r.nextDouble() - 0.5) * 0.06;
+                az += dz + (r.nextDouble() - 0.5) * 0.06;
+                sl.sendParticles(arcOpt, ax, ay, az, 0, dx, dy, dz, 0.04);
+            }
+        } else if (id == Voxels.TNT || id == Voxels.C4 || id == Voxels.NITROGLYCERIN || id == Voxels.GUNPOWDER) {
+            // Radial ring silhouette for pressure releases.
+            var ringOpt = com.powdercraft.PlusParticleOptions.animated(rgb, 0xFFFFFF, 0.90F, 0.08F, 0.18F);
+            for (int k = 0; k < 6; k++) {
+                double a = k * Math.PI / 3.0;
+                sl.sendParticles(ringOpt, wx, wy, wz, 0, Math.cos(a), 0.1, Math.sin(a), 0.09);
+            }
+        } else if (Voxels.kind(id) == Voxels.K.LIQUID) {
+            // Liquid splash silhouette.
+            var splashOpt = com.powdercraft.PlusParticleOptions.color(rgb, 0.85F, 0.08F);
+            for (int k = 0; k < 2; k++) {
+                sl.sendParticles(splashOpt, wx, wy, wz, 0,
+                        (r.nextDouble() - 0.5) * 1.4, 0.9, (r.nextDouble() - 0.5) * 1.4, 0.07);
+            }
+        } else if (Voxels.kind(id) == Voxels.K.GAS) {
+            // Short upward jet for gas generation.
+            sl.sendParticles(com.powdercraft.PlusParticleOptions.color(rgb, 0.80F, 0.08F),
+                    wx, wy, wz, 0, (r.nextDouble() - 0.5) * 0.3, 1.0, (r.nextDouble() - 0.5) * 0.3, 0.10);
         }
     }
 
@@ -4948,7 +5017,7 @@ public final class VoxelSim {
             blastTick = now;
             blastsThisTick = 0;
         }
-        return ++blastsThisTick <= 6;
+        return ++blastsThisTick <= 16;
     }
 
     /** Hard cap on new fire voxels per game tick, so a firestorm cannot ignite a whole valley at once. */
@@ -4980,10 +5049,19 @@ public final class VoxelSim {
         }
         rad = Math.max(1, Math.min(Math.round(rad * multiplier),
                 Math.max(1, PowderConfig.MAX_EXPLOSION_RADIUS_VOXELS.get())));
-        // Too many detonations this tick: heat and shove, but skip the show and the terrain rewrite.
+        // Too many detonations this tick: heat and shove, skip the terrain rewrite,
+        // but still show the blast flash inside a GRAV well so dense reactions stay visible.
         if (!allowBlast(self.level())) {
             addPressure(x, y, z, rad * 20.0F);
             addAirHeat(x, y, z, rad * 60.0F);
+            if (self.level() instanceof ServerLevel sl && gravHeld(idxI(x, y, z))) {
+                float power = kind.nuclearLike
+                        ? (float) Math.min(PowderConfig.RADIOACTIVE_BLAST_POWER_CAP.get(),
+                                PowderConfig.RADIOACTIVE_BLAST_BASE_POWER.get()
+                                        + rad * PowderConfig.RADIOACTIVE_BLAST_RADIUS_POWER.get())
+                        : Math.min(2.2F, 0.35F + rad * 0.35F);
+                Boom.later(sl, self.voxelCenter(x, y, z), power, kind, temp(x, y, z), sourceColor);
+            }
             return;
         }
         // PT-style blast: pressure spike + outward wind + heat + debris + coloured flash
@@ -5032,13 +5110,15 @@ public final class VoxelSim {
                         if (dx * dx + dz * dz > allowed * allowed) continue;
                         if (dy > rad) continue;
                     } else {
-                        // ragged, slightly flattened fireball instead of a perfect sphere
-                        float noise = 0.72F + 0.55F * burstNoise(dx, dy, dz);
-                        float flat = dy < 0 ? 0.85F : 1.0F;
+                        // smooth round fireball without jagged spikes
+                        float noise = 0.90F + 0.14F * burstNoise(dx, dy, dz);
+                        float flat = dy < 0 ? 0.92F : 1.0F;
                         if (dist2 > rad * rad * noise * flat) continue;
                     }
                     int tx = x + dx, ty = y + dy, tz = z + dz;
-                    if (!inParentBlock(tx, ty, tz)) continue;
+                    // Allow blasts to expand naturally across neighboring 16x16x16 fields
+                    // instead of slicing flat into a cube at the parent block walls.
+                    if (tx < -sn || tx >= sn * 2 || ty < -sn || ty >= sn * 2 || tz < -sn || tz >= sn * 2) continue;
                     int t = get(tx, ty, tz);
                     if (t < 0) continue;
                     if (t != 0) {
@@ -5073,24 +5153,35 @@ public final class VoxelSim {
                         float fy = ty - y;
                         float fz = tz - z;
                         float len = (float) Math.sqrt(Math.max(1.0F, fx * fx + fy * fy + fz * fz));
-                        boolean gravPulled = gravHeld(idxI(tx, ty, tz));
+                        boolean isLocal = local(tx, ty, tz);
+                        boolean gravPulled = isLocal && gravHeld(idxI(tx, ty, tz));
                         float power = Math.max(10.0F, rad * 6.0F) * (1.0F - Math.min(1.0F, len / Math.max(1.0F, rad)));
                         if (gravPulled) power *= 2.2F;
-                        int i = idxI(tx, ty, tz);
-                        self.vx()[i] = clampVel(self.vx()[i] + (fx / len) * power);
-                        self.vy()[i] = clampVel(self.vy()[i] + (fy / len) * power * 0.85F + 0.8F * rad);
-                        self.vz()[i] = clampVel(self.vz()[i] + (fz / len) * power);
-                        self.t()[i] = Math.min(2500.0F, self.t()[i] + 120.0F + rad * 10.0F);
+                        if (isLocal) {
+                            int i = idxI(tx, ty, tz);
+                            self.vx()[i] = clampVel(self.vx()[i] + (fx / len) * power);
+                            self.vy()[i] = clampVel(self.vy()[i] + (fy / len) * power * 0.85F + 0.8F * rad);
+                            self.vz()[i] = clampVel(self.vz()[i] + (fz / len) * power);
+                            self.t()[i] = Math.min(2500.0F, self.t()[i] + 120.0F + rad * 10.0F);
+                        }
                         // Push the voxel outward hard now (strong immediate blast), then let
                         // normal gravity/velocity pull it back for an implosion feel.
                         int steps = Math.max(6, Math.min(rad * 6 + 14, 96));
                         if (gravPulled) steps = Math.min(128, steps + rad * 5);
+                        float afx = Math.abs(fx), afy = Math.abs(fy), afz = Math.abs(fz);
+                        float invLen = 1.0F / len;
+                        int sfx = fx == 0 ? (r.nextBoolean() ? 1 : -1) : (fx > 0 ? 1 : -1);
+                        int sfy = fy == 0 ? (r.nextBoolean() ? 1 : -1) : (fy > 0 ? 1 : -1);
+                        int sfz = fz == 0 ? (r.nextBoolean() ? 1 : -1) : (fz > 0 ? 1 : -1);
                         int cx2 = tx, cy2 = ty, cz2 = tz;
                         for (int s = 0; s < steps; s++) {
-                            int nx = cx2 + Integer.signum(Math.round(fx == 0 ? (r.nextFloat() - 0.5F) : fx));
-                            int ny = cy2 + Integer.signum(Math.round(fy == 0 ? (r.nextFloat() - 0.5F) : fy));
-                            int nz = cz2 + Integer.signum(Math.round(fz == 0 ? (r.nextFloat() - 0.5F) : fz));
-                            if (!inParentBlock(nx, ny, nz)) break;
+                            // Step each axis probabilistically by its radial share to avoid spiky
+                            // 6-axis/diagonal starburst artifacts.
+                            int nx = cx2 + (r.nextFloat() < afx * invLen ? sfx : 0);
+                            int ny = cy2 + (r.nextFloat() < afy * invLen ? sfy : 0);
+                            int nz = cz2 + (r.nextFloat() < afz * invLen ? sfz : 0);
+                            if (nx == cx2 && ny == cy2 && nz == cz2) continue;
+                            if (nx < -sn || nx >= sn * 2 || ny < -sn || ny >= sn * 2 || nz < -sn || nz >= sn * 2) break;
                             int dest = get(nx, ny, nz);
                             if (dest == 0) {
                                 swap(cx2, cy2, cz2, nx, ny, nz);
@@ -5127,6 +5218,11 @@ public final class VoxelSim {
                         } else {
                             put(tx, ty, tz, 0, AMBIENT);
                         }
+                        continue;
+                    }
+                    // Radial density falloff: dense core, ragged wispy outer rim (avoids a solid cube of gas).
+                    float edgeT = (float) Math.sqrt(dist2) / Math.max(1.0F, rad);
+                    if (edgeT > 0.55F && r.nextFloat() < (edgeT - 0.50F) * 1.15F) {
                         continue;
                     }
                     int roll = r.nextInt(10);
@@ -5179,9 +5275,24 @@ public final class VoxelSim {
             }
 
         }
-        // Secondary structure: a few ragged jets shooting out of the blast, plus a low smoke ring.
-        // This is what makes a blast read as a shaped event instead of a clean sphere.
-        blastJets(x, y, z, rad, mushroom);
+        // Only emit directional jets for mushroom-like nuclear blasts; chemical/liquid blasts
+        // stay as smooth expanding fireballs without sharp spikes sticking out.
+        if (mushroom) {
+            blastJets(x, y, z, rad, true);
+        }
+        // "Nearby dust reacts" response: brief color pulse / shockwave ripple on surrounding
+        // non-static dust voxels just outside the blast core.
+        int rippleR = rad + 3;
+        for (int k = 0; k < 10; k++) {
+            int rx = x + r.nextInt(rippleR * 2 + 1) - rippleR;
+            int ry = y + r.nextInt(rippleR * 2 + 1) - rippleR;
+            int rz = z + r.nextInt(rippleR * 2 + 1) - rippleR;
+            int rid = get(rx, ry, rz);
+            if (rid > 0 && Voxels.kind(rid) != Voxels.K.STATIC) {
+                setTemp(rx, ry, rz, Math.min(1200.0F, temp(rx, ry, rz) + 45.0F));
+                setTint(rx, ry, rz, sourceColor != 0 ? sourceColor : 0xFFCC88);
+            }
+        }
         blastSpill(x, y, z, rad, mushroom);
         busy = true;
     }
@@ -5230,7 +5341,7 @@ public final class VoxelSim {
             BlockPos block = new BlockPos(vx >> 4, vy >> 4, vz >> 4);
             if (block.equals(parent)) continue;
             int dx = vx - cx, dy = vy - cy, dz = vz - cz;
-            if (dx * dx + dy * dy + dz * dz > rad * rad) continue;
+            if (dx * dx + dy * dy + dz * dz > reach * reach) continue;
             int id = DustWorld.readVoxel(sl, vx, vy, vz);
             if (id <= 0 || (Voxels.kind(id) == Voxels.K.STATIC && id != Voxels.FUSE
                     && id != Voxels.C4)) continue;
@@ -5881,7 +5992,7 @@ public final class VoxelSim {
     private void prepareWell(int cl) {
         int rad = cl >= 0 && cl < gravClusterRadius.length ? gravClusterRadius[cl] : 0;
         gravPullRadius = rad;
-        gravPullSpeed = Math.min(16.0F, 1.0F + rad);
+        gravPullSpeed = Math.min(8.0F, 0.5F * (1.0F + rad));
     }
 
     /** Advance the pull-round generation; a wrap clears the stamps once. */
@@ -5941,7 +6052,7 @@ public final class VoxelSim {
         // still reach the neighbouring fields, otherwise spraying matter "next to" the well looks
         // like a no-op. look()/get() fall back to the 3x3 block neighbourhood for outside cells.
         // A scaled-up orb also widens the cube: its own shell must not eat the whole reach.
-        int reach = Math.min(16, gravPullRadius + 4);
+        int reach = Math.max(4, Math.min(8, (gravPullRadius + 4) / 2));
         int loX = gx + Math.min(gt.cubeLo, -reach);
         int hiX = gx + Math.max(gt.cubeHi, reach);
         int loY = gy + Math.min(gt.cubeLo, -reach);
@@ -5961,20 +6072,21 @@ public final class VoxelSim {
             int cy = loY + (ci / spanX) % spanY;
             int cz = loZ + ci / (spanX * spanY);
             if (cx == gx && cy == gy && cz == gz) continue;
-            int nid = local(cx, cy, cz) ? localId(cx, cy, cz) : get(cx, cy, cz);
-            if (nid <= 0 || !gravTargetAt(cx, cy, cz, nid)) continue;
-            // Everything inside the pull cube is captured: hold it so ordinary falling cannot
-            // drag it back out between pulls (this is what used to let half a stream shoot past).
-            markGravHeldAnywhere(cx, cy, cz);
             int dx = cx - gx, dy = cy - gy, dz = cz - gz;
             int d2 = dx * dx + dy * dy + dz * dz;
-            if (d2 == 0) continue;
+            // Spherical capture volume so saturated wells stay round instead of clipping into box edges.
+            if (d2 == 0 || d2 > reach * reach) continue;
+            int nid = local(cx, cy, cz) ? localId(cx, cy, cz) : get(cx, cy, cz);
+            if (nid <= 0 || !gravTargetAt(cx, cy, cz, nid)) continue;
+            // Everything inside the pull sphere is captured: hold it so ordinary falling cannot
+            // drag it back out between pulls (this is what used to let half a stream shoot past).
+            markGravHeldAnywhere(cx, cy, cz);
             // Pull every voxel in reach; no probability gate. Uniform speed: every material takes
             // the same number of steps, so a blob collapses as one shape instead of light/near
             // voxels racing ahead of heavy/far ones.
-            // Give matter below the well a stronger inward/upward capture so the underside
-            // cannot trail behind as a hanging plume.
-            float localPullSpeed = gravPullSpeed * (dy < 0 ? 1.65F : 1.0F);
+            // Symmetric pull speed so top and bottom halves collect evenly around the well
+            // instead of piling voxels onto the underside.
+            float localPullSpeed = gravPullSpeed;
             int done = pullToward(gx, gy, gz, cx, cy, cz, nid, d2 <= 9, localPullSpeed);
             if (done > 0) {
                 moves += done;
@@ -6025,10 +6137,13 @@ public final class VoxelSim {
         for (int s = 0; s < steps; s++) {
             int ddx = wx - cx, ddy = wy - cy, ddz = wz - cz;
             int adx = Math.abs(ddx), ady = Math.abs(ddy), adz = Math.abs(ddz);
+            int dist2 = ddx * ddx + ddy * ddy + ddz * ddz;
+            if (dist2 == 0) break;
             boolean stepped = false;
             int a0 = 0, a1 = 1, a2 = 2;
-            // Pick the first axis in proportion to its share of the distance, instead of always
-            // taking the dominant one: accretion becomes isotropic (round) rather than diamond.
+            // Always use isotropic 3D Euclidean weighting for real voxels so they settle into
+            // a round orb/sphere around the well center instead of flattening into a disk with
+            // vertical ridges or horizontal spikes.
             int tot = adx + ady + adz;
             if (tot > 0) {
                 int pick = r.nextInt(tot);
@@ -6037,31 +6152,15 @@ public final class VoxelSim {
                 a1 = (first + 1) % 3;
                 a2 = (first + 2) % 3;
             }
-            int dist2 = ddx * ddx + ddy * ddy + ddz * ddz;
-            for (int pass = 0; pass < 4 && !stepped; pass++) {
-                int axis;
-                int stepDir;
-                if (pass < 3) {
-                    axis = pass == 0 ? a0 : pass == 1 ? a1 : a2;
-                    int delta = axis == 0 ? ddx : axis == 1 ? ddy : ddz;
-                    if (delta == 0) continue;
-                    stepDir = Integer.signum(delta);
-                } else {
-                    // Rim congestion: every radial route is blocked, so slip SIDEWAYS (horizontal
-                    // only, toward the well's axis) around the rim instead of piling onto the same
-                    // face. Random vertical slips ratcheted matter upward into a mohawk spike.
-                    if (dist2 > 16) break;
-                    axis = r.nextBoolean() ? 0 : 2;
-                    int sdelta = axis == 0 ? ddx : ddz;
-                    stepDir = sdelta != 0 ? Integer.signum(sdelta) : (r.nextBoolean() ? 1 : -1);
-                }
+            for (int pass = 0; pass < 3 && !stepped; pass++) {
+                int axis = pass == 0 ? a0 : pass == 1 ? a1 : a2;
+                int delta = axis == 0 ? ddx : axis == 1 ? ddy : ddz;
+                if (delta == 0) continue;
+                int stepDir = Integer.signum(delta);
                 int mx = cx + (axis == 0 ? stepDir : 0);
                 int my = cy + (axis == 1 ? stepDir : 0);
                 int mz = cz + (axis == 2 ? stepDir : 0);
                 boolean inField = local(mx, my, mz);
-                // GRAV may rearrange occupied matter and enter an empty centroid cell, but no
-                // accepted step may hold its radius steady or increase it. This rejects the old
-                // rim fallback's random sideways step when it would send matter back outward.
                 int nextDx = wx - mx, nextDy = wy - my, nextDz = wz - mz;
                 int nextDist2 = nextDx * nextDx + nextDy * nextDy + nextDz * nextDz;
                 if (nextDist2 >= dist2) continue;
@@ -6075,6 +6174,70 @@ public final class VoxelSim {
                         cx = mx; cy = my; cz = mz;
                         moved++;
                         stepped = true;
+                    }
+                }
+            }
+            // Spherical surface relaxation: when cardinal inward moves are blocked, pick the
+            // open/swappable neighbor in the full 3x3x3 neighborhood with the strictly smallest
+            // Euclidean distance to the well center. This collapses ridges, fins, and flat disk
+            // edges into a smooth, dense orb.
+            if (!stepped) {
+                int bestDist2 = dist2;
+                int bx = cx, by = cy, bz = cz;
+                int startOff = r.nextInt(27);
+                for (int k = 0; k < 27; k++) {
+                    int n = (startOff + k) % 27;
+                    int ox = (n % 3) - 1;
+                    int oy = ((n / 3) % 3) - 1;
+                    int oz = (n / 9) - 1;
+                    if (ox == 0 && oy == 0 && oz == 0) continue;
+                    int mx = cx + ox, my = cy + oy, mz = cz + oz;
+                    int nextDx = wx - mx, nextDy = wy - my, nextDz = wz - mz;
+                    int nextDist2 = nextDx * nextDx + nextDy * nextDy + nextDz * nextDz;
+                    if (nextDist2 >= bestDist2) continue;
+                    boolean inField = local(mx, my, mz);
+                    int tid = inField ? localId(mx, my, mz) : get(mx, my, mz);
+                    if (tid == 0 || canGravSwap(id, tid)) {
+                        bestDist2 = nextDist2;
+                        bx = mx; by = my; bz = mz;
+                    }
+                }
+                if (bestDist2 < dist2) {
+                    boolean inField = local(bx, by, bz);
+                    boolean swapped = inField && local(cx, cy, cz)
+                            ? swapLocal(cx, cy, cz, bx, by, bz)
+                            : swap(cx, cy, cz, bx, by, bz);
+                    if (swapped) {
+                        markGravHeldAnywhere(bx, by, bz);
+                        cx = bx; cy = by; cz = bz;
+                        moved++;
+                        stepped = true;
+                    }
+                }
+            }
+            // Optional tangential churn ONLY if it stays inside or on the current spherical shell
+            // (never flinging voxels outward along diagonals/axes into spiky disk fins).
+            if (stepped && (cx != wx || cy != wy || cz != wz)) {
+                int rdx = cx - wx, rdy = cy - wy, rdz = cz - wz;
+                int curDist2 = rdx * rdx + rdy * rdy + rdz * rdz;
+                int ox = -Integer.signum(rdz);
+                int oz = Integer.signum(rdx);
+                if (ox != 0 || oz != 0) {
+                    int tx = cx + ox, tz = cz + oz;
+                    int tdx = tx - wx, tdz = tz - wz;
+                    if (tdx * tdx + rdy * rdy + tdz * tdz <= curDist2) {
+                        boolean tInField = local(tx, cy, tz);
+                        int tId = tInField ? localId(tx, cy, tz) : get(tx, cy, tz);
+                        if (tId == 0 || canGravSwap(id, tId)) {
+                            boolean tSwapped = tInField && local(cx, cy, cz)
+                                    ? swapLocal(cx, cy, cz, tx, cy, tz)
+                                    : swap(cx, cy, cz, tx, cy, tz);
+                            if (tSwapped) {
+                                markGravHeldAnywhere(tx, cy, tz);
+                                cx = tx; cz = tz;
+                                moved++;
+                            }
+                        }
                     }
                 }
             }
@@ -6094,7 +6257,7 @@ public final class VoxelSim {
         if (budget > 0 && gravMovesThisStep >= budget) return;
         int maxMoves = budget > 0 ? Math.min(gt.maxMoves, budget - gravMovesThisStep) : gt.maxMoves;
         int moves = 0;
-        int reach = Math.min(16, gravPullRadius + 4);
+        int reach = Math.max(4, Math.min(8, (gravPullRadius + 4) / 2));
         int loX = gx + Math.min(gt.cubeLo, -reach);
         int hiX = gx + Math.max(gt.cubeHi, reach);
         int loY = gy + Math.min(gt.cubeLo, -reach);
@@ -6226,6 +6389,11 @@ public final class VoxelSim {
             } else {
                 tz += Integer.signum(tangentZ);
             }
+
+            // Never let surface mixing push a voxel farther from the GRAV well center (which
+            // widened the equatorial disk into a flat pancake).
+            int nrx = tx - gx, nrz = tz - gz;
+            if (nrx * nrx + nrz * nrz > rx * rx + rz * rz) continue;
 
             int target = local(tx, y, tz) ? localId(tx, y, tz) : get(tx, y, tz);
             if (target <= 0 || target == id || isGravSource(target)
@@ -11455,6 +11623,40 @@ public final class VoxelSim {
         }
 
         // 3. Material conversions
+        if (id == Voxels.WOOD && t >= 200.0F && r.nextInt(18) == 0) { morph(x,y,z,Voxels.COAL_DUST); return true; }
+        if (id == Voxels.SALT && near(x,y,z,Voxels.WATER_ELEMENT) && r.nextInt(12) == 0) {
+            int wd = randomNeighbour(x,y,z,Voxels.WATER_ELEMENT);
+            if (wd >= 0) { put(x+DX[wd],y+DY[wd],z+DZ[wd],0,AMBIENT); morph(x,y,z,Voxels.SALTWATER); return true; }
+        }
+        if (id == Voxels.CLAY && t >= 600.0F && r.nextInt(20) == 0) { morph(x,y,z,Voxels.BRICK); return true; }
+        if (id == Voxels.SNOW && t <= -2.0F && p >= 2.0F && r.nextInt(25) == 0) { morph(x,y,z,Voxels.ICE); return true; }
+        if (id == Voxels.STONE && t >= 1200.0F && r.nextInt(25) == 0) { morph(x,y,z,Voxels.LAVA_ELEMENT); return true; }
+        // Liquid transmutations
+        if (id == Voxels.OIL && t >= 220.0F && r.nextInt(22) == 0) { morph(x,y,z,Voxels.DIESEL); return true; }
+        if (id == Voxels.OIL && near(x,y,z,Voxels.ACID) && r.nextInt(20) == 0) { morph(x,y,z,Voxels.NAPALM); return true; }
+        if (id == Voxels.DIESEL && near(x,y,z,Voxels.ACID) && r.nextInt(20) == 0) { morph(x,y,z,Voxels.NAPALM); return true; }
+        if (id == Voxels.WATER_ELEMENT && near(x,y,z,Voxels.SOAP) && r.nextInt(15) == 0) { morph(x,y,z,Voxels.BUBBLE_WATER); return true; }
+        if (id == Voxels.SALTWATER && t >= 100.0F && r.nextInt(20) == 0) {
+            int sd = randomNeighbour(x,y,z,0); if (sd >= 0) put(x+DX[sd],y+DY[sd],z+DZ[sd],Voxels.STEAM,110.0F);
+            morph(x,y,z,Voxels.SALT); return true;
+        }
+        if (id == Voxels.DISTILLED_WATER && near(x,y,z,Voxels.SALT) && r.nextInt(12) == 0) { morph(x,y,z,Voxels.SALTWATER); return true; }
+        if (id == Voxels.HEAVY_WATER && near(x,y,z,Voxels.ACID) && r.nextInt(25) == 0) { morph(x,y,z,Voxels.CAUS); return true; }
+        if (id == Voxels.LIQUID_OXYGEN && near(x,y,z,Voxels.OIL) && r.nextInt(18) == 0) { morph(x,y,z,Voxels.NAPALM); return true; }
+        if (id == Voxels.ACID && near(x,y,z,Voxels.WATER_ELEMENT) && r.nextInt(30) == 0) { morph(x,y,z,Voxels.DISTILLED_WATER); return true; }
+        if (id == Voxels.LAVA_ELEMENT && near(x,y,z,Voxels.WATER_ELEMENT) && r.nextInt(18) == 0) {
+            int wd = randomNeighbour(x,y,z,Voxels.WATER_ELEMENT);
+            if (wd >= 0) put(x+DX[wd],y+DY[wd],z+DZ[wd],Voxels.STEAM,120.0F);
+            morph(x,y,z,Voxels.STONE); return true;
+        }
+        // Explosive transmutations
+        if (id == Voxels.GUNPOWDER && near(x,y,z,Voxels.OIL) && r.nextInt(20) == 0) { morph(x,y,z,Voxels.NAPALM); return true; }
+        if (id == Voxels.GUNPOWDER && near(x,y,z,Voxels.NITROGLYCERIN) && r.nextInt(20) == 0) { morph(x,y,z,Voxels.TNT); return true; }
+        if (id == Voxels.TNT && near(x,y,z,Voxels.OIL) && r.nextInt(25) == 0) { morph(x,y,z,Voxels.C4); return true; }
+        if (id == Voxels.C4 && near(x,y,z,Voxels.ACID) && r.nextInt(25) == 0) { morph(x,y,z,Voxels.NITROGLYCERIN); return true; }
+        if (id == Voxels.NITROGLYCERIN && near(x,y,z,Voxels.SALT) && r.nextInt(20) == 0) { morph(x,y,z,Voxels.GUNPOWDER); return true; }
+        if (id == Voxels.FIREWORKS_POWDER && near(x,y,z,Voxels.WATER_ELEMENT) && r.nextInt(20) == 0) { morph(x,y,z,Voxels.SALT); return true; }
+        if (id == Voxels.THERMITE && near(x,y,z,Voxels.ACID) && r.nextInt(25) == 0) { morph(x,y,z,Voxels.IRON); return true; }
         if (id == Voxels.LAVA_ELEMENT && near(x,y,z,Voxels.COAL_DUST) && r.nextInt(30) == 0) { morph(x,y,z,Voxels.SILICON); return true; }
         if (id == Voxels.WOOD && p < NEGATIVE_PRESSURE && r.nextInt(40) == 0) { morph(x,y,z,Voxels.BROKEN_COAL); return true; }
         if (id == Voxels.BROKEN_COAL && near(x,y,z,Voxels.BASE) && r.nextInt(20) == 0) { int bd=randomNeighbour(x,y,z,Voxels.BASE); if(bd>=0){put(x+DX[bd],y+DY[bd],z+DZ[bd],0,AMBIENT); morph(x,y,z,Voxels.GUNPOWDER); return true;} }
@@ -12176,7 +12378,12 @@ public final class VoxelSim {
         }
         if (Voxels.isTreeLeaf(id)) {
             if (burning(id, x, y, z)) { put(x, y, z, Voxels.FLAME, 450); return RX_TRUE; }
-            if (r.nextFloat() < PowderConfig.TREE_LEAF_DECAY_CHANCE.get().floatValue()) {
+            boolean supported = false;
+            for (int d = 0; d < 6; d++) {
+                int nid = get(x + DX[d], y + DY[d], z + DZ[d]);
+                if (Voxels.isTreeWood(nid) || Voxels.isTreeLeaf(nid)) { supported = true; break; }
+            }
+            if (!supported && r.nextFloat() < PowderConfig.TREE_LEAF_DECAY_CHANCE.get().floatValue()) {
                 put(x, y, z, Voxels.DIRT, AMBIENT);
                 return RX_TRUE;
             }
@@ -12403,11 +12610,11 @@ public final class VoxelSim {
         if (lazBurning() || boom) busy = true;
 
         /* ---- explosives ---------------------------------------------------------------- */
-        if (boom && id == Voxels.GUNPOWDER) { put(x, y, z, 0, AMBIENT); explode(x, y, z, 2, Boom.Kind.GUNPOWDER, Voxels.color(id)); return true; }
+        if (boom && id == Voxels.GUNPOWDER) { put(x, y, z, 0, AMBIENT); explode(x, y, z, 6, Boom.Kind.GUNPOWDER, Voxels.color(id)); return true; }
         // nitroglycerin no longer goes off on its own: it needs fire or 150 ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¾ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¾ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¾ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â°C of heat
-        if (boom && id == Voxels.NITROGLYCERIN) { put(x, y, z, 0, AMBIENT); explode(x, y, z, 3, Boom.Kind.NITRO, Voxels.color(id)); return true; }
-        if (boom && id == Voxels.BOMB) { put(x, y, z, 0, AMBIENT); explode(x, y, z, 4, Boom.Kind.TNT, Voxels.color(id)); return true; }
-        if (boom && id == Voxels.C4) { put(x, y, z, 0, AMBIENT); explode(x, y, z, 5, Boom.Kind.C4, Voxels.color(id)); return true; }
+        if (boom && id == Voxels.NITROGLYCERIN) { put(x, y, z, 0, AMBIENT); explode(x, y, z, 8, Boom.Kind.NITRO, Voxels.color(id)); return true; }
+        if (boom && id == Voxels.BOMB) { put(x, y, z, 0, AMBIENT); explode(x, y, z, 12, Boom.Kind.TNT, Voxels.color(id)); return true; }
+        if (boom && id == Voxels.C4) { put(x, y, z, 0, AMBIENT); explode(x, y, z, 14, Boom.Kind.C4, Voxels.color(id)); return true; }
         if (boom && id == Voxels.FIREWORKS_POWDER) {
             put(x, y, z, 0, AMBIENT);
             put(x, y, z, Voxels.FLAME, 1100.0F);

@@ -1148,7 +1148,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
             if (id == Voxels.BIRD) {
                 // Birds are composed from body/head/beak/tail/wing quads instead of one square.
                 bird(vc, m, vx, vy, vz, sn2, brx, bry, brz, bux, buy, buz,
-                        r, g, b, Math.max(a, 170), 0.90F, time,
+                        r, g, b, Math.max(a, 170), 1.85F, time,
                         be.voxelScaleX(), be.voxelScaleY(), be.voxelScaleZ());
                 continue;
             }
@@ -2666,7 +2666,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                                   float brx, float bry, float brz, float bux, float buy, float buz,
                                   int r, int g, int b, int a, float time,
                                   float sx, float sy, float sz) {
-        float s = 0.30F;
+        float s = 0.66F;
         float wag = (float) Math.sin(time * 6.0F + (x + z) * 0.5F) * 0.15F;
         int dr = r * 2 / 3, dg = g * 2 / 3, db = b * 2 / 3;
         stamp(vc, m, x, y, z, sn, brx, bry, brz, bux, buy, buz, dr, dg, db, a * 3 / 4,
@@ -2688,7 +2688,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                                   float brx, float bry, float brz, float bux, float buy, float buz,
                                   int r, int g, int b, int a, float time,
                                   float sx, float sy, float sz) {
-        float s = 0.30F;
+        float s = 0.62F;
         float pulse = 0.92F + 0.08F * (float) Math.sin(time * 4.0F + (x + y + z) * 0.7F);
         int rr = Math.min(255, (int) (r * pulse)), gg = Math.min(255, (int) (g * pulse)),
                 bb = Math.min(255, (int) (b * pulse));
@@ -2709,7 +2709,7 @@ public class VoxelRenderer implements BlockEntityRenderer<VoxelBlockEntity> {
                                  float brx, float bry, float brz, float bux, float buy, float buz,
                                  int r, int g, int b, int a, float time,
                                  float sx, float sy, float sz) {
-        float s = 0.28F;
+        float s = 0.60F;
         float twitch = (float) Math.sin(time * 10.0F + x * 0.9F) * 0.05F;
         int lr = r * 2 / 3, lg = g * 2 / 3, lb = b * 2 / 3;
         stamp(vc, m, x, y, z, sn, brx, bry, brz, bux, buy, buz, lr, lg, lb, a * 2 / 3,
