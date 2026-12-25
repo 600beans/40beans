@@ -35,9 +35,9 @@ public class GelBlobEntity extends Entity {
     private static final double DISK_GM = 5.0D;
     private static final double DISK_GRAV_ACCEL_BLEND = 0.05D;
     private static final double DISK_INITIAL_RADIUS_SCALE = 0.90D;
-    private static final double DISK_MAX_RADIAL_SPEED = 0.80D;
-    private static final double DISK_MAX_TANGENTIAL_SPEED = 0.60D;
-    private static final double DISK_MAX_TOTAL_SPEED = 0.75D;
+    private static final double DISK_MAX_RADIAL_SPEED = 0.48D;
+    private static final double DISK_MAX_TANGENTIAL_SPEED = 0.38D;
+    private static final double DISK_MAX_TOTAL_SPEED = 0.45D;
     private int ageTicks = 0;
     private int gravFormationAge = 0;
     private int gravFormationCount = 1;
@@ -272,7 +272,9 @@ public class GelBlobEntity extends Entity {
         double vPhi = Math.min(DISK_MAX_TANGENTIAL_SPEED, Math.sqrt(DISK_GM / softenedRadius));
         double radialVelocity = velocity.x * ux + velocity.z * uz;
         double tangentVelocity = velocity.x * tangentX + velocity.z * tangentZ;
-        double radialDamping = Mth.clamp(radius / 3.0D, 0.12D, 1.0D);
+        // Fade the outward component near the core so the orbit cannot alternate across it
+        // from one tick to the next (the visible sub-blob jitter/shake).
+        double radialDamping = Mth.clamp(radius / 3.0D, 0.04D, 0.82D);
         radialVelocity *= radialDamping;
 
         // Reach the core on the 480-tick release schedule instead of settling into a permanent ring.
@@ -283,15 +285,15 @@ public class GelBlobEntity extends Entity {
         double targetTangentialSpeed = Math.min(vPhi, tangentSpeedBudget);
 
         // Keep tangential movement inside the slow radial shrink budget instead of allowing it to widen the orbit.
-        double tangentSteer = 0.12D;
+        double tangentSteer = 0.07D;
         tangentVelocity += (targetTangentialSpeed - tangentVelocity) * tangentSteer;
         double tangentExpansion = Math.sqrt(radius * radius + tangentVelocity * tangentVelocity) - radius;
         double outsideLimit = Math.max(0.0D, radius - gravOrbitMaxRadius);
-        double boundaryCorrection = Math.min(0.30D, outsideLimit * 0.80D);
+        double boundaryCorrection = Math.min(0.18D, outsideLimit * 0.45D);
         double targetRadialVelocity = -Math.min(DISK_MAX_RADIAL_SPEED,
                 targetInwardSpeed + tangentExpansion + boundaryCorrection);
-        boolean nearOrbitLimit = gravOrbitMaxRadius > 0.0D && radius >= gravOrbitMaxRadius * 0.90D;
-        double radialSteer = nearOrbitLimit ? 0.70D : 0.45D;
+        boolean nearOrbitLimit = gravOrbitMaxRadius > 0.0D && radius >= gravOrbitMaxRadius * 0.97D;
+        double radialSteer = nearOrbitLimit ? 0.38D : 0.28D;
         radialVelocity += (targetRadialVelocity - radialVelocity) * radialSteer;
 
         double vx = ux * radialVelocity + tangentX * tangentVelocity + gravAx * DISK_GRAV_ACCEL_BLEND;
@@ -299,8 +301,8 @@ public class GelBlobEntity extends Entity {
 
         double dy = y - gravCenterY;
         double omegaSq = Math.min(0.12D, DISK_GM / (softenedRadius * softenedRadius * softenedRadius));
-        double verticalAcceleration = Mth.clamp(-omegaSq * dy, -0.08D, 0.08D) + gravAy * DISK_GRAV_ACCEL_BLEND;
-        double vy = velocity.y * 0.72D + verticalAcceleration * 0.28D;
+        double verticalAcceleration = Mth.clamp(-omegaSq * dy, -0.035D, 0.035D) + gravAy * DISK_GRAV_ACCEL_BLEND;
+        double vy = velocity.y * 0.88D + verticalAcceleration * 0.12D;
 
         double speedSq = vx * vx + vy * vy + vz * vz;
         double maxSpeedSq = DISK_MAX_TOTAL_SPEED * DISK_MAX_TOTAL_SPEED;
