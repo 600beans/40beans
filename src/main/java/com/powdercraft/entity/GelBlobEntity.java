@@ -29,7 +29,7 @@ public class GelBlobEntity extends Entity {
             SynchedEntityData.defineId(GelBlobEntity.class, EntityDataSerializers.BOOLEAN);
 
     private static final int GRAV_FORM_TICKS = 18;
-    private static final int GRAV_SPLAT_TICKS = 120;
+    private static final int GRAV_SPLAT_TICKS = 480;
     private int ageTicks = 0;
     private int gravFormationAge = 0;
     private int gravFormationCount = 1;
