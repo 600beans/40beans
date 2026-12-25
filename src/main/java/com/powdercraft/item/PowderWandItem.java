@@ -189,10 +189,15 @@ public class PowderWandItem extends Item {
 
     /** HUD/tooltip label shared by the wand tooltip and the brush-change packet. */
     public static String brushLabel(int level) {
-        int count = exactBrushCount(level);
-        return count > 0
-                ? count + " voxels (exact, scaler " + level + ")"
-                : "radius " + brushRadius(level) + " voxels (scaler " + level + ")";
+        int clamped = Math.max(1, Math.min(brushLevelMax(), level));
+        int count = subBlobCount(clamped);
+        String unit = count == 1 ? "sub-blob" : "sub-blobs";
+        if (clamped <= 12) {
+            return count + " " + unit + " in 1x1x1 block (scaler " + clamped + ")";
+        }
+        String side = String.format(java.util.Locale.ROOT, "%.1f", subBlobSide(clamped));
+        return count + " " + unit + " in " + side + "x" + side + "x" + side
+                + " blocks (scaler " + clamped + ")";
     }
 
     private static final int MAX_SUB_BLOBS_PER_EMISSION = 48;
