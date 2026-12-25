@@ -33,12 +33,8 @@ public class GelBlobEntity extends Entity {
     private static final double GRAV_PULL_RADIUS = 40.0D;
     private static final double GRAV_CORE_RADIUS = 0.35D;
     private static final double DISK_GM = 5.0D;
-    private static final double DISK_ALPHA = 0.06D;
     private static final double DISK_GRAV_ACCEL_BLEND = 0.05D;
-    private static final double DISK_APPROACH_TIME_FRACTION = 0.50D;
-    private static final double DISK_MIN_APPROACH_TICKS = 24.0D;
-    private static final double DISK_MIN_INWARD_SPEED = 0.035D;
-    private static final double DISK_MAX_INWARD_SPEED = 0.16D;
+    private static final double DISK_INITIAL_RADIUS_SCALE = 0.90D;
     private static final double DISK_MAX_RADIAL_SPEED = 0.45D;
     private static final double DISK_MAX_TANGENTIAL_SPEED = 0.60D;
     private static final double DISK_MAX_TOTAL_SPEED = 0.75D;
@@ -53,7 +49,7 @@ public class GelBlobEntity extends Entity {
     private boolean nearGravCached = false;
     private boolean gravPullScanned = false;
     private int gravPullTicks = 0;
-    private double gravOrbitTargetRadius = -1.0D;
+    private double gravOrbitStartRadius = -1.0D;
     private double gravOrbitMaxRadius = -1.0D;
 
     public GelBlobEntity(EntityType<? extends GelBlobEntity> type, Level level) {
@@ -191,6 +187,11 @@ public class GelBlobEntity extends Entity {
         // Measure GRAV exposure from when the pull starts, not from entity spawn.
         // A blob should get a full GRAV exposure window even if it was spawned earlier.
         gravPullTicks = nearGrav ? Math.min(GRAV_SPLAT_TICKS, gravPullTicks + 1) : 0;
+        if (nearGrav && gravOrbitStartRadius > 0.0D) {
+            double progress = Mth.clamp(gravPullTicks / (double) GRAV_SPLAT_TICKS, 0.0D, 1.0D);
+            double endRadius = Math.min(GRAV_CORE_RADIUS, gravOrbitStartRadius);
+            gravOrbitMaxRadius = gravOrbitStartRadius + (endRadius - gravOrbitStartRadius) * progress;
+        }
         boolean isGas = com.powdercraft.block.Voxels.kind(voxelId()) == com.powdercraft.block.Voxels.K.GAS;
         if (nearGrav) {
             vel = steerInAccretionDisk(vel, px, py, pz);
@@ -256,35 +257,28 @@ public class GelBlobEntity extends Entity {
         double tangentZ = ux;
         double softenedRadius = Math.max(GRAV_CORE_RADIUS, radius);
         double vPhi = Math.min(DISK_MAX_TANGENTIAL_SPEED, Math.sqrt(DISK_GM / softenedRadius));
-        // Ease toward a half-entry-radius ring, then keep spiraling inward at a gentler rate.
-        double transitionRange = Math.max(1.0D, gravOrbitTargetRadius * 0.25D);
-        double transition = Mth.clamp((radius - gravOrbitTargetRadius) / transitionRange, 0.0D, 1.0D);
-        transition = transition * transition * (3.0D - 2.0D * transition);
-        double inwardScale = 0.85D + 0.15D * transition;
         double radialVelocity = velocity.x * ux + velocity.z * uz;
         double tangentVelocity = velocity.x * tangentX + velocity.z * tangentZ;
         double radialDamping = Mth.clamp(radius / 3.0D, 0.12D, 1.0D);
         radialVelocity *= radialDamping;
 
-        // Keep the tangential orbit, but account for the outward radius added by each curved step.
-        double tangentSteer = radius < 2.0D ? 0.28D : 0.16D;
-        tangentVelocity += (vPhi - tangentVelocity) * tangentSteer;
-        double tangentExpansion = Math.sqrt(radius * radius + tangentVelocity * tangentVelocity) - radius;
-
-        // Increase the inward target with the deadline and add centripetal correction to prevent orbit growth.
+        // Reach the core on the 480-tick release schedule instead of settling into a permanent ring.
         double remainingPullTicks = Math.max(1.0D, GRAV_SPLAT_TICKS - gravPullTicks);
         double distanceToCore = Math.max(0.0D, radius - GRAV_CORE_RADIUS);
-        double timeBasedInwardSpeed = distanceToCore / Math.max(
-                DISK_MIN_APPROACH_TICKS, remainingPullTicks * DISK_APPROACH_TIME_FRACTION);
-        double orbitInwardSpeed = DISK_ALPHA * vPhi * inwardScale;
-        double targetInwardSpeed = Mth.clamp(Math.max(orbitInwardSpeed, timeBasedInwardSpeed),
-                DISK_MIN_INWARD_SPEED, DISK_MAX_INWARD_SPEED);
+        double targetInwardSpeed = Math.min(0.16D, distanceToCore / remainingPullTicks);
+        double tangentSpeedBudget = Math.sqrt(2.0D * softenedRadius * targetInwardSpeed);
+        double targetTangentialSpeed = Math.min(vPhi, tangentSpeedBudget);
+
+        // Keep tangential movement inside the slow radial shrink budget instead of allowing it to widen the orbit.
+        double tangentSteer = radius < 2.0D ? 0.28D : 0.16D;
+        tangentVelocity += (targetTangentialSpeed - tangentVelocity) * tangentSteer;
+        double tangentExpansion = Math.sqrt(radius * radius + tangentVelocity * tangentVelocity) - radius;
         double outsideLimit = Math.max(0.0D, radius - gravOrbitMaxRadius);
         double boundaryCorrection = Math.min(0.30D, outsideLimit * 0.80D);
         double targetRadialVelocity = -Math.min(DISK_MAX_RADIAL_SPEED,
                 targetInwardSpeed + tangentExpansion + boundaryCorrection);
         boolean nearOrbitLimit = gravOrbitMaxRadius > 0.0D && radius >= gravOrbitMaxRadius * 0.90D;
-        double radialSteer = nearOrbitLimit ? 0.80D : (radius > gravOrbitTargetRadius ? 0.45D : 0.28D);
+        double radialSteer = nearOrbitLimit ? 0.80D : 0.45D;
         radialVelocity += (targetRadialVelocity - radialVelocity) * radialSteer;
 
         double vx = ux * radialVelocity + tangentX * tangentVelocity + gravAx * DISK_GRAV_ACCEL_BLEND;
@@ -386,7 +380,7 @@ public class GelBlobEntity extends Entity {
         java.util.Set<net.minecraft.core.BlockPos> wells = com.powdercraft.block.GravWells.all();
         if (wells.isEmpty()) {
             nearGravCached = false;
-            gravOrbitTargetRadius = -1.0D;
+            gravOrbitStartRadius = -1.0D;
             gravOrbitMaxRadius = -1.0D;
             gravAx = gravAy = gravAz = 0.0D;
             return;
@@ -443,11 +437,11 @@ public class GelBlobEntity extends Entity {
                 double dx = ex - nearestX;
                 double dz = ez - nearestZ;
                 double entryRadius = Math.sqrt(dx * dx + dz * dz);
-                gravOrbitMaxRadius = Math.max(0.75D, entryRadius);
-                gravOrbitTargetRadius = Math.max(0.75D, gravOrbitMaxRadius * 0.5D);
+                gravOrbitStartRadius = Math.max(0.01D, entryRadius * DISK_INITIAL_RADIUS_SCALE);
+                gravOrbitMaxRadius = gravOrbitStartRadius;
             }
         } else {
-            gravOrbitTargetRadius = -1.0D;
+            gravOrbitStartRadius = -1.0D;
             gravOrbitMaxRadius = -1.0D;
         }
         nearGravCached = found;
