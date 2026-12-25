@@ -200,11 +200,17 @@ public class GelBlobEntity extends Entity {
         }
         boolean isGas = com.powdercraft.block.Voxels.kind(voxelId()) == com.powdercraft.block.Voxels.K.GAS;
         if (nearGrav) {
+            // Let the disk path remain continuous across block collision boxes. The blob has
+            // its own core capture and pile checks, so Minecraft's voxel collision response
+            // only injects abrupt velocity changes here.
+            this.noPhysics = true;
             vel = steerInAccretionDisk(vel, px, py, pz);
         } else if (isGas) {
+            this.noPhysics = false;
             // Gases float upward gently and unblob slightly lower in the sky.
             vel = vel.add(0.0D, 0.015D, 0.0D).scale(0.96D);
         } else {
+            this.noPhysics = false;
             // Liquids & powders fall smoothly under gravity.
             vel = vel.add(0.0D, -0.04D, 0.0D).scale(0.985D);
         }
@@ -254,13 +260,17 @@ public class GelBlobEntity extends Entity {
         double inverseRadius = 1.0D / Math.sqrt(softenedRadiusSq);
         double ux = rx * inverseRadius;
         double uz = rz * inverseRadius;
-        double inward = Math.min(0.018D, 0.004D + radius * 0.0012D);
-        double tangent = Math.min(0.010D, radius * 0.0008D);
-        double ax = -ux * inward - uz * tangent + gravAx * 0.02D;
-        double az = -uz * inward + ux * tangent + gravAz * 0.02D;
+        double inward = Math.min(0.006D, 0.001D + radius * 0.00035D);
+        double tangentSpeed = Math.min(0.24D, Math.sqrt(0.006D * radius));
+        double tangentX = -uz;
+        double tangentZ = ux;
+        double tangentialVelocity = velocity.x * tangentX + velocity.z * tangentZ;
+        double tangentAccel = Mth.clamp((tangentSpeed - tangentialVelocity) * 0.025D, -0.004D, 0.004D);
+        double ax = -ux * inward + tangentX * tangentAccel + gravAx * 0.01D;
+        double az = -uz * inward + tangentZ * tangentAccel + gravAz * 0.01D;
         double dy = y - gravCenterY;
-        double ay = Mth.clamp(-dy * 0.0015D, -0.008D, 0.008D) + gravAy * 0.02D;
-        return velocity.scale(0.94D).add(ax, ay, az);
+        double ay = Mth.clamp(-dy * 0.0005D, -0.003D, 0.003D) + gravAy * 0.01D;
+        return velocity.scale(0.985D).add(ax, ay, az);
     }
 
     private boolean crossesGravCore(double x0, double y0, double z0, double x1, double y1, double z1) {
