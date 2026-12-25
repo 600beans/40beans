@@ -35,6 +35,10 @@ public class GelBlobEntity extends Entity {
     private static final double DISK_GM = 5.0D;
     private static final double DISK_ALPHA = 0.06D;
     private static final double DISK_GRAV_ACCEL_BLEND = 0.05D;
+    private static final double DISK_APPROACH_TIME_FRACTION = 0.50D;
+    private static final double DISK_MIN_APPROACH_TICKS = 24.0D;
+    private static final double DISK_MIN_INWARD_SPEED = 0.035D;
+    private static final double DISK_MAX_INWARD_SPEED = 0.16D;
     private static final double DISK_MAX_TANGENTIAL_SPEED = 0.60D;
     private static final double DISK_MAX_TOTAL_SPEED = 0.75D;
     private int ageTicks = 0;
@@ -253,16 +257,21 @@ public class GelBlobEntity extends Entity {
         double transitionRange = Math.max(1.0D, gravOrbitTargetRadius * 0.25D);
         double transition = Mth.clamp((radius - gravOrbitTargetRadius) / transitionRange, 0.0D, 1.0D);
         transition = transition * transition * (3.0D - 2.0D * transition);
-        double inwardScale = 0.35D + 0.65D * transition;
+        double inwardScale = 0.85D + 0.15D * transition;
         double radialVelocity = velocity.x * ux + velocity.z * uz;
         double tangentVelocity = velocity.x * tangentX + velocity.z * tangentZ;
         double radialDamping = Mth.clamp(radius / 3.0D, 0.12D, 1.0D);
         radialVelocity *= radialDamping;
 
-        // Correct outward drift directly, while keeping the inward speed capped and gradual.
-        double outsideTarget = Math.max(0.0D, radius - gravOrbitTargetRadius);
-        double radialCorrection = Math.min(0.06D, outsideTarget * 0.004D);
-        double targetRadialVelocity = -(DISK_ALPHA * vPhi * inwardScale + radialCorrection);
+        // Increase the slow inward target as the 480-tick release deadline approaches.
+        double remainingPullTicks = Math.max(1.0D, GRAV_SPLAT_TICKS - gravPullTicks);
+        double distanceToCore = Math.max(0.0D, radius - GRAV_CORE_RADIUS);
+        double timeBasedInwardSpeed = distanceToCore / Math.max(
+                DISK_MIN_APPROACH_TICKS, remainingPullTicks * DISK_APPROACH_TIME_FRACTION);
+        double orbitInwardSpeed = DISK_ALPHA * vPhi * inwardScale;
+        double targetInwardSpeed = Mth.clamp(Math.max(orbitInwardSpeed, timeBasedInwardSpeed),
+                DISK_MIN_INWARD_SPEED, DISK_MAX_INWARD_SPEED);
+        double targetRadialVelocity = -targetInwardSpeed;
         double radialSteer = radius > gravOrbitTargetRadius ? 0.45D : 0.28D;
         radialVelocity += (targetRadialVelocity - radialVelocity) * radialSteer;
 
