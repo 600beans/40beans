@@ -363,13 +363,9 @@ public class GelBlobEntity extends Entity {
         int cx = Mth.floor(this.gravOriginX * 16.0D);
         int cy = Mth.floor(this.gravOriginY * 16.0D);
         int cz = Mth.floor(this.gravOriginZ * 16.0D);
-        // Rounded voxel spheres scale by level band; the largest is a rounded 3x3x3 orb.
-        double radius = switch (this.gravFormationCount) {
-            case 0 -> 0.90D;
-            case 1 -> 1.30D;
-            case 2 -> 1.85D;
-            default -> 2.90D;
-        };
+        // Smooth progression from a 3-voxel orb at level 1 to a 60-voxel orb at level 100.
+        double diameter = 3.0D + (57.0D * (Mth.clamp(this.gravFormationCount, 1, 100) - 1)) / 99.0D;
+        double radius = diameter * 0.5D;
         double radiusSq = radius * radius;
         int bound = (int) Math.ceil(radius);
         int minBuildVoxel = sl.getMinBuildHeight() << 4;
@@ -554,7 +550,7 @@ public class GelBlobEntity extends Entity {
         this.ageTicks = tag.getInt("Age");
         this.entityData.set(DATA_GRAV_FORMING, tag.getBoolean("GravForming"));
         this.gravFormationAge = tag.getInt("GravFormationAge");
-        this.gravFormationCount = Mth.clamp(tag.getInt("GravFormationCount"), 1, 16);
+        this.gravFormationCount = Mth.clamp(tag.getInt("GravFormationCount"), 1, 100);
         this.gravFormationLeader = tag.getBoolean("GravFormationLeader");
         this.gravOriginX = tag.getDouble("GravOriginX");
         this.gravOriginY = tag.getDouble("GravOriginY");
