@@ -214,12 +214,11 @@ public class PowderWandItem extends Item {
         if (count == 0) return 0;
 
         double side = subBlobSide(brushLevel);
-        BlockPos anchor = BlockPos.containing(center);
         // Include the entity's tiny spawn jitter and half-width so low levels stay inside one block.
         double halfBlob = 0.190D;
-        double minX = anchor.getX() + 0.5D - side * 0.5D + halfBlob;
-        double minY = anchor.getY() + 0.5D - side * 0.5D + halfBlob;
-        double minZ = anchor.getZ() + 0.5D - side * 0.5D + halfBlob;
+        double minX = center.x - side * 0.5D + halfBlob;
+        double minY = center.y - side * 0.5D + halfBlob;
+        double minZ = center.z - side * 0.5D + halfBlob;
         double span = Math.max(0.0D, side - halfBlob * 2.0D);
         int nx = Math.max(1, (int) Math.ceil(Math.cbrt(count)));
         int ny = Math.max(1, (int) Math.ceil(Math.sqrt((double) count / nx)));
@@ -228,15 +227,15 @@ public class PowderWandItem extends Item {
         int spawned = 0;
         boolean leaderAssigned = false;
         for (int i = 0; i < count; i++) {
-            double x = anchor.getX() + 0.5D;
-            double y = anchor.getY() + 0.5D;
-            double z = anchor.getZ() + 0.5D;
+            double x = center.x;
+            double y = center.y;
+            double z = center.z;
             if (count == 1 && gravFormation) {
                 double angle = random.nextDouble() * Math.PI * 2.0D;
                 double ring = 0.22D;
-                x = anchor.getX() + 0.5D + Math.cos(angle) * ring;
-                y = anchor.getY() + 0.5D + (random.nextDouble() - 0.5D) * 0.16D;
-                z = anchor.getZ() + 0.5D + Math.sin(angle) * ring;
+                x = center.x + Math.cos(angle) * ring;
+                y = center.y + (random.nextDouble() - 0.5D) * 0.16D;
+                z = center.z + Math.sin(angle) * ring;
             } else if (count > 1) {
                 int gx = i % nx;
                 int gy = (i / nx) % ny;
@@ -567,6 +566,15 @@ public class PowderWandItem extends Item {
             // Precision shapes that cannot be scaled by cadence stay on the 3-tick cadence.
             if ((cageMode || bitWall) && used % 3 != 0) return;
             int exactN = Math.max(1, Math.round(exact * cadenceScale));
+        if (isEraser(idx)) {
+            double eraseRadius = exact > 0 ? Math.max(0.20D, exact / 32.0D) : Math.max(0.20D, radius / 16.0D);
+            var box = new net.minecraft.world.phys.AABB(loc.x - eraseRadius, loc.y - eraseRadius, loc.z - eraseRadius,
+                    loc.x + eraseRadius, loc.y + eraseRadius, loc.z + eraseRadius);
+            for (com.powdercraft.entity.GelBlobEntity blob : level.getEntitiesOfClass(
+                    com.powdercraft.entity.GelBlobEntity.class, box, entity -> !entity.isGravForming())) {
+                blob.discard();
+            }
+        }
             if (isEraser(idx) && aimedBitWall) {
                 // Precision erase: one bit at a time (no 10x10x10 cascade).
                 placed = DustWorld.clearVoxel(level, aimed[0], aimed[1], aimed[2],

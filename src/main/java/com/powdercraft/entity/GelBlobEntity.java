@@ -158,7 +158,7 @@ public class GelBlobEntity extends Entity {
         this.entityData.set(DATA_GRAV_FORMING, true);
     }
 
-    private boolean isGravForming() {
+    public boolean isGravForming() {
         return this.entityData.get(DATA_GRAV_FORMING);
     }
 
